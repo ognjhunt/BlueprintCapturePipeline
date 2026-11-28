@@ -44,6 +44,9 @@ from blueprint_pipeline.website_preparation_status import (
     retain_preparation_wakeup,
 )
 from tests.test_qualification_coverage_edges import _descriptor
+# The retention plan reserves control-plane disk: this fixture keeps that ledger under the test's own folder, as it does
+# for the retention tests it comes from. Without it the plan writes under /var/lib/blueprint, which CI cannot.
+from tests.test_website_scene_workspace_retention import isolated_disk_ledger  # noqa: F401
 from tests.test_website_preparation_status import prepared_source  # noqa: F401
 from tests.test_website_robot_fit_hold import _delivery
 
