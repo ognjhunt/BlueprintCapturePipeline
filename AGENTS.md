@@ -31,9 +31,11 @@ World Labs, and the spend limits and admissions below. In build, Pipeline
 first: a website job's room step ships the room as filmed, flagged, for
 anything else, and a stuck job retries by itself.
 
-Owner direction, 2026-11-28: the goal is more pilots. A deployment company
-publishes one standing pilot offer and a site asks for a pilot with one press
-(WebApp). The simulation of a site is built when an approved deployment
+Owner direction, 2026-11-28: the goal is more deployments. A deployment
+company publishes one standing deployment offer; a site asks for it with one
+press, or the company sends it on a job that fits and the site accepts
+(WebApp). The pages say "deployment", never "pilot", and "job" stays the main
+word. The simulation of a site is built when an approved deployment
 company asks for it on that job (`website_simulation_request`); until then a
 job keeps its sound-free clip and buys nothing. A video is still required to
 post a job.
