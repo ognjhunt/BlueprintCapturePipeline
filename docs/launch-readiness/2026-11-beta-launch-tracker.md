@@ -339,6 +339,22 @@ Intended design: every upload is written to one record before it is sent, and st
 - **Deploys on 2026-11-27 for this, outside the D-08 window (each `commit_proven`, no blockers):** `f7d9d80` by 00:30Z, `df641f5` by 01:22Z, `439ebdb` by 02:08Z, `b22546f` by 02:56Z. No paid launch lock was held and the door queue was empty before each.
 - **Still not done:** no restore has run. The drill needs the owner's private key (runbook, last section). At one run an hour and seven days kept, the bucket holds about 168 generations.
 
+## Deploy on 2026-11-28 in the D-08 window (`3352b21`)
+
+- **On the owner's word:** the owner approved putting the deployment-offer release live on 2026-11-28. The website change ([WebApp #1469](https://github.com/ognjhunt/Blueprint-WebApp/pull/1469)) sets `simulation_on_request` on new jobs, so this release went first. Nothing had deployed in the window that opened at 15:00Z; the last deploy was `d8cff46` at 00:54Z.
+- **Before, 21:12Z (door status):**
+  - active release `d8cff46`, `commit_proven` true, no blockers;
+  - no deploy unit, no activation hold, none of the 7 paid-launch locks held, and the door queue empty (0 parked, pending or processing);
+  - launch activations and leases processing: 0; live GPU instances: 0 at Vast, DigitalOcean and GCP;
+  - failed units 1: `blueprint-gpu-spend-guard.service`. It was already failed at 19:58Z, before this work. Its RunPod inventory query fails, so provider-zero is unverified for RunPod. Not caused by this release and not fixed by it;
+  - November counted spend $355.46 of the $400 limit, admission allowed.
+- **Which commit:** main's head `3352b21` ([#3776](https://github.com/ognjhunt/BlueprintCapturePipeline/pull/3776)). CI on it finished green at 21:10Z.
+- **21:12:27Z, `3352b21`:** request `20261128T211227Z-deploy-eb3bc1a6`, operation key `d08-window:simulation-on-request:pr3776`; receipt `iteration_3352b21668fa_door.json` written at 21:24:12Z.
+- **After, 21:24Z:** active release `3352b21`, `commit_proven` true, no blockers, queue empty, no lock held. Failed units: still only the spend guard.
+- **What the release carries since `d8cff46`:** #3776 only. A website job whose sealed task context carries `simulation_on_request` ends its preparation waiting for a company's request, and a signed route records that request; every existing job builds as before. The doctrine fragment says "deployment offer".
+- **Then:** WebApp #1469 was merged at about 21:26Z, after this release was active.
+- **Not done here:** the installed operator door has not had its upgrade, so `test-job --simulation on_request` is not accepted yet.
+
 ## Metering and retry rollout on 2026-11-20
 
 - **WebApp.** The site's journey changes ([WebApp #1330](https://github.com/ognjhunt/Blueprint-WebApp/pull/1330)) and named overhead with Gemini settlements ([WebApp #1331](https://github.com/ognjhunt/Blueprint-WebApp/pull/1331)) are live: `version.json` read `285edc01d172942e92f45beb496669c5bc8e3ca2` at about 02:46Z.
