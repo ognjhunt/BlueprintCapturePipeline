@@ -5,13 +5,15 @@ pointer to it.
 
 ## Mission
 
-A site films one recurring job once and uploads the video through the WebApp.
-Blueprint turns it into a **job packet** that any robot deployment company can
-evaluate without visiting, sends it to deployment companies Blueprint has
-approved, and tells the site who will take the job and on what evidence. This
-repo is the packet factory: it reads the video, publishes the job's sound-free
-clip, builds the simulation of the site with the job's object in it when a
-deployment company asks for it, and carries the job's success rule. WebApp
+A site posts one recurring job from its description through the WebApp
+(owner, 2026-11-29); a video is optional, and a site that adds one uploads it
+through the WebApp. Blueprint turns the job into a **job packet** that any
+robot deployment company can evaluate without visiting, sends it to deployment
+companies Blueprint has approved, and tells the site who will take the job and
+on what evidence. This repo is the packet factory for a job's video: it reads
+the video, publishes the job's sound-free clip, builds the simulation of the
+site with the job's object in it when a deployment company asks for it, and
+carries the job's success rule. A job with no video never reaches this repo. WebApp
 owns the site side: the job page, the first look on paper, the site's
 permissions and the responses of deployment companies.
 
@@ -36,9 +38,13 @@ company publishes one standing deployment offer; a site asks for it with one
 press, or the company sends it on a job that fits and the site accepts
 (WebApp). The pages say "deployment", never "pilot", and "job" stays the main
 word. The simulation of a site is built when an approved deployment
-company asks for it on that job (`website_simulation_request`); until then a
-job keeps its sound-free clip and buys nothing. A video is still required to
-post a job.
+company asks for it on that job and the job has a video
+(`website_simulation_request`); until then a job keeps its sound-free clip and
+buys nothing.
+
+Owner direction, 2026-11-29: a job is posted from its description; a video is
+optional, a company can ask for one, and the simulation is built when a company
+asks and a video exists.
 
 Blueprint no longer runs robot software in the simulation. The owner dropped
 the early trial of openly available robot software on 2026-11-14: its timer is
@@ -128,8 +134,9 @@ Runbooks for credit, provider spend, disk and stalls: [`docs/runbooks/beta-opera
 
 `BlueprintCapture`, `Blueprint-WebApp` and this repo are sibling checkouts;
 where they live depends on the environment. If a sibling you need is missing,
-say so. The `BlueprintCapture` phone apps are not in use: a person who works at
-the site films the job on their own phone and uploads it through the WebApp.
+say so. The `BlueprintCapture` phone apps are not in use: when a site adds a
+video, a person who works at the site films the job on their own phone and
+uploads it through the WebApp.
 That repository is kept for its `extractFrames` upload hand-off; see "How
 Capture Works" in `PLATFORM_CONTEXT.md`.
 
