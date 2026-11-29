@@ -104,8 +104,10 @@ name and no figure.
 
 A simulation is built when an approved deployment company asks for it on a job
 that has a video (owner, 2026-11-28); one request builds it for every company.
-Until then nothing is spent on a simulation, and a job without a video spends
-nothing at all. The
+Until then nothing is spent on a simulation. A job without a video buys no
+simulation; the one thing it spends on is the check that takes names out of
+people's words before the other side reads them (owner, 2026-11-29), held
+against the job's cap as for any job. The
 simulation lets a company see and measure the site without a visit: once
 a job's simulation exists a company can view it in the browser or download it
 (the site's scene with the job's object in it, and what counts as done) and
