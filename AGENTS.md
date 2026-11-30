@@ -7,8 +7,9 @@ pointer to it.
 
 A site posts one recurring job from its description through the WebApp
 (owner, 2026-11-29); a video is optional, and a site that adds one uploads it
-through the WebApp. Blueprint turns the job into a **job packet** that any
-robot deployment company can evaluate without visiting, sends it to deployment
+through the WebApp. Blueprint turns the job into a **job packet** from which any
+robot deployment company can tell whether a site visit is worth making (the
+visit confirms; owner, 2026-11-30), sends it to deployment
 companies Blueprint has approved, and tells the site who will take the job and
 on what evidence. This repo is the packet factory for a job's video: it reads
 the video, publishes the job's sound-free clip, builds the simulation of the
