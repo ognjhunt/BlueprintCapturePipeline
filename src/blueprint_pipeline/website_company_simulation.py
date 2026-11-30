@@ -29,7 +29,8 @@ company clip is published (``website_company_clip``):
 - every file is read with the shared outbound scan (``outbound_file_scan``: ids in both forms, account ids,
   keys, host paths, storage, file and web links, bare web addresses, and the text form of every binary USD
   layer) before the zip is made; a finding refuses the package (``refused``), naming the file and the kind;
-- the zip is deterministic (names in order, fixed times and modes), so the same inputs give the same digest; it
+- the zip is deterministic (names in order, fixed modes, every member dated by the capture's own date, never the
+  build's: ``website_company_member_date``), so the same inputs give the same digest; it
   goes to the private artifact store by digest under a name for the capture (withdrawal deletion finds every
   version by that name), the WebApp is told its identity through the signed ``company-simulation`` control
   operation and reads it through the signed ``/api/live-pipeline/website-company-simulations`` route.
@@ -63,15 +64,20 @@ from typing import Any
 
 from . import company_share_permission as permission
 from . import website_company_clip as clip
-from .atlas_automation_plan import GENERATED_ESTIMATES_BASIS, GENERATED_IN_COLLISION_ONLY, GENERATED_VIEWS_IN_LOOK, JOB_OBJECT_RULE
-from .atlas_unscaled_room import MADE_LINES, SCALE_NOT_MEASURED, SCALE_NOT_MEASURED_NOTE, UNITS_LINE
+from .atlas_automation_plan import JOB_OBJECT_RULE
+from .atlas_unscaled_room import SCALE_NOT_MEASURED
 from .common import write_json
 from .decision_evidence_contracts import canonical_digest, cross_runtime_canonical_digest
 from .outbound_file_scan import capture_site_identity
 from .website_atlas_preview_store import capture_name_matches_request, capture_withdrawn
+from . import website_half_preparation as half_preparation
+from . import website_destination_unheld as unheld
 from . import website_library_notes as library_notes
+from . import website_object_variations as variations
+from .website_half_preparation import generated_patch, look_views, surface_estimated
 from .website_build_plan_notes import build_plan_notes
 from .website_company_look import look_ply, look_source, reauthor_look
+from .website_company_member_date import ZIP_EPOCH, member_date
 
 logger = logging.getLogger(__name__)
 
@@ -117,12 +123,14 @@ LOOK_AS_FIRST_WRITTEN = "The look file is included as USD only, in an earlier ve
 ROTATIONS_STORED_WRONG = ("In that version each Gaussian's rotation is stored in the wrong order, so the look may not "
                           "show correctly.")
 #: Moves whenever what the builder writes changes, so a package built or refused by the earlier builder is built once
-#: more at the first pass after the release. v2 (2026-11-16): the layer's flatten note naming a host file is
-#: dropped (``place``); a package v1 refused for that note waited six hours for its retry. v3 (2026-11-18): a look
-#: is written again from its source splat with the fixed writer (every Gaussian's rotation as given) and also ships
-#: as a standard 3DGS PLY of that source. v4 (2026-11-21): the README speaks to the company in plain words (one name
-#: for the look file, no internal codes, notes as bullets), so packages built with the old README are built once more.
-BUILDER_REVISION = "website_company_simulation_builder.v4"
+#: more at the first pass after the release. v2 (2026-11-16): the layer's flatten note naming a host file is dropped
+#: (``place``); a package v1 refused for that note waited six hours for its retry. v3 (2026-11-18): a look is written
+#: again from its source splat with the fixed writer and also ships as a standard 3DGS PLY. v4 (2026-11-21): a plain
+#: README. v5 (2026-11-25): plain zip headers; ZIP64 in the local header alone made macOS refuse the zip (Error 640).
+#: v6 (2026-11-25): members dated by the capture, not 1980; an object placed where its box meets the room says so;
+#: the object's simulated variations (``variations.usda``, ``variations.json``); the mass range's basis in words.
+#: v7: variations seeded only by what the revision covers, so v6's samples are drawn once more.
+BUILDER_REVISION = "website_company_simulation_builder.v7"
 OVER_CAP = "website_company_simulation_over_size_cap"
 BUILD_TIMED_OUT = "website_company_simulation_build_timed_out"
 #: One build's deadline. A real compiled half (211 MiB of USD) copies, scans by spec walk, proves and zips in
@@ -153,8 +161,7 @@ JOINT_AS_AUTHORED = ("The joint's range is from the object's authored file and t
 #: The same, for a half whose rule is withheld (``RULE_WITHHELD_REASONS``): no rule, so no success interval.
 JOINT_AS_AUTHORED_NO_RULE = "The joint's range is from the object's authored file; no simulator moved the joint."
 PHYSICS_CHECK_WORDS = {
-    "isaac_sim": (),
-    "not_run": (NO_SIMULATOR,),
+    "isaac_sim": (), "not_run": (NO_SIMULATOR,),
     "not_run_static_check_passed": (STATIC_CHECK_PASSED, NO_SIMULATOR),
     "not_run_joint_as_authored": (NO_SIMULATOR, JOINT_AS_AUTHORED),
     "not_run_joint_as_authored_no_rule": (NO_SIMULATOR, JOINT_AS_AUTHORED_NO_RULE),
@@ -197,6 +204,18 @@ SURFACE_ESTIMATED_NO_LOOK_NOTE = ("The destination shelf or surface the job's ob
                                   "the scan (glass and other see-through or shiny surfaces often do not); it was "
                                   "estimated from its visible edges in the video. That estimate is in the collision "
                                   "file.")
+#: The same in a room package (``website_scene_handoff.write_room_package``), which reads the base scene compile sealed
+#: with the estimate (``website_scene_handoff``) but holds no object to place on it.
+SURFACE_ESTIMATED_ROOM_NOTE = ("The job's destination shelf or surface did not show in the scan (glass and other "
+                               "see-through or shiny surfaces often do not); it was estimated from its visible edges in "
+                               "the video. That estimate is in the collision file, not in the look file.")
+SURFACE_ESTIMATED_ROOM_NO_LOOK_NOTE = ("The job's destination shelf or surface did not show in the scan (glass and "
+                                       "other see-through or shiny surfaces often do not); it was estimated from its "
+                                       "visible edges in the video. That estimate is in the collision file.")
+#: For the destination piece of an estimated surface left out only for ``task_destination_surface_contact_required``,
+#: with why in ``website_destination_unheld``'s words where compile recorded it (job move-the-lamp-2, 24 Nov).
+NOT_PLACED_ON_ESTIMATED_SURFACE = "Blueprint could not place the job's object on that estimated surface."
+DESTINATION_CONTACT_CODE = "task_destination_surface_contact_required"
 #: The job's object was sized from its own points across the frames, its masks' spill left out (``website_object_extent``,
 #: read from the preparation the job's scene handoff names). A room package holds no object and says nothing of it.
 SIZE_FROM_ITS_POINTS_NOTE = ("The job's object's size was estimated from the video's points of the object that the "
@@ -215,8 +234,6 @@ SIZE_DISAGREES_WITH_PUBLISHED_NOTE = ("The published size of the job's object's 
 #: built without the look file.
 GENERATED_VIEWS_LOOK_NOTE = ("Parts of the look file were made from generated views of areas the video saw from "
                              "few angles, checked against the filmed frames and their depth.")
-#: The two places ``generated_patch`` names.
-COLLISION_ONLY, LOOK_AND_COLLISION = GENERATED_IN_COLLISION_ONLY, "look_and_collision"
 #: The look file failed its quality gate (``team_scene_robot_absent.APPEARANCE_QUALITY``) and ships as it is.
 APPEARANCE_QUALITY_NOT_PASSED = ("The look file did not pass Blueprint's image quality check; it is included as "
                                  "it is.")
@@ -259,10 +276,16 @@ OBJECT_NOT_PLACED_FLAGS = frozenset({"support_surface_not_found_under_subject",
 #: ``not_prepared``: the piece of the job it left out, never its code (the record keeps the codes) or a reason.
 NOT_PREPARED = "Blueprint could not prepare the job's {piece}."
 NOT_PREPARED_PIECES = ("object", "destination", "success rule")
+#: The same, when the job's spending cap is why (``website_scene_handoff.shipped_code`` ships the plain
+#: ``spending_cap_reached``, ``website_job_spend_cap.SPENDING_CAP_REACHED``, and ``piece_of`` names the piece): every
+#: code the piece left out for is the cap (AGENTS.md: the README says "the job reached its limit on paid work").
+NOT_PREPARED_AT_CAP = "Blueprint could not prepare the job's {piece}: the job reached its limit on paid work."
+SPENDING_CAP_REACHED = "spending_cap_reached"
+#: How many fields of the criteria the allow-list left out (``scene_package_stage.neutral_criteria``).
+FIELDS_LEFT_OUT_LINES = ["  criteria_fields_left_out counts the fields Blueprint left out of criteria: free text, which",
+                         "  could carry the site's own words, and any field outside the names it shares."]
 #: The room is as filmed: the planner's removals were not applied (``website_atlas_pipeline.job_object_review``).
 NOTHING_TAKEN_OUT = "Nothing was taken out of the room scan."
-#: The half's rule holds the object's mass and friction as ranges estimated from the video.
-OBJECT_ESTIMATES_FROM_VIDEO = "The object's mass and friction in success_rule.json are ranges estimated from the video."
 NOT_FILLED_IN = "Parts of the room the video did not show were not filled in."
 ROOM_RECORD_SCHEMA = "blueprint.room_package_inputs.v1"
 #: A one-object job no task profile models (``website_scene_handoff``; the gaps of its ``ROOM_GAPS``, pinned equal
@@ -276,7 +299,6 @@ RULE_WITHHELD_REASONS = frozenset({"website_native_task_profile_preparation_requ
 #: The stage-4 record a rigid website object passes (``task_object_artisan_candidate``, ``_usd_findings``).
 RIGID_STATIC_SCHEMA = "task_evaluation_rigid_replacement_static_qualification.v1"
 _USD = frozenset({".usd", ".usda", ".usdc", ".usdz"})
-_FIXED_TIME = (1980, 1, 1, 0, 0, 0)
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _RIGHTS_REFUSALS = re.compile(r"(source_revoked|consent_revoked|consent_expired|website_capture_withdrawn"
                               r"|capture_revoked_or_expired|website_company_simulation_not_permitted"
@@ -304,7 +326,8 @@ class PackageRefused(ValueError):
 
 
 class ShapeRefused(PackageRefused):
-    """The half's own scene cannot be staged (a ``StageRefused``): the job's room floor ships instead."""
+    """The half's own scene cannot be staged (a ``StageRefused``), or its object may not leave (a library model's
+    credit cannot be read: ``website_library_notes.refusal``): the job's room floor ships instead, flagged."""
 
 
 def package_filename(capture_id: str, request_id: str) -> str:
@@ -370,9 +393,7 @@ def simulation_source(capture_root: Path, *, queue_root: Path | None = None) -> 
                 and isinstance(status.get("team_scene_inputs_path"), str)):
             statuses.append((path.stat().st_mtime_ns, path.name, status))
     for _mtime, _name, status in sorted(statuses, reverse=True):
-        source = _half(Path(status["team_scene_inputs_path"]).parent, status, estimates=object_estimates(root),
-                       generated=generated_patch(root), look=look_views(root), capture=root,
-                       basis=success_basis(root))
+        source = _half(Path(status["team_scene_inputs_path"]).parent, status, capture=root)
         if source is not None:
             return source
     # Else the room package the scene handoff wrote (``website_scene_handoff.write_room_package``), when sealed.
@@ -535,116 +556,36 @@ def package_source(root: Path, *, queue_root: Path | None = None, manifest: Mapp
 
 
 def object_estimates(capture_root: Path) -> Mapping[str, Any] | None:
-    """The object's mass and friction ranges as preparation estimated them from the video, when recorded.
-
-    Read from the preparation the scene handoff names (inside the capture), else the default preparation record.
-    """
-    bounds = (_preparation(capture_root).get("physics") or {}).get("bounds")
-    return bounds if isinstance(bounds, Mapping) else None
-
-
-def _preparation(capture_root: Path) -> dict[str, Any]:
-    """The preparation the job's scene handoff names (inside the capture), else the default preparation record."""
-    root = Path(capture_root)
-    preparation = root / "pipeline" / "website_scene_preparation" / "preparation.json"
-    named = _read(root / "pipeline" / "website_scene_preparation" / "handoff.json").get("preparation_path")
-    if isinstance(named, str):
-        candidate = Path(named) if Path(named).is_absolute() else root / named
-        preparation = candidate if _inside(root, candidate) is not None else preparation
-    return _read(preparation)
+    """The object's mass and friction ranges in the preparation the job's handoff names (a half reads its own:
+    ``website_half_preparation``)."""
+    return half_preparation.object_estimates(half_preparation.preparation(capture_root))
 
 
 def success_basis(capture_root: Path) -> dict[str, str] | None:
-    """For each number of the rule the preparation set, where it came from: ``site_stated`` (the site's own words),
-    ``destination_area`` or ``assumed``, from the preparation's ``success_rule_basis`` when the build choice read the
-    site's words (``website_task_preparation._rule_success``); None otherwise, so its package says what it said
-    before. Never the quotes: the site's words can name the site."""
-    record = _preparation(capture_root).get("success_rule_basis")
-    fields = record.get("fields") if isinstance(record, Mapping) and record.get("applied") is True else None
-    if not isinstance(fields, Mapping):
-        return None
-    # ``site_words`` is ``website_build_choice.SUCCESS_RULE_SITE``, named here: the package lane stays off its imports.
-    words = {"site_words": "site_stated", "assumed": "assumed", "destination_area": "destination_area"}
-    found = {str(key): words[row["basis"]] for key, row in fields.items()
-             if isinstance(row, Mapping) and row.get("basis") in words}
-    return found or None
-
-
-def generated_patch(capture_root: Path) -> str | None:
-    """Where the base scene the job's scene handoff recorded keeps admitted generated geometry, or None.
-
-    ``collision_only``: only in the scan its collision was made from, beside a refined look. ``look_and_collision``:
-    any other admitted geometry (the look is the scan holding it; jobs before 2026-11-17 record no marker). The
-    handoff (sealed by its digest) names the base scene its halves are built from; a base scene with no admitted
-    generated geometry is None, so its package says what it said before.
-    """
-    root = Path(capture_root)
-    handoff = _read(root / "pipeline" / "website_scene_preparation" / "handoff.json")
-    path = handoff.get("base_scene_path")
-    if not isinstance(path, str) or handoff.get("digest") != canonical_digest(handoff, digest_field="digest"):
-        return None
-    base = _inside(root, Path(path))
-    provenance = (_read(base) if base is not None else {}).get("content_provenance")
-    if not isinstance(provenance, Mapping) or provenance.get("basis") != GENERATED_ESTIMATES_BASIS:
-        return None
-    return COLLISION_ONLY if provenance.get("generated_geometry_in") == COLLISION_ONLY else LOOK_AND_COLLISION
-
-
-def look_views(capture_root: Path) -> bool:
-    """Whether the base scene the job's scene handoff recorded has generated views in its look.
-
-    ``atlas_look_views`` (owner 2026-11-18): the refined splat also holds generated views of areas the
-    video saw from few angles, checked against the filmed frames and their depth. The handoff is sealed by
-    its digest; a base scene without the marker is False, so its package says what it said before.
-    """
-    root = Path(capture_root)
-    handoff = _read(root / "pipeline" / "website_scene_preparation" / "handoff.json")
-    path = handoff.get("base_scene_path")
-    if not isinstance(path, str) or handoff.get("digest") != canonical_digest(handoff, digest_field="digest"):
-        return False
-    base = _inside(root, Path(path))
-    provenance = (_read(base) if base is not None else {}).get("look_provenance")
-    return isinstance(provenance, Mapping) and provenance.get("generated_views_in") == GENERATED_VIEWS_IN_LOOK
+    """Where each number of the rule came from, in the preparation the job's handoff names (a half reads its own)."""
+    return half_preparation.success_basis(half_preparation.preparation(capture_root))
 
 
 def size_notes(capture_root: Path) -> dict[str, bool]:
-    """What the preparation the job's scene handoff names says of the object's size (``subject_extent``) and where it
-    rests: read from its own points, an exact model's published size that disagrees, and a destination it
-    overhangs (``destination_overhang``). Empty when none, so its package says what it said before."""
-    preparation = _preparation(capture_root)
-    extent = preparation.get("subject_extent")
-    extent = extent if isinstance(extent, Mapping) else {}
-    check = extent.get("published_cross_check") if isinstance(extent.get("published_cross_check"), Mapping) else {}
-    overhang = preparation.get("destination_overhang")
-    return {**({"size_from_its_points": True} if extent.get("status") == "from_its_own_points" else {}),
-            **({"size_disagrees_with_published": True} if check.get("status") == "disagrees" else {}),
-            **({"destination_overhang": True} if isinstance(overhang, Mapping) and overhang.get("flag") else {})}
+    """What the preparation the job's handoff names says of the object's size (a half reads its own)."""
+    return half_preparation.size_notes(half_preparation.preparation(capture_root))
 
 
-def surface_estimated(capture_root: Path) -> bool:
-    """Whether the base scene the job's scene handoff recorded holds a destination surface the scan did not show,
-    estimated from its visible edges (``scene_estimate:destination_surface_estimated``). The handoff is sealed by
-    its digest; a base scene without the row is False, so its package says what it said before."""
-    from .atlas_scene_estimates import DESTINATION_SURFACE_ESTIMATED
-    root = Path(capture_root)
-    handoff = _read(root / "pipeline" / "website_scene_preparation" / "handoff.json")
-    path = handoff.get("base_scene_path")
-    if not isinstance(path, str) or handoff.get("digest") != canonical_digest(handoff, digest_field="digest"):
-        return False
-    base = _inside(root, Path(path))
-    rows = (_read(base) if base is not None else {}).get("scene_estimates")
-    return any(isinstance(row, Mapping) and row.get("code") == DESTINATION_SURFACE_ESTIMATED
-               for row in (rows if isinstance(rows, list) else []))
-
-
-def _half(scene: Path, status: Mapping[str, Any], *, estimates: Mapping[str, Any] | None = None,
-          generated: str | None = None, look: bool = False, capture: Path | None = None,
-          basis: Mapping[str, str] | None = None) -> dict[str, Any] | None:
+def _half(scene: Path, status: Mapping[str, Any], *, generated: str | None = None, look: bool = False,
+          capture: Path | None = None) -> dict[str, Any] | None:
     """The half's plan and shipped files; a row that cannot be placed is kept as ``refusal`` naming its role. The
-    look's row carries the splat it was authored from (``look_source``) when ``capture``'s records name one."""
+    look's row carries the splat it was authored from (``look_source``) when ``capture``'s records name one. With
+    ``capture``, a half's notes are read from the preparation it was built from (``website_half_preparation``); a
+    room's are its handoff's (``generated``, ``look``)."""
     from .scene_package_stage import StageRefused, neutral_rule, placements, up_axis
     if not scene.is_absolute() or scene.is_symlink() or not scene.is_dir():
         return None
+    record, notes = _sealed_record(scene, status), _record_notes(scene, status)
+    told = half_preparation.half_disclosures(capture, record) if capture is not None and "room" not in notes else {}
+    estimates, basis = told.pop("estimates", None), told.pop("basis", None)
+    assumed = "room" not in notes and half_preparation.thresholds_assumed(record)  # the site confirmed none of them
+    # ... when it was compiled. The site may have confirmed exactly those numbers since: its status says so.
+    confirmed = assumed and half_preparation.thresholds_confirmed_later(record, status)
     for name, plan_file in [*((name, PLAN_FILE) for name in PACKET_DIRECTORIES), SCENE_PACKAGE]:
         packet = scene / name
         plan_path = _inside(scene, packet / plan_file)
@@ -653,24 +594,26 @@ def _half(scene: Path, status: Mapping[str, Any], *, estimates: Mapping[str, Any
         plan = _read(plan_path)
         if not plan:
             continue
-        notes = _record_notes(scene, status)
+        plan = library_notes.without_withheld(plan, told)  # a further object whose model cannot be credited: not placed
         source: dict[str, Any] = {"packet_dir": packet, "plan_path": plan_path, "plan": plan,
                                   "plan_digest": plan.get("plan_digest"), "status": dict(status), "files": {},
-                                  "refusal": None, **notes,
-                                  **({"generated_patch": generated} if generated else {}),
+                                  "refusal": None, **notes, **({"generated_patch": generated} if generated else {}),
                                   **({"look_views": True} if look else {}),
-                                  **({"surface_estimated": True} if capture is not None
-                                     and surface_estimated(capture) else {}),
-                                  **(size_notes(capture) if capture is not None and "room" not in notes else {}),
-                                  **(build_plan_notes(capture) if capture is not None else {}),
-                                  **(library_notes.library_models(capture) if capture is not None else {}),
+                                  **({"surface_estimated": True} if capture is not None and "room" in notes
+                                     and surface_estimated(capture) else {}), **told,
+                                  **({"thresholds_assumed": True} if assumed else {}),
+                                  **({"member_date": member_date(capture)} if capture is not None else {}),
+                                  **({"thresholds_confirmed_later": True} if confirmed else {}),
+                                  **(build_plan_notes(capture, told.get("further_objects"))
+                                     if capture is not None else {}),
                                   "physics_check": physics_check(
                                       packet, plan, rule_withheld="rule_withheld" in notes)}
         try:
             rows = placements(plan)
             axis = up_axis(plan, packet=packet)
-            rule = neutral_rule(_with_sealed_rule(plan, scene, status), estimates=estimates, packet=packet,
-                                basis=basis)
+            rule = half_preparation.with_assumed_basis(neutral_rule(
+                _with_sealed_rule(plan, scene, status), estimates=estimates, packet=packet, basis=basis), assumed,
+                confirmed=confirmed)
             room = source.get("room")
             if room is not None and (
                     name != SCENE_PACKAGE[0] or room["plan_digest"] != plan.get("plan_digest")
@@ -770,6 +713,8 @@ def _record_notes(scene: Path, status: Mapping[str, Any]) -> dict[str, Any]:
                  if isinstance(row, Mapping) and row.get("piece") in NOT_PREPARED_PIECES
                  and isinstance(row.get("code"), str)
                  and row["code"] not in OBJECT_NOT_PREPARED_FLAGS | OBJECT_NOT_PLACED_FLAGS]) else {}),
+             **{"destination_unheld": row["cause"] for row in record.get("not_prepared") or [] if isinstance(row, Mapping)
+                and row.get("code") == DESTINATION_CONTACT_CODE and row.get("cause") in unheld.CAUSES},  # typed only
              **({"nothing_taken_out": True} if JOB_OBJECT_RULE in (record.get("flags") or []) else {}),
              **({"scale_not_measured": True} if SCALE_NOT_MEASURED in (record.get("flags") or []) else {}),
              **({"not_filled_in": True} if "scene_completion_not_admitted" in (record.get("flags") or []) else {})}
@@ -828,8 +773,7 @@ def physics_check(packet: Path, plan: Mapping[str, Any], *, rule_withheld: bool 
 
 def simulation_revision(source: Mapping[str, Any], *, max_bytes: int = MAX_PACKAGE_BYTES) -> str:
     """Names this package: the files' digests, their placements, the success rule, the builder and the cap."""
-    return canonical_digest({
-        "builder": BUILDER_REVISION, "format": FORMAT, "max_bytes": int(max_bytes),
+    return canonical_digest({"builder": BUILDER_REVISION, "format": FORMAT, "max_bytes": int(max_bytes),
         "files": {prim: {key: row[key] for key in ("sha256", "size_bytes", "suffix", "placement")}
                   for prim, row in sorted(source["files"].items())},
         "rule": source.get("rule"), "axis": source.get("axis"), "refusal": source.get("refusal"),
@@ -837,9 +781,13 @@ def simulation_revision(source: Mapping[str, Any], *, max_bytes: int = MAX_PACKA
         # Only a wording that differs from the packages before it names a new revision.
         **({"physics_check": source["physics_check"]} if PHYSICS_CHECK_WORDS.get(source.get("physics_check")) else {}),
         **{key: source[key] for key in ("removed_items", "appearance_quality", "support_not_held", "room", "plan_notes",
-                                        "generated_patch", "look_views", "surface_estimated", "size_from_its_points",
-                                        "size_disagrees_with_published", "destination_overhang", "library_models",
-                                        "library_refusal")
+                                        "generated_patch", "look_views", "surface_estimated", "not_filled_in",
+                                        "size_from_its_points",
+                                        "size_disagrees_with_published", "destination_overhang",
+                                        "destination_box_meets_room", "member_date", "library_models",
+                                        "library_refusal", "thresholds_assumed", "thresholds_confirmed_later",
+                                        "object_source", "object_shape", "variation_evidence", "mass_basis",
+                                        "further_objects", "further_withheld")
            if source.get(key)},
         # The splat a look is written again from (``look_source``): a look found later, or moved, is a new package.
         **({"looks": looks} if (looks := {prim: {key: row["look_source"][key] for key in ("sha256", "runtime_to_simulator")}
@@ -1136,12 +1084,6 @@ def _layer_units(path: Path) -> tuple[str | None, float | None]:
     return (str(up) if up else None), (float(metres) if metres is not None else None)
 
 
-_SAYS = {"scene_appearance": "the look file, which shows how the site looks",
-         "scene_collision": "the site's surfaces for contact",
-         "task_object": "the job's object, at its start position", "task_support": "the surface the object goes on",
-         "replacement": "a stand-in part of the site"}
-
-
 def _root_offset(path: Path) -> dict[str, list[float]] | None:
     """The part file's own root translation and rotation, when either is not identity (1 mm, 0.001 rad)."""
     from pxr import Gf, Usd, UsdGeom
@@ -1162,138 +1104,6 @@ def _root_offset(path: Path) -> dict[str, list[float]] | None:
         return None
     return {"translation_m": [round(value, 6) for value in translation],
             "rotation_xyzw": [round(value, 6) for value in xyzw]}
-
-
-def _counted(many: str, one: str, count: int) -> str:
-    """A note with a count, in the singular for one."""
-    return one if count == 1 else many.format(count=count)
-
-
-def _stated(up: str | None, metres: float | None) -> str:
-    unit = None if metres is None else f"{metres:g} {'metre' if metres == 1 else 'metres'} per unit"
-    stated = [f"up axis {up}" if up else None, unit]
-    return " and ".join(item for item in stated if item) or "no up axis or unit"
-
-
-def _readme(source: Mapping[str, Any], placed: Mapping[str, str], names: list[str],
-            units: Mapping[str, tuple[str | None, float | None]],
-            offsets: Mapping[str, Any] | None = None, plys: Mapping[str, str] | None = None,
-            first_written: Mapping[str, Mapping[str, Any]] | None = None) -> str:
-    """Only what is true of the package in front of it. ``first_written``: the look sources that could not be
-    written again, so their looks ship as first written."""
-    plys, first_written = plys or {}, first_written or {}
-    room, withheld = source.get("room"), bool(source.get("rule_withheld"))
-    what = (["A simulation of the site for this job, with the job's object in it at its",
-             "start position as estimated from the video. Test in your own tools."] if withheld else
-            ["A simulation of the site for this job, with the job's object in it, and the rule for what counts",
-             "as the job done. Test in your own tools."] if room is None else
-            ["A simulation of the site for this job, with the job's goal region and an assumed rule for reaching",
-             "it. Test in your own tools."] if room["success_rule_defined"] else
-            ["A simulation of the site for this job. The job, as the site described it, is on the job's page.",
-             "Test in your own tools."])
-    lines = ["Simulation of the site", "", "What this is", "", *what, "",
-             "How the pieces fit", "",
-             "- scene.usda: open this one. It places every part below at its position, in /World."]
-    hidden = []
-    for prim, relative in placed.items():
-        row = source["files"][prim]
-        says = _SAYS.get(row["role"], "a part of the site")
-        visible = row["placement"]["visible"]
-        lines.append(f"- {relative} (/World/{prim}): {says}." + ("" if visible else " Hidden in scene.usda."))
-        if prim in plys:
-            lines += [f"- {plys[prim]}: the same look as a standard 3D Gaussian splat PLY, for splat viewers that do",
-                      "  not open USD. scene.usda does not use it."]
-        if not visible:
-            hidden.append(prim)
-    if any(name.startswith("scene/files/") and name != library_notes.MODEL_FILE for name in names):
-        lines.append("- scene/files/: files the parts above use.")
-    if any(name.lower().endswith((".png", ".jpg", ".jpeg")) for name in names):
-        lines.append("- Textures were rewritten without their colour profile and EXIF data, so a photo that relied on "
-                     "an EXIF rotation shows unrotated.")
-    if room is None and not withheld:
-        lines += ["- success_rule.json: what counts as done, as numbers, with the run's timing and the object's",
-                  "  start position and size where known."]
-        if isinstance(source.get("rule"), Mapping) and source["rule"].get("criteria_basis"):
-            lines += ["  criteria_basis says, for each number Blueprint set, whether the site's own words state it",
-                      "  (site_stated), it is the goal area's radius (destination_area) or Blueprint's default (assumed)."]
-    elif room is not None and room["success_rule_defined"]:
-        lines += ["- success_rule.json: the goal region (surface_target: radius_m around surface_position_world_m,",
-                  "  the middle of the goal's footprint at the lowest point of it the video shows) and how long",
-                  "  the robot must stay within it (settling.stable_seconds)."]
-    lines += ["- README.txt: this file.", ""]
-    lines += ["Each part's file is referenced on a child prim, /World/<part>/Asset, under the part's position and",
-              "orientation in the simulation, which are on /World/<part>. The file keeps its own root transform."]
-    for prim, note in sorted((offsets or {}).items()):
-        lines += [f"/World/{prim}: this part's file carries its own offset (its root prim is moved or turned",
-                  "inside the file" + ("" if withheld else "; see part_notes in success_rule.json")
-                  + "). Where a tool places a file's root at the",
-                  "part's position instead of under it, this part lands somewhere else: check it."]
-    for prim in hidden:
-        lines += [f"/World/{prim} is hidden: it is for contact, not for display.",
-                  "To see it, set its visibility to inherited (in usdview: select it and press Make Visible)."]
-    unscaled = bool((room or {}).get("scale_not_measured"))  # its units relative (``atlas_unscaled_room``)
-    lines += ["", "Units and axes", "", UNITS_LINE if unscaled else "- scene.usda is in metres (1 unit is 1 metre), "
-              "radians and seconds.", f"- Up is +{source['axis']} in scene.usda."]
-    for prim, relative in placed.items():
-        lines.append(f"- {relative} states {_stated(*units[prim])}.")
-    for prim, relative in plys.items():
-        lines += [f"- {relative} holds the Gaussians where {placed[prim]} places them (that file's own transform",
-                  f"  applied), in its frame: {_stated(*units[prim])}. A PLY states no axis, so a viewer that",
-                  "  assumes another up axis shows it turned."]
-    if source.get("appearance_representation") == "particlefield_3d_gaussian_splat" and not source.get("look_left_out"):
-        lines += ["- The look file is a 3D Gaussian splat stored as USD particle fields. Some tools cannot show",
-                  "  it; the hidden collision part holds the room's geometry."]
-    lines += ["", "How it was made", "", *(MADE_LINES if unscaled else (
-              "Built from one phone video of the site. Sizes, distances and positions are estimates from that",
-              "video, not measurements. A result in this simulation is not a promise of what a robot does at the",
-              "site, and says nothing about safety. No robot is included: bring your own."))]
-    import textwrap
-
-    notes = [*(source.get("plan_notes") or []), *([LOOK_LEFT_OUT] if source.get("look_left_out") else []),
-             *([PLY_LEFT_OUT] if source.get("ply_left_out") and not source.get("look_left_out") else []),
-             *([LOOK_AS_FIRST_WRITTEN, *([ROTATIONS_STORED_WRONG] if any(row["first_rotations_scrambled"]
-                                                                        for row in first_written.values()) else [])]
-               if first_written and not source.get("look_left_out") else []),
-             *(PHYSICS_CHECK_WORDS.get(source.get("physics_check")) or ()),
-             *([_counted(*((FURNITURE_REMOVED_NO_LOOK, FURNITURE_REMOVED_NO_LOOK_ONE) if source.get("look_left_out")
-                           else (FURNITURE_REMOVED, FURNITURE_REMOVED_ONE)), source["removed_items"])]
-               if source.get("removed_items") else []),
-             *([APPEARANCE_QUALITY_NOT_PASSED] if source.get("appearance_quality") else []),
-             *([GENERATED_VIEWS_LOOK_NOTE] if source.get("look_views") and not source.get("look_left_out") else []),
-             *([GENERATED_NO_LOOK_NOTE if source.get("look_left_out")
-                else GENERATED_COLLISION_ONLY_NOTE if source["generated_patch"] == COLLISION_ONLY
-                else GENERATED_LOOK_AND_COLLISION_NOTE] if source.get("generated_patch") else []),
-             *([SURFACE_ESTIMATED_NO_LOOK_NOTE if source.get("look_left_out") else SURFACE_ESTIMATED_NOTE]
-               if source.get("surface_estimated") else []),
-             *([SIZE_FROM_ITS_POINTS_NOTE] if source.get("size_from_its_points") else []),
-             *([SIZE_DISAGREES_WITH_PUBLISHED_NOTE] if source.get("size_disagrees_with_published") else []),
-             *([DESTINATION_OVERHANG_NOTE] if source.get("destination_overhang") else []),
-             *([SUPPORT_REGION_NOT_HELD if source["support_not_held"] == "region" else SUPPORT_NOT_HELD]
-               if source.get("support_not_held") and not withheld else []),
-             *([ROOM_NOT_RUN, GOAL_ESTIMATED if room["success_rule_assumed"] else NO_RULE,
-                *([NOT_FOUND] if room.get("not_found") else []),
-                *([NOT_LOCATED] if room.get("not_located") else []),
-                *([OBJECT_NOT_PREPARED] if room.get("object_not_prepared") else []),
-                *([OBJECT_NOT_PLACED] if room.get("object_not_placed") else []),
-                *[NOT_PREPARED.format(piece=piece) for piece in NOT_PREPARED_PIECES
-                  if any(named == piece for named, _code in room.get("not_prepared") or [])],
-                *([OBJECTS_IN_SCAN if room["objects_in_scan"]
-                   else _counted(OBJECTS_TAKEN_OUT, OBJECTS_TAKEN_OUT_ONE, room["objects"])]
-                  if room.get("objects") else []),
-                *([NOTHING_TAKEN_OUT] if room.get("nothing_taken_out") else []),
-                *([NOT_FILLED_IN] if room.get("not_filled_in") else []), *([SCALE_NOT_MEASURED_NOTE] if unscaled else [])]
-               if room is not None else []),
-             *([NO_RULE] if withheld else []),
-             *([OBJECT_ESTIMATES_FROM_VIDEO] if (source.get("rule") or {}).get("object_estimates_from_video") else [])]
-    # One bullet per note, under its own heading, so a reader can pick out the ones that matter.
-    lines += ["", "Notes on this simulation", ""] if notes else []
-    for note in notes:
-        lines += textwrap.wrap(note, width=100, initial_indent="- ", subsequent_indent="  ",
-                               break_long_words=False, break_on_hyphens=False)
-    lines += [*library_notes.readme_lines(source), "", "Terms", "",
-              "Use this package only to decide whether you can do this job. Do not pass it on and do not use it",
-              "to train software. Blueprint may ask you to delete it; then delete every copy.", ""]
-    return "\n".join(lines)
 
 
 def without_look(source: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -1332,7 +1142,7 @@ def build_package(source: Mapping[str, Any], output: Path, *, literals: list[tup
     if source.get("refusal"):
         raise ShapeRefused(source["refusal"])
     if library_notes.refusal(source):  # an object built from a library model never leaves without its credit
-        raise PackageRefused(library_notes.refusal(source), "task_object")
+        raise ShapeRefused(library_notes.refusal(source), "task_object")  # the room floor still ships
     if sum(row["size_bytes"] for row in source["files"].values()) > MAX_SOURCE_BYTES:
         raise ValueError(OVER_CAP)
     options = {"literals": literals, "words": words, "max_bytes": max_bytes, "deadline": deadline}
@@ -1374,10 +1184,10 @@ def _build_once(source: Mapping[str, Any], output: Path, *, literals: list[tuple
 
     from .outbound_file_scan import literal_forms, scan_tree
     from .scene_package_stage import StageRefused, write_stage
+    from .website_company_readme import readme
     output.parent.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix=STAGING + "-", dir=output.parent))
-    staging, scratch = work / "package", work / "scan"
-    partial = work / "simulation.zip.partial"
+    staging, scratch, partial = work / "package", work / "scan", work / "simulation.zip.partial"
     staging.mkdir(mode=0o750)
     scratch.mkdir(mode=0o700)
     try:
@@ -1434,11 +1244,11 @@ def _build_once(source: Mapping[str, Any], output: Path, *, literals: list[tuple
                                       for prim, offset in sorted(offsets.items())}
             (staging / "success_rule.json").write_text(json.dumps(rule, indent=2, sort_keys=True) + "\n",
                                                        encoding="utf-8")
+        varied = variations.write(source, staging, placed)  # each object's simulated variations, said to be so
         names = sorted(path.relative_to(staging).as_posix() for path in staging.rglob("*") if path.is_file())
-        credited = {"library_files": library_notes.credited_files(source, staging, placed)}  # every file of a model
-        (staging / "README.txt").write_text(_readme({**source, **credited}, placed, [*names, "README.txt"], units,
-                                                    offsets, plys, first_written),
-                                            encoding="utf-8")
+        credited = library_notes.credited(source, staging, placed)  # every file of each model, by its credit
+        (staging / "README.txt").write_text(readme({**source, **credited, **varied}, placed, [*names, "README.txt"],
+                                                   units, offsets, plys, first_written), encoding="utf-8")
         on_time()
         _resolves_inside(staging, room=source.get("room") is not None)
         findings = scan_tree(staging, [*literal_forms(literals), *(words or [])], scratch=scratch, before_each=on_time,
@@ -1452,9 +1262,10 @@ def _build_once(source: Mapping[str, Any], output: Path, *, literals: list[tuple
         names = sorted(path.relative_to(staging).as_posix() for path in staging.rglob("*") if path.is_file())
         with zipfile.ZipFile(partial, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
             for name in names:
-                info = zipfile.ZipInfo(name, date_time=_FIXED_TIME)
+                info = zipfile.ZipInfo(name, date_time=tuple(source.get("member_date") or ZIP_EPOCH))
                 info.compress_type, info.create_system, info.external_attr = zipfile.ZIP_DEFLATED, 3, 0o100644 << 16
-                with (staging / name).open("rb") as stream, archive.open(info, "w", force_zip64=True) as member:
+                info.file_size = (staging / name).stat().st_size
+                with (staging / name).open("rb") as stream, archive.open(info, "w") as member:
                     shutil.copyfileobj(stream, member, 8 << 20)
         size = partial.stat().st_size
         if size > max_bytes:
@@ -1487,16 +1298,42 @@ def _resolves_inside(staging: Path, *, room: bool = False) -> None:
 
 # --- publishing -------------------------------------------------------------------------------------------------
 
-def package_record(*, identity: Mapping[str, str], manifest: Mapping[str, Any]) -> dict[str, Any]:
-    """What the WebApp may store: the package's identity, never a path, object key or person."""
+#: The neutral prim of the job's object (``scene_package_stage.ROLE_PRIMS``): in the package's placed parts exactly
+#: when the job's object ships in it. A room package, or a floor standing in for a refused half, has none.
+OBJECT_PRIM = "Object"
+#: The WebApp's answer while its reader of ``website_company_simulation.v1`` is strict and predates
+#: ``object_included`` (its route's schema failure, a 409 with this code).
+RECORD_REFUSED = "website_company_simulation_invalid"
+
+
+def object_included(manifest: Mapping[str, Any]) -> bool:
+    """Whether the job's object is in the package the manifest names: its placed parts hold the object's prim."""
+    files = (manifest.get("source") or {}).get("files")
+    return isinstance(files, Mapping) and OBJECT_PRIM in files
+
+
+def package_record(*, identity: Mapping[str, str], manifest: Mapping[str, Any],
+                   with_object_included: bool = True) -> dict[str, Any]:
+    """What the WebApp may store: the package's identity, never a path, object key or person.
+
+    ``object_included`` (2026-11-24, added compatibly) is true only when the job's object is in the package. A
+    website whose strict reader predates it refuses the record (``RECORD_REFUSED``); the same record without it is
+    then sent (``_publish_built``), so the package still reaches the companies and nothing waits for a deploy.
+    """
     built, basis = manifest["package"], manifest["permission"]
     value = {"schema_version": PACKAGE_SCHEMA, "capture_id": identity["capture_id"],
              "simulation_revision": manifest["simulation_revision"], "state": "ready", "format": built["format"],
              "content_type": built["content_type"], "digest": built["digest"], "size_bytes": built["size_bytes"],
              "files": list(built["files"]), "permission_basis": basis["permission_basis"],
-             "statement_version": basis["statement_version"], "updated_at_epoch": int(manifest["built_at_epoch"])}
+             "statement_version": basis["statement_version"], "updated_at_epoch": int(manifest["built_at_epoch"]),
+             **({"object_included": object_included(manifest)} if with_object_included else {})}
     value["simulation_digest"] = cross_runtime_canonical_digest(value)
     return value
+
+
+def _record_refused(error: BaseException) -> bool:
+    """The website's strict reader refused the record's shape (not its rights, its revision or its digest)."""
+    return f"_http_409:{RECORD_REFUSED}" in str(error)
 
 
 @contextmanager
@@ -1724,7 +1561,9 @@ def _publish(root, now, check_rights, archive, retract, deliver, queue_root, max
         known_over = _size_over(manifest, revision)
     base = {"schema_version": MANIFEST_SCHEMA, **identity, "simulation_revision": revision,
             "source": {"plan_digest": source.get("plan_digest"),
-                       "files": {prim: row["sha256"] for prim, row in sorted(source["files"].items())}},
+                       "files": {prim: row["sha256"] for prim, row in sorted(source["files"].items())},
+                       # Flagged: a further object left out for its library model's rights (never its geometry).
+                       **({"further_withheld": source["further_withheld"]} if source.get("further_withheld") else {})},
             "upload_sha256": upload, "permission": basis, "built_at_epoch": int(now()), "archive": None,
             "delivered": None, "source_kind": source["source_kind"], "size_rule": SIZE_RULE,
             # Outside the revision: why a floor ships, and the refused half it stands for (never rebuilt as it is).
@@ -1866,7 +1705,17 @@ def _publish_built(root, identity, manifest, manifest_path, package_path, basis,
         permission.take_back(manifest, manifest_path, retract)
         return {"status": "withdrawn"}
     try:
-        deliver(record, identity=identity)
+        try:
+            deliver(record, identity=identity)
+        except Exception as error:  # only the record's shape is retried here
+            if "object_included" not in record or not _record_refused(error):
+                raise
+            # A website that predates ``object_included``: the same package, its record without the field. The
+            # digest that is out is this one, so a later pass finds it current and never sends it again.
+            record = package_record(identity=identity, manifest=manifest, with_object_included=False)
+            manifest["simulation_digest"] = record["simulation_digest"]
+            write_json(manifest_path, manifest)
+            deliver(record, identity=identity)
     except Exception as error:  # noqa: BLE001 - classified below; the archive stands only with rights
         reason = _own_reason(error)
         if permission.RIGHTS_REFUSALS.search(str(error)):

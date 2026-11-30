@@ -319,6 +319,40 @@ def read_standard_3dgs_ply(path: str | Path) -> SplatData:
     )
 
 
+def standard_3dgs_ply_rows(path: str | Path) -> tuple[np.ndarray, dict[str, int]]:
+    """A standard float 3DGS PLY's body as a read-only ``(count, properties)`` float32 memory map, and each
+    property's column, after :func:`read_standard_3dgs_ply`'s checks in its order.
+
+    Nothing is decoded here: a caller reads the rows and columns it uses, a run at a time, and
+    each value is the one :func:`read_standard_3dgs_ply` gives.
+    """
+    path = Path(path)
+    with open(path, "rb") as handle:
+        fmt, count, props, offset = _parse_ply_header(handle)
+    if fmt != "binary_little_endian":
+        raise ValueError(f"unsupported PLY format '{fmt}' (need binary_little_endian)")
+    if any(ptype not in _FLOAT_PLY_TYPES for ptype, _ in props):
+        raise ValueError("non-float vertex property; not a standard 3DGS float PLY")
+    names = [name for _, name in props]
+    index = {name: i for i, name in enumerate(names)}
+    missing = [key for key in _REQUIRED_3DGS_PROPS if key not in index]
+    if missing:
+        raise ValueError(f"missing 3dgs properties: {missing}")
+    ncol = len(props)
+    available = max(0, path.stat().st_size - offset) // 4
+    if available < count * ncol:
+        raise ValueError(f"truncated PLY body: expected {count * ncol} floats, got {min(available, count * ncol)}")
+    rest = [name for name in names if re.fullmatch(r"f_rest_[0-9]+", name)]
+    if rest:
+        coefficient_count = 1 + (len(rest) // 3)
+        degree = int(round(coefficient_count**0.5)) - 1
+        if len(rest) % 3 or (degree + 1) ** 2 != coefficient_count:
+            raise ValueError("invalid f_rest property count for spherical harmonics")
+    rows = (np.memmap(path, dtype="<f4", mode="r", offset=offset, shape=(count, ncol)) if count
+            else np.zeros((0, ncol), dtype="<f4"))
+    return rows, index
+
+
 def read_aura_2dgs_surfel_ply(path: str | Path) -> GaussianSurfelData:
     """Read the exact AuraFusion360 float-PLY surflet layout.
 
@@ -418,14 +452,23 @@ def float_ply_header(count: int, names: Sequence[str]) -> bytes:
     return "\n".join(header).encode("ascii")
 
 
+#: Vertex rows a float PLY is written at once: its rows are interleaved a run at a
+#: time, so writing never holds a second, interleaved copy of every splat field
+#: (0.85 GiB per copy for a 16.2 M-Gaussian draft).
+FLOAT_PLY_CHUNK_ROWS = 1 << 20
+
+
 def _write_float_ply(path: Path, count: int, order: Sequence[tuple[str, np.ndarray]]) -> Path:
     """A binary little-endian PLY of one ``vertex`` element, one float32 column per (name, values) in order."""
-    table = np.empty((count, len(order)), dtype="<f4")
-    for col, (_, values) in enumerate(order):
-        table[:, col] = np.asarray(values, dtype="<f4")
+    columns = [np.broadcast_to(np.asarray(values), (count,)) for _, values in order]
     with open(path, "wb") as handle:
         handle.write(float_ply_header(count, [name for name, _ in order]))
-        handle.write(table.tobytes(order="C"))
+        for start in range(0, count, FLOAT_PLY_CHUNK_ROWS):
+            stop = min(count, start + FLOAT_PLY_CHUNK_ROWS)
+            table = np.empty((stop - start, len(order)), dtype="<f4")
+            for col, values in enumerate(columns):
+                table[:, col] = np.asarray(values[start:stop], dtype="<f4")
+            handle.write(table.tobytes(order="C"))
     return path
 
 

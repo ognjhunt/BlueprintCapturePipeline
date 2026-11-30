@@ -5,12 +5,15 @@ pointer to it.
 
 ## Mission
 
-A site films one recurring job once and uploads the video through the WebApp.
-Blueprint turns it into a **job packet** that any robot deployment company can
-evaluate without visiting, sends it to deployment companies Blueprint has
-approved, and tells the site who will take the job and on what evidence. This
-repo is the packet factory: it reads the video, builds the simulation of the
-site with the job's object in it, and carries the job's success rule. WebApp
+A site posts one recurring job from its description through the WebApp
+(owner, 2026-11-29); a video is optional, and a site that adds one uploads it
+through the WebApp. Blueprint turns the job into a **job packet** that any
+robot deployment company can evaluate without visiting, sends it to deployment
+companies Blueprint has approved, and tells the site who will take the job and
+on what evidence. This repo is the packet factory for a job's video: it reads
+the video, publishes the job's sound-free clip, builds the simulation of the
+site with the job's object in it when a deployment company asks for it, and
+carries the job's success rule. A job with no video never reaches this repo. WebApp
 owns the site side: the job page, the first look on paper, the site's
 permissions and the responses of deployment companies.
 
@@ -29,6 +32,19 @@ run, the provider terms and retention, faces blurred in the frames sent to
 World Labs, and the spend limits and admissions below. In build, Pipeline
 first: a website job's room step ships the room as filmed, flagged, for
 anything else, and a stuck job retries by itself.
+
+Owner direction, 2026-11-28: the goal is more deployments. A deployment
+company publishes one standing deployment offer; a site asks for it with one
+press, or the company sends it on a job that fits and the site accepts
+(WebApp). The pages say "deployment", never "pilot", and "job" stays the main
+word. The simulation of a site is built when an approved deployment
+company asks for it on that job and the job has a video
+(`website_simulation_request`); until then a job keeps its sound-free clip and
+buys nothing.
+
+Owner direction, 2026-11-29: a job is posted from its description; a video is
+optional, a company can ask for one, and the simulation is built when a company
+asks and a video exists.
 
 Blueprint no longer runs robot software in the simulation. The owner dropped
 the early trial of openly available robot software on 2026-11-14: its timer is
@@ -91,7 +107,7 @@ decision for the owner.
 | Atlas review, per review | at most $5 (schema) | Render `BLUEPRINT_WEBSITE_ATLAS_RUNTIME_POLICY_JSON` (`maximum_review_cost_usd`); same file | unverified (B-03 read $4 and $1) |
 | Website scene sponsorship | its scene allowance (below) and 1–32 paid attempts; TTL up to 7 days (schema). Its upstream and total dollar figures, and the Atlas grants' dollar figures, are still carried for the grants' digests but no longer read as money: the job's $40 is | Render `BLUEPRINT_WEBSITE_SCENE_SPONSORSHIP_JSON`; schema in WebApp `server/utils/websiteSceneSponsorship.ts` | unverified |
 | Scene budget, per website scene intent | sponsorship `native_max_spend_usd`, never above the job's $40, counted in full on the job's ledger while the intent can still start an attempt. Nothing extends it. An intent whose holds leave no room ends `spending_cap_reached`. | WebApp sponsorship; `scene_spend_budget` in `src/blueprint_pipeline/task_evaluation_scene_intake.py` | unverified (B-03: capture-447 $20 at intake) |
-| ARTISAN authoring, per object, cumulative across resumes | $12 (gpt-6.1-sol; owner direction 2026-11-02, down from gpt-6-astra's $25). The build plan's first object authors inside the scene intake's allowance; each further object it generates reserves this cap as its own row on the job's WebApp ledger, in the plan's order, inside the job's $40, and settles at what it cost. When the WebApp refuses one, that object and every lower-ranked generated one stay as filmed, named, under the machine reason `spending_cap_reached`; the README says "the job reached its limit on paid work". The refusal code, `website_scene_preparation_budget_exhausted`, is kept as received: the WebApp sends it for the $40 cap and for the job's paid-request count alike, so no record says which. Library and parametric objects reserve nothing (owner decision 2026-11-23) | `ARTISAN_AUTHORING_CAP_USD` in `src/blueprint_pipeline/task_object_authoring_backend.py`, the code default and what the deploy installs as host `BLUEPRINT_ARTISAN_AUTHORING_MAX_COST_USD`; extra objects: `website_build_budget.admit_extra_objects`, through `reserve_website_preparation_spend` and WebApp `checkWebsiteJobCeiling`. Design: [`docs/architecture/metered-spend.md`](docs/architecture/metered-spend.md#extra-objects-inside-the-40-2026-11-23) | code; host value set by the next deploy (B-03: capture-447 ran at $25). Extra objects: code, called by no live route yet (one object per job today) |
+| ARTISAN authoring, per object, cumulative across resumes | $12 (gpt-6.1-sol; owner direction 2026-11-02, down from gpt-6-astra's $25). The build plan's first object authors inside the scene intake's allowance; each further object it generates reserves this cap as its own row on the job's WebApp ledger, in the plan's order, inside the job's $40, and settles at what it cost. When the WebApp refuses one, that object and every lower-ranked generated one stay as filmed, named, under the machine reason `spending_cap_reached`; the README says "the job reached its limit on paid work". The refusal code, `website_scene_preparation_budget_exhausted`, is kept as received: the WebApp sends it for the $40 cap and for the job's paid-request count alike, so no record says which. Library and parametric objects reserve nothing (owner decision 2026-11-23) | `ARTISAN_AUTHORING_CAP_USD` in `src/blueprint_pipeline/task_object_authoring_backend.py`, the code default and what the deploy installs as host `BLUEPRINT_ARTISAN_AUTHORING_MAX_COST_USD`; extra objects: `website_build_budget.reserve_at_removal` → `admit_extra_objects`, through `reserve_website_preparation_spend` (naming `held_ahead_usd`, what the scored object still needs) and WebApp `reserveWebsitePreparationSpend` / `checkWebsiteJobCeiling`; authored and settled in `website_further_artisan`. Design: [`docs/architecture/metered-spend.md`](docs/architecture/metered-spend.md#extra-objects-inside-the-40-2026-11-23) | code; host value set by the next deploy (B-03: capture-447 ran at $25). Extra objects (several objects per job stage 6): on the live route, the Atlas job reserves each paid further object as it seals its decision, before the room is reconstructed, with the scored object's scene allowance and the scan's share left held ahead (counted by the WebApp, never held), and compile authors and settles each admitted one. It engages only on a host that can run ARTISAN for one further object (`website_further_artisan.installed_runner`), and none can yet, so today nothing is reserved and a paid further object stays in the scan as filmed; free further objects are built as since stage 5 (nothing reserved) |
 | Astra CAD/Blender authoring, per stage (when that backend runs) | $5 default, at most $25 | `MIN_ASTRA_AUTHORING_SPEND_USD`, `MAX_ASTRA_AUTHORING_SPEND_USD` in `src/blueprint_pipeline/task_evaluation_scene_configuration_runtime_budget.py` | code |
 | Compute, per scene-configuration GPU attempt | at most $6 and $0.80/h; both shrink to fit the scene budget left | `MAX_PROVIDER_COMPUTE_SPEND_USD`, `MAX_HOURLY_RATE_USD` in `task_evaluation_scene_configuration_runtime_budget.py`; `spend_block` in `task_evaluation_scene_configuration_submission_records.py` | code |
 | Rigid robot-free probe | $1.00, at most $0.80/h, 1 h TTL | `HARD_CAP_USD` in `src/blueprint_pipeline/rigid_robot_free_probe_lane.py`; reserved on the upstream ledger, then settled to the run's budget-ledger estimate once its teardown is proven (`rigid_robot_free_probe_settlement.py`) | code |
@@ -118,8 +134,9 @@ Runbooks for credit, provider spend, disk and stalls: [`docs/runbooks/beta-opera
 
 `BlueprintCapture`, `Blueprint-WebApp` and this repo are sibling checkouts;
 where they live depends on the environment. If a sibling you need is missing,
-say so. The `BlueprintCapture` phone apps are not in use: a person who works at
-the site films the job on their own phone and uploads it through the WebApp.
+say so. The `BlueprintCapture` phone apps are not in use: when a site adds a
+video, a person who works at the site films the job on their own phone and
+uploads it through the WebApp.
 That repository is kept for its `extractFrames` upload hand-off; see "How
 Capture Works" in `PLATFORM_CONTEXT.md`.
 

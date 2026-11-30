@@ -36,7 +36,8 @@ from .website_assembly_coverage import assembly_constraints, assembly_contract, 
 from .website_build_choice import chosen_destination_rows, chosen_mechanism, success_with_site_numbers
 from .website_task_context_contracts import (GEOMETRY_ONLY_BLOCKER, authoring_admission_blockers,
                                              without_withheld_gap)
-from .website_preparation_contracts import scene_configuration_max_retries
+from .website_preparation_request import (CLAIM_CEILING, compose_back_record, composed_removal_manifest,
+                                          geometry_origin, intake_request, request_subject)
 from .website_task_masks import decode_track_mask, estimate_region_bounds, estimate_target_bounds
 from .website_track_mask_codec import canonical_track_digest, load_track_json
 from .website_support_geometry import (REGION_EDGE_ROUNDING_M, destination_clear_of_start, on_surface_radius,
@@ -65,7 +66,6 @@ def _front_normal_undetermined(*values: Any) -> ValueError:
     body = json.dumps([np.round(np.asarray(value, dtype=float), 9).tolist() for value in values])
     return DeterministicRefusal("website_front_normal_undetermined", step="website_front_normal",
                                 inputs={"geometry_sha256": "sha256:" + hashlib.sha256(body.encode()).hexdigest()})
-CLAIM_CEILING = "development_only"
 _UP_INDEX = {"Y": 1, "-Y": 1, "Z": 2}
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 SUCCESS = {"control_frequency_hz": 15, "maximum_episode_seconds": 24.0, "minimum_lift_m": 0.05,
@@ -1078,13 +1078,16 @@ def compile_website_scene_preparation(*, task_context: Mapping[str, Any], task_m
                                       atlas_route: str = "full",
                                       artisan_provider_choice: Any = None, build_choice: Any = None,
                                       rule_withheld: Mapping[str, Any] | None = None,
-                                      success_rule: Mapping[str, Any] | None = None) -> dict[str, Any]:
+                                      success_rule: Mapping[str, Any] | None = None,
+                                      further_objects: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any]:
     """``atlas_route="geometry_only"``: the Atlas job kept the scene as filmed
     (``website_atlas_pipeline.ROUTE_ENV``). The preparation is for the robot fit check
     only and never an intake (``GEOMETRY_ONLY_BLOCKER``); a captured rigid subject's box
     is cut out of the collider before any lookup.
 
     ``success_rule``: the numbers of the rule the site's words state (``website_build_choice.success_with_site_numbers``).
+    ``further_objects``: a several-object job's further objects (``website_further_objects.sealed_inputs``), each
+    composed when free and placeable, else named with why and flagged (``compose``); never a stop or a hold.
     """
     if atlas_route not in ("full", "geometry_only"):
         raise ValueError("atlas_route_invalid")
@@ -1137,7 +1140,8 @@ def compile_website_scene_preparation(*, task_context: Mapping[str, Any], task_m
     up = _UP_INDEX[base_scene["up_axis"]]
     up_sign = -1 if base_scene["up_axis"] == "-Y" else 1
     targets = {row["target_id"]: row for row in task_masks["targets"]}
-    removed = [row for row in removal_manifest["entries"] if row.get("task_effect") == "manipulated"]
+    from . import website_further_objects as further  # a further object composition may take is never held
+    removed = further.scored_entries(removal_manifest["entries"], further_objects)
     synthetic = removal_manifest.get("synthetic_subject")
     if synthetic is not None:
         # A task that adds a new object removes nothing: the object is designed
@@ -1284,7 +1288,7 @@ def compile_website_scene_preparation(*, task_context: Mapping[str, Any], task_m
                 base_scene, collider = excised["base_scene"], excised["collider"]
                 write_json(output_root / "base_scene.json", base_scene)
         blockers.append(GEOMETRY_ONLY_BLOCKER)
-    support, collider_conditioning, surface_estimate = None, None, {}
+    support, collider_conditioning, surface_estimate, lookup = None, None, {}, None
     if not independent_object:
         if not articulated:  # A destination surface the scan missed (glass) is estimated from its visible edges.
             from .website_unscanned_surface import estimate_unscanned_destination
@@ -1354,6 +1358,7 @@ def compile_website_scene_preparation(*, task_context: Mapping[str, Any], task_m
                                                 relative_error=DIMENSION_RELATIVE_ERROR, development=False)
     destination = distinct_support = relocation = region_record = surface_target_admission = region_outline = None
     overhang = None  # the destination's surface a little smaller than the object (``website_destination_overhang``)
+    destination_unheld: dict[str, Any] = {}  # what the destination's search found where no spot held the object
     destination_choice = None
     interior = None
     from .website_destination_choice import SITE_CHOICE, settle_place  # the places offered; the site's pick
@@ -1442,7 +1447,8 @@ def compile_website_scene_preparation(*, task_context: Mapping[str, Any], task_m
             destination_support, overhang, position = placed_clear(collider, destination_min, destination_max,
                 position, destination_support, up=up, meters_per_unit=mpu, up_sign=up_sign,
                 placement_residual_m=residual, radius=radius, runtime_to_sim=runtime_to_sim,
-                start=(subject_min, subject_max), start_support=support, clearance=clearance, look=look)
+                start=(subject_min, subject_max), start_support=support, clearance=clearance, look=look,
+                why=destination_unheld)
             if destination_support is None:
                 blockers.append("task_destination_surface_contact_required")
             else:
@@ -1825,10 +1831,6 @@ def compile_website_scene_preparation(*, task_context: Mapping[str, Any], task_m
                     {"part_id": part, "reason": "builder_cannot_place_measured_extent", "builder_code": str(exc),
                      "frame_ids": list(withdrawn["frame_ids"]), "withdrawn_box_assembly_m": withdrawn["box_assembly_m"]}]
     thumbnail = _thumbnail(track, frames_by_id, output_root / "thumbnail.png")
-    # Capture consent permits scene preparation; it does not manufacture a
-    # paid simulation authorization or accept provider terms on the owner's behalf.
-    owner = dict(spend.get("owner") or {})
-    consent = dict(spend.get("consent") or {})
     if authoring_provider == "anthropic":
         if authoring_backend != "astra_cad_blender_v1":
             raise ValueError("website_artisan_provider_unsupported_explicit_legacy_backend_required")
@@ -1846,42 +1848,21 @@ def compile_website_scene_preparation(*, task_context: Mapping[str, Any], task_m
             authoring_agent_runtime="openai_agents_api", authoring_model="gpt-6.1-sol",
             agents_api_policy=dict(spend["agents_api_policy"]))
     blockers.extend(admission)  # the Anthropic terms, the Agents API authority, the execution authority, the rights
+    placed_further = further.place(further_objects, entries=removal_manifest["entries"], targets=targets,
+        frames=source_geometry["frames"], matrix=matrix, runtime_to_sim=runtime_to_sim, residual=residual,
+        collider=None if independent_object or lookup is None else collider, up=up, up_sign=up_sign, mpu=mpu,
+        scored=(subject_min, subject_max), destination=destination, output_root=output_root, task_context=task_context,
+        strategy="articulated_open_close" if articulated else "pick_and_place", tolerance=DIMENSION_RELATIVE_ERROR,
+        origin=geometry_origin(designed=False, atlas_route=atlas_route))  # each was filmed
     rule_success, success_basis = success_with_site_numbers(articulated=articulated, destination=destination, defaults={
         "rigid": SUCCESS, "opening": ARTICULATED_SUCCESS}, success_rule=success_rule, rule_withheld=rule_withheld)
-    request = {
-        "schema_version": intake.REQUEST_SCHEMA, "submission_id": capture_id, "owner": owner,
-        "source": {"kind": "gaussian_splat", "binding_id": base_scene["splat_binding_id"],
-                   "content_digest": base_scene["splat_digest"]},
-        # The preparation below binds the reconstructed collider and estimated
-        # registration. This is not an owner-uploaded companion mesh or an
-        # owner declaration of its coordinate frame.
-        "task": {"task_id": "website-" + task_context["context_digest"][7:27],
-                 "strategy": "articulated_open_close" if articulated else "pick_and_place",
-                 "subject": {"description": subject_entry.get("semantic_label") or subject_entry["target_id"],
-                             "aabb_min_xyz": sim_min, "aabb_max_xyz": sim_max,
-                             "coordinate_frame": "Z_up_estimated_meters",
-                             "geometry_origin": "synthetic_design" if synthetic is not None
-                             else "retained_in_captured_reconstruction" if atlas_route == "geometry_only"
-                             else "removed_before_reconstruction",
-                             "complete_object_dimensions": body is not None or synthetic is not None},
-                 "support": {"description": subject_entry.get("support_label") or "support surface under subject",
-                             "aabb_min_xyz": sim_support[0], "aabb_max_xyz": sim_support[1]},
-                 **({"articulation": mechanism, "success": rule_success} if articulated else
-                    {"destination": destination or {"needs_input": "task_destination_pose_required"},
-                     # The object's centre ends within the destination's area: its radius is the tolerance
-                     # (``website_destination_area``) unless the site's words ask for less.
-                     "success": rule_success})},
-        "execution": {"purpose": "scene_preparation", "max_total_spend_usd": spend["max_total_spend_usd"],
-                      "max_paid_attempts": spend["max_paid_attempts"],
-                      "max_retries": scene_configuration_max_retries(spend),
-                      "expires_at_epoch": spend["expires_at_epoch"],
-                      "allowed_providers": (["vast", "openai", "anthropic"]
-                                            if authoring_provider == "anthropic" or artisan_on_anthropic
-                                            else ["vast", "openai"]),
-                      "policy_candidates": [],
-                      "claim_scope": CLAIM_CEILING},
-        "consent": consent,
-    }
+    request = intake_request(capture_id=capture_id, task_context=task_context, base_scene=base_scene, spend=spend,
+        articulated=articulated, subject=request_subject(subject_entry, aabb_min=sim_min, aabb_max=sim_max,
+            origin=geometry_origin(designed=synthetic is not None, atlas_route=atlas_route),
+            complete=body is not None or synthetic is not None),
+        support_label=subject_entry.get("support_label"), support_aabb=sim_support, mechanism=mechanism,
+        destination=destination, success=rule_success, anthropic=authoring_provider == "anthropic" or artisan_on_anthropic,
+        further_objects=placed_further["requested"])
     # Scene preparation may build geometry while the owner's target is unknown
     # or untranslated. It selects no policy and cannot claim the target was met.
     # Retain the translation refusal for an evaluation request.
@@ -1894,14 +1875,11 @@ def compile_website_scene_preparation(*, task_context: Mapping[str, Any], task_m
             intake.validate_request(request, now=now)
         except intake.SceneIntakeError as exc:
             blockers.append(str(exc))
-    compose_back = {"replacement_asset_id": "website-subject-" + task_context["context_digest"][7:27],
-                    "pose_world": {"position": [(subject_min[i] + subject_max[i]) / 2 for i in range(3)],
-                                   "orientation_xyzw": [0.0, 0.0, 0.0, 1.0], "unit": base_scene["up_axis"] + "-up runtime units",
-                                   "meters_per_unit": mpu, "support_snap_runtime_units": snap},
-                    "replacement_asset_frame_registration_uri": str(registration_path)}
-    composed = dict(removal_manifest)
-    composed["entries"] = [dict(row, compose_back=compose_back) if row["target_id"] == subject_entry["target_id"] else dict(row)
-                           for row in removal_manifest["entries"]]
+    compose_back = compose_back_record(task_context=task_context, subject_min=subject_min, subject_max=subject_max,
+        base_scene=base_scene, meters_per_unit=mpu, snap=snap, registration_path=registration_path)
+    further_fields, further_backs = further.compose(request["task"], placed_further, task_context=task_context,
+        base_scene=base_scene, mpu=mpu, registration_path=registration_path, output_root=output_root)
+    composed = composed_removal_manifest(removal_manifest, {subject_entry["target_id"]: compose_back, **further_backs})
     write_json(output_root / "removal_manifest.composed.json", composed)
     value = {
         "schema_version": SCHEMA_VERSION, "status": "needs_input" if blockers else "intake_ready",
@@ -1930,7 +1908,8 @@ def compile_website_scene_preparation(*, task_context: Mapping[str, Any], task_m
                                                            "task_coordinates": "Z_up_estimated_meters",
                                                            "runtime_to_simulator": runtime_to_sim.tolist()},
         "subject": request["task"]["subject"], "support": support, "destination": destination, **searched,
-        **surface_estimate, **subject_extent, **({"destination_overhang": overhang.record} if overhang and overhang.record else {}),
+        **surface_estimate, **subject_extent, **(overhang.fields() if overhang else {}),  # an overhang, its box met
+        **({"destination_unheld": destination_unheld} if destination_unheld else {}),
         **({"destination_support": distinct_support} if distinct_support is not None else {}),
         **({"destination_relocation": relocation} if relocation is not None else {}),
         **({"destination_choice": destination_choice} if destination_choice is not None and not rule_withheld else {}),
@@ -1952,7 +1931,7 @@ def compile_website_scene_preparation(*, task_context: Mapping[str, Any], task_m
                                                  "maximum_dimension_relative_error": DIMENSION_RELATIVE_ERROR},
                              "dimension_authority": subject_dimension_authority},
         "physics": physics, "thumbnail": {key: value for key, value in thumbnail.items() if key != "png_base64"},
-        "intake_request": request, "compose_back": compose_back,
+        "intake_request": request, "compose_back": compose_back, **further_fields,
         "recipe_plan": {"observed_appearance_object_removal": "satisfied_by_website_clean_plate_before_reconstruction",
                         "collision_object_excision": "not_required_subject_absent_from_reconstruction",
                         **({"articulated_replacement_authoring": "astra_articulated_replacement",

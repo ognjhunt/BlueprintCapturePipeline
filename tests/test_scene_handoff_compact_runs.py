@@ -160,6 +160,19 @@ def test_detached_track_json_is_the_json_round_trip_with_runs_kept_compact():
             lambda: json.loads(json.dumps(value, allow_nan=False)))
 
 
+def test_a_kept_track_file_holds_the_value_it_was_written_from_and_nothing_else(tmp_path):
+    """Retained derivatives are compared as written: a tuple, or compact runs, read back as lists."""
+    value = {"box": (1, 0, 4, 3), "runs": RunLengths.from_runs([{"start": 2, "length": 2}]), "n": 1.5}
+    path = tmp_path / "task_masks.json"
+    codec.write_track_json(path, value)
+    assert load_track_json(path) != value  # Python's == calls the very same document changed
+    assert codec.holds_track_json(path, value)
+    assert codec.holds_track_json(path, {"n": 1.5, "runs": [{"start": 2, "length": 2}], "box": [1, 0, 4, 3]})
+    for changed in ({**value, "box": (1, 0, 4, 4)}, {**value, "runs": [{"start": 2, "length": 3}]},
+                    {**value, "n": 1.25}, {**value, "extra": None}, {"box": value["box"], "runs": value["runs"]}):
+        assert not codec.holds_track_json(path, changed)
+
+
 def _walk(value):
     yield value
     if type(value) is dict:
@@ -234,10 +247,15 @@ def test_small_synthetic_handoff_persists_exactly_the_pre_change_bytes(tmp_path,
         assert path.read_text() == written(plain), name
         assert value["digest"] == stdlib_digest(plain, "digest") == canonical_track_digest(value, digest_field="digest")
         assert blanked_digest(value) == SMALL_HANDOFF_BLANKED[name], name
-    # The family preparation leaves with plain lists (its record goes on to the handoff and status
-    # readers); ``source_targets`` carry every full source track, and equal the bound targets.
-    assert all(type(row["runs"]) is list for target in preparation["task_evaluation_inputs"]["source_targets"]
-               for track in (target["source_track"], target["track"]) for row in track["observations"])
+    # The family preparation leaves with its tracks' runs as they came, kept surfaces compact (each hop its
+    # record takes hashes and writes it with the codec); ``source_targets`` carry every full source track,
+    # and equal the bound targets.
+    for target, kept_target in zip(preparation["task_evaluation_inputs"]["source_targets"], bound["targets"]):
+        for track in ("source_track", "track"):
+            assert ([type(row["runs"]) for row in target[track]["observations"]]
+                    == [type(row["runs"]) for row in kept_target[track]["observations"]])
+    assert any(type(row["runs"]) is RunLengths for target in preparation["task_evaluation_inputs"]["source_targets"]
+               for row in target["source_track"]["observations"])
     assert preparation["task_evaluation_inputs"]["source_targets"] == bound["targets"]
     assert preparation["binding"]["task_masks_digest"] == bound["digest"]
     # A rerun reads its own retained bytes back and changes nothing.

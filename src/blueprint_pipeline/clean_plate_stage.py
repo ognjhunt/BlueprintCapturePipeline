@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
@@ -36,6 +37,26 @@ from .local_capture import resolve_local_capture_context
 from .website_scene_geometry import prepare_website_source_frames
 from .website_task_masks import run_website_task_masks
 from .website_task_target_choice import load_target_choices, retain_questions
+from .paid_resource_admission import PaidResourceAdmissionBlocked
+
+#: A typed code as the admission writes its blockers (``website_job_spend_cap_reached``, ``gcp_budget_report_stale``).
+_CODE = re.compile(r"[a-z0-9][a-z0-9_.:-]{0,159}")
+
+
+def _blocker(exc: BaseException) -> str:
+    """The typed code a failure is recorded as. A ``ValueError`` carries its code; a refusal to spend carries the
+    admission's own typed codes (``paid_resource_admission_blocked:<codes>``), so a job stopped for money says which
+    rule stopped it (2026-11-24: an Austin test job recorded only ``PaidResourceAdmissionBlocked``). One whose
+    blockers are no typed codes is recorded by the admission's own code alone, which the retry reads as money, as it
+    is by its type (``hard_stops.wall_kind``); its class name was one word to ``hard_stop_kind``. Any other
+    exception is recorded by its class only, since its text is not a code and may hold anything."""
+    if isinstance(exc, ValueError):
+        return str(exc)
+    if isinstance(exc, PaidResourceAdmissionBlocked):
+        if exc.blockers and all(isinstance(code, str) and _CODE.fullmatch(code) for code in exc.blockers):
+            return str(exc)
+        return "paid_resource_admission_blocked"
+    return type(exc).__name__
 
 FLAG_ENV = "BLUEPRINT_CLEAN_PLATE_ENABLED"
 #: A website analysis that found nothing the task is about goes on flagged with this code, buying no masks.
@@ -64,10 +85,26 @@ LOCALISATION_CODES = frozenset({
 })
 
 
-def _not_located(plan: Mapping[str, Any], exc: BaseException) -> dict[str, Any] | None:
+def _people_masked(output_root: Path) -> bool:
+    """Whether the job's Privacy version still has people masked (one before 2026-11-17.1, ``face_blur_required``).
+
+    A job under a later version is not screened or blurred for people (AGENTS.md, The Only Hard Stops): its people stay
+    in the scan as filmed. Any doubt, and any error while deciding, answers True: the private side.
+    """
+    from .atlas_privacy_screen import face_blur_required
+    try:
+        return bool(face_blur_required(output_root)[0])
+    except Exception:  # noqa: BLE001 - any doubt masks
+        return True
+
+
+def _not_located(plan: Mapping[str, Any], exc: BaseException, *, people_masked: bool = True) -> dict[str, Any] | None:
     """The plan going on flagged ``NOT_LOCATED`` with nothing removed, or None when the failure must still stop.
 
-    It stops when a person is to be masked (the masks protect privacy), when the refusal is about money
+    It stops when a person is to be masked and the job's Privacy version still masks people (``people_masked``; under
+    a later version people are not screened, so the masks protect no privacy: stress test 2026-11-27, test job
+    truck-carton-unload stopped here for good on a carton the look could not ground, two workers in shot), when the
+    refusal is about money
     (``PaidResourceAdmissionBlocked``), when the code is not a localisation refusal, and when the refusal may
     concern another target than the job's object (the one the robot moves): the package would then say of
     the job's object something untrue. Kept surfaces and obstacles are deferred (``defer_kept_static``), so
@@ -88,7 +125,8 @@ def _not_located(plan: Mapping[str, Any], exc: BaseException) -> dict[str, Any] 
                 (row.get("spatial_evidence") or [{}])[0].get("timestamp_seconds") is not None for row in others)) and (
             code != "website_task_targets_resolve_to_same_instance" or len(job) > 1)
     if (isinstance(exc, PaidResourceAdmissionBlocked) or not concerns_job
-            or any(row.get("target_class") == "person" and row.get("disposition") == "remove" for row in targets)):
+            or (people_masked and any(row.get("target_class") == "person" and row.get("disposition") == "remove"
+                                      for row in targets))):
         return None
     for row in targets:
         if row.get("disposition") == "remove":
@@ -510,7 +548,7 @@ def _run_clean_plate_stage(
         except Exception as exc:
             status, mode = "blocked", "source_geometry_blocked"
             reason = "website_source_geometry_unavailable"
-            blockers.append(str(exc) if isinstance(exc, ValueError) else type(exc).__name__)
+            blockers.append(_blocker(exc))
 
     if source_geometry is not None and not blockers and NOT_FOUND not in (plan.get("flags") or []) and any(
         target.get("task_effect") in {"manipulated", "static_contact", "static_obstacle"}
@@ -519,6 +557,9 @@ def _run_clean_plate_stage(
         guesses: list[dict[str, Any]] = []
         try:
             handoff_lease_checkpoint("clean_plate_before_task_masks")
+            # The selected source tracks (and a guess's candidates) span the whole video at full
+            # resolution: they stay compact (``RunLengths``) here and on to the scene handoff, which
+            # writes and hashes them with ``website_track_mask_codec`` to the plain lists' bytes.
             task_masks = run_website_task_masks(plan=task_plan, source_geometry=source_geometry, defer_kept_static=True,
                                                 output_root=clean_plate_root / "task_masks",
                                                 meta_admission=meta_sam_admission,
@@ -526,7 +567,7 @@ def _run_clean_plate_stage(
                                                 task_context=task_context,
                                                 source_video=website_source_video,
                                                 target_choices=load_target_choices(ctx.pipeline_root),
-                                                target_guesses=guesses)
+                                                target_guesses=guesses, compact_runs=True)
             # Several instances of the object the robot moves: the run went on
             # with its best supported guess, which the site can correct. The
             # question is optional; failing to record it never holds the job.
@@ -541,14 +582,14 @@ def _run_clean_plate_stage(
         except HandoffLeaseError:
             raise
         except Exception as exc:
-            located = _not_located(plan, exc)
+            located = _not_located(plan, exc, people_masked=_people_masked(clean_plate_root))
             if located is not None:
                 plan = task_plan = located
                 status, mode, reason = "noop", "noop", None
             else:
                 status, mode = "blocked", "task_masks_blocked"
                 reason = "website_task_masks_unavailable"
-                blockers.append(str(exc) if isinstance(exc, ValueError) else type(exc).__name__)
+                blockers.append(_blocker(exc))
 
     if task_masks is not None and not blockers:
         # Scene preparation needs the plan, the source frames and the task
@@ -600,7 +641,9 @@ def _run_clean_plate_stage(
     _keep_superseded_plan(clean_plate_root, plan)
     write_json(clean_plate_root / REMOVAL_PLAN_FILENAME, plan)
     write_json(clean_plate_root / REMOVAL_MANIFEST_FILENAME, removal_manifest)
-    write_json(clean_plate_root / STAGE_MANIFEST_FILENAME, stage_manifest)
+    # The task masks' compact runs are written from their arrays: the bytes ``write_json`` gives the plain lists.
+    from .core.handoff_lease import guarded_handoff_write_track_json
+    guarded_handoff_write_track_json(clean_plate_root / STAGE_MANIFEST_FILENAME, stage_manifest)
     write_json(
         clean_plate_root / CURRENT_POINTER_FILENAME,
         {

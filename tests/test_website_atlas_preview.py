@@ -222,6 +222,11 @@ def test_source_reconstruction_refusal_keeps_its_own_stage_and_reason(monkeypatc
     assert world.advance() == "needs_input"
     assert _job(site)["stage"] == "source_pose" and _job(site)["reason"] == "atlas_scale_review_unresolved"
     assert world.published == []
+    # Stress round 2 (2026-11-24): a stop on it is the new-video ask the website words, never a parked job the
+    # clock reopens six times for a paid scale review of the same views.
+    assert preview._parked_without_wall(_job(site)) is False
+    world.clock += 7 * 86400
+    assert world.advance() == "needs_input" and len(world.runs) == 1
 
 
 @pytest.mark.parametrize('blocker', [
@@ -280,6 +285,12 @@ def test_a_tombstone_seen_at_the_next_tick_ends_the_job_without_running(monkeypa
      "website_atlas_source_consent_required"),
     # A lapsed price review is the owner's to renew, like a missing grant.
     (ValueError("atlas_runtime_price_review_expired"), "atlas_runtime_price_review_expired"),
+    # Stress round 2 (2026-11-24): the WebApp's accounting read past its own bound. A WebApp release lifts it,
+    # so the job waits, rechecked, instead of ending failed and being reopened six times for nothing.
+    (ValueError("website_control_atlas-configuration_http_409:website_atlas_reservation_summary_too_large"),
+     "website_atlas_reservation_summary_too_large"),
+    (ValueError("website_control_atlas-configuration_http_409:website_atlas_accounting_response_too_large"),
+     "website_atlas_accounting_response_too_large"),
 ])
 def test_a_missing_grant_waits_then_resumes_when_the_owner_grant_exists(monkeypatch, site, refusal, reason):
     _enqueue(site)
@@ -712,6 +723,186 @@ def test_a_job_parked_on_a_wall_or_a_new_video_ask_is_never_reopened_by_a_releas
     assert _job(site)["state"] == "failed" and world.runs == []
 
 
+def test_a_job_failed_on_the_old_planner_coverage_code_is_reopened_by_the_next_release(monkeypatch, site):
+    """The Austin test job (2026-11-24): ``atlas_scene_planner_coverage_or_privacy_invalid`` read as a privacy wall, so
+    it ended the job failed at once and no release reopened it. It guards nothing a re-run skips (the review is asked
+    again, unsafe frames and all), so the next release runs it once more from its receipts."""
+    from blueprint_pipeline import website_preparation_retry as retry
+    _enqueue(site)
+    world = World(monkeypatch, site, [_completed])
+    _live_grant(site, world.clock + 3 * 86400)
+    monkeypatch.setattr(retry, "_release", lambda: "a" * 40)
+    site.job.write_text(json.dumps({**_job(site), "state": "failed",
+                                    "reason": "atlas_scene_planner_coverage_or_privacy_invalid"}))
+    assert world.advance() == "ready" and len(world.runs) == 1
+    assert _job(site)["retries"][-1] == {"reason": "release_reopened", "at_epoch": world.clock,
+                                         "stopped_on": "atlas_scene_planner_coverage_or_privacy_invalid"}
+
+
+@pytest.mark.parametrize("code", ["website_atlas_pose_disclosure_not_authorized",
+                                  "website_atlas_provider_retention_admission_mismatch",
+                                  "atlas_task_retention_admission_mismatch"])
+def test_a_typed_privacy_wall_its_words_miss_ends_the_job_at_once_and_stays_on_its_wall(monkeypatch, site, code):
+    """2026-11-24: these walls are raised as ``PrivacyRightsStop`` and their words name none, so the step took the
+    refusal schedule, was run six more times by the clock, ended failed and was reopened by each release. Read by its
+    type, it ends at once with its own code, and neither the clock nor a new release reopens it."""
+    from blueprint_pipeline import website_preparation_retry as retry
+    from blueprint_pipeline.atlas_preparation_job_control import WALL
+    from blueprint_pipeline.hard_stops import PrivacyRightsStop
+    _enqueue(site)
+    world = World(monkeypatch, site, [PrivacyRightsStop(code), _completed])
+    _live_grant(site, world.clock + 3 * 86400)
+    release = {"commit": None}
+    monkeypatch.setattr(retry, "_release", lambda: release["commit"])
+    assert world.advance() == "failed" and len(world.runs) == 1
+    job = _job(site)
+    assert (job["reason"], job[WALL], job["retry_at_epoch"]) == (code, "privacy_rights", None)
+    assert "refusal_retries" not in job and (world.pushed[-1]["state"], world.pushed[-1]["reason"]) == ("failed", code)
+    for commit in ("a" * 40, "b" * 40):
+        release["commit"] = commit
+        world.clock += preview.REFUSAL_RETRY_DELAYS_SECONDS[-1]
+        assert world.advance() == "failed" and len(world.runs) == 1
+    assert preview._parked_without_wall(_job(site)) is False
+
+
+def test_a_typed_money_wall_its_words_miss_waits_on_the_money_recheck_never_the_refusal_schedule(monkeypatch, site):
+    """``website_atlas_pose_admission_expired`` is raised as ``MoneyStop`` and its words name no money: it waits as
+    needs_input under its own code, re-asked every ``AUTHORITY_RECHECK_SECONDS``, as every money wait does. Once the
+    step gets past it, the job moves on and the wall it waited on goes with it."""
+    from blueprint_pipeline.atlas_preparation_job_control import WALL
+    from blueprint_pipeline.hard_stops import MoneyStop
+    code = "website_atlas_pose_admission_expired"
+    _enqueue(site)
+    world = World(monkeypatch, site, [MoneyStop(code), {"status": "processing", "stage": "pose"}])
+    assert world.advance() == "needs_input"
+    job = _job(site)
+    assert (job["reason"], job[WALL]) == (code, "money") and "refusal_retries" not in job
+    assert job["retry_at_epoch"] == world.clock + preview.AUTHORITY_RECHECK_SECONDS
+    world.clock = job["retry_at_epoch"]
+    assert world.advance() == "processing" and len(world.runs) == 2
+    assert WALL not in _job(site) and _job(site)["reason"] is None
+
+
+@pytest.mark.parametrize("code", ["atlas_observed_room_privacy_selection_invalid",
+                                  "atlas_scene_planner_context_budget_exceeded"])
+def test_a_code_whose_words_misread_a_wall_takes_the_refusal_schedule_and_a_release_reopens_it(monkeypatch, site, code):
+    """2026-11-24: a review's frame list in the wrong form read as a privacy wall (ended failed at once, never
+    reopened), and a request's token count as a money wait (rechecked until the deadline). Neither guards a wall:
+    each takes the refusal schedule, and once it has ended the job a new release runs it once more."""
+    from blueprint_pipeline import website_preparation_retry as retry
+    _enqueue(site)
+    world = World(monkeypatch, site, [ValueError(code), _completed])
+    _live_grant(site, world.clock + 3 * 86400)
+    release = {"commit": None}
+    monkeypatch.setattr(retry, "_release", lambda: release["commit"])
+    assert world.advance() == "processing"
+    job = _job(site)
+    assert (job["refusal_retries"], job["last_refusal_reason"], job["retry_at_epoch"]) == (1, code, None)
+    site.job.write_text(json.dumps({**job, "state": "failed", "reason": code}))  # its schedule spent
+    release["commit"] = "a" * 40
+    world.clock = job["next_attempt_at_epoch"]
+    assert world.advance() == "ready" and len(world.runs) == 2
+    assert _job(site)["retries"][-1]["stopped_on"] == code
+
+
+@pytest.mark.parametrize(("result", "state", "retry"), [
+    # A money stop its words do not name, named by the result.
+    ({"status": "needs_input", "stage": "refined_splat", "reason": "atlas_splat_rebuild_allowance_insufficient",
+      "wall": "money"}, "needs_input", True),
+    # A money stop its words name.
+    ({"status": "needs_input", "stage": "refined_splat", "reason": "account_monthly_spend_limit_reached"},
+     "needs_input", True),
+    # A privacy stop the result names: it ends the job at once.
+    ({"status": "needs_input", "stage": "refined_splat", "reason": "website_atlas_pose_disclosure_not_authorized",
+      "wall": "privacy_rights"}, "failed", False),
+])
+def test_a_stop_the_result_names_as_a_wall_keeps_its_own_code_and_waits_on_its_wall(monkeypatch, site, result,
+                                                                                    state, retry):
+    """2026-11-24: a needs_input result with no blockers was given ``atlas_background_review_required`` whatever its
+    reason, so a money stop read to the site as a step on our side."""
+    from blueprint_pipeline.atlas_preparation_job_control import WALL
+    _enqueue(site)
+    world = World(monkeypatch, site, [result])
+    assert world.advance() == state
+    job = _job(site)
+    assert (job["reason"], job["stage"], job.get(WALL)) == (result["reason"], result["stage"], result.get("wall"))
+    assert job["retry_at_epoch"] == (world.clock + preview.AUTHORITY_RECHECK_SECONDS if retry else None)
+    assert preview._parked_without_wall(job) is False
+    assert (world.pushed[-1]["state"], world.pushed[-1]["reason"]) == (state, result["reason"])
+
+
+_PRICE = "atlas_runtime_price_review_expired"
+_DISCLOSURE = "website_atlas_pose_disclosure_not_authorized"
+
+
+@pytest.mark.parametrize("result", [
+    # A source pose a typed money wall stopped (``_source_pose`` names it; the pipeline's result carries it).
+    {"status": "needs_input", "stage": "source_pose", "reason": _PRICE, "blockers": [_PRICE], "wall": "money"},
+    # One its code's words alone name.
+    {"status": "needs_input", "stage": "source_pose", "reason": "account_monthly_spend_report_stale",
+     "blockers": ["account_monthly_spend_report_stale"]},
+    # A background a typed money wall stopped (``finalize_background_result`` carries the background's wall).
+    {"status": "needs_input", "download": None, "blockers": ["website_atlas_pose_admission_expired"], "wall": "money"},
+])
+def test_a_source_pose_or_background_a_money_wall_stopped_is_asked_again_until_it_clears(monkeypatch, site, result):
+    """The code sweep of 2026-11-24: such a stop was parked as needs_input with no retry time, and its words or its
+    wall kept every reopen away, so nothing asked again once the money cleared (a price review renewed, the month
+    turned). It now waits as every money wait does, asked again every ``AUTHORITY_RECHECK_SECONDS``."""
+    from blueprint_pipeline.atlas_preparation_job_control import WALL
+    _enqueue(site)
+    world = World(monkeypatch, site, [result, {"status": "processing", "stage": "pose"}])
+    assert world.advance() == "needs_input"
+    job = _job(site)
+    assert (job["reason"], job.get(WALL)) == (result["blockers"][0], result.get("wall"))
+    assert job["retry_at_epoch"] == world.clock + preview.AUTHORITY_RECHECK_SECONDS
+    assert (world.pushed[-1]["state"], world.pushed[-1]["reason"]) == ("needs_input", result["blockers"][0])
+    world.clock = job["retry_at_epoch"]
+    assert world.advance() == "processing" and len(world.runs) == 2
+    assert WALL not in _job(site) and _job(site)["reason"] is None
+
+
+@pytest.mark.parametrize("result", [
+    {"status": "needs_input", "stage": "source_pose", "reason": _DISCLOSURE, "blockers": [_DISCLOSURE],
+     "wall": "privacy_rights"},
+    {"status": "needs_input", "download": None, "blockers": [_DISCLOSURE], "wall": "privacy_rights"},
+])
+def test_a_source_pose_or_background_a_privacy_wall_stopped_ends_the_job_at_once(monkeypatch, site, result):
+    """Its words name no wall, so it was parked with no retry time and every release reopened it to be refused
+    again. It now ends failed at once with its own code, as the same wall raised does."""
+    from blueprint_pipeline.atlas_preparation_job_control import WALL
+    _enqueue(site)
+    world = World(monkeypatch, site, [result])
+    assert world.advance() == "failed"
+    job = _job(site)
+    assert (job["reason"], job[WALL], job["retry_at_epoch"]) == (_DISCLOSURE, "privacy_rights", None)
+    assert preview._parked_without_wall(job) is False
+
+
+def test_a_source_pose_stopped_on_a_withdrawal_ends_as_a_withdrawal(monkeypatch, site):
+    _enqueue(site)
+    world = World(monkeypatch, site, [{"status": "needs_input", "stage": "source_pose", "reason": "source_revoked",
+                                       "blockers": ["source_revoked"], "wall": "privacy_rights"}])
+    assert world.advance() == "withdrawn"
+
+
+@pytest.mark.parametrize("code", ["website_image_completion_budget_exhausted", "website_image_completion_budget_exceeded"])
+def test_a_background_blocker_that_only_reads_like_money_keeps_its_own_stop(monkeypatch, site, code):
+    """An image completion's own allowance is no wall a wait clears: with no wall named, it stays a stop of its own,
+    with no retry time, as before."""
+    _enqueue(site)
+    world = World(monkeypatch, site, [{"status": "needs_input", "download": None, "blockers": [code]}])
+    assert world.advance() == "needs_input"
+    assert (_job(site)["reason"], _job(site)["retry_at_epoch"]) == (code, None)
+
+
+def test_a_stop_on_no_wall_with_no_blockers_still_waits_as_a_background_review(monkeypatch, site):
+    _enqueue(site)
+    world = World(monkeypatch, site, [{"status": "needs_input", "stage": "refined_splat",
+                                       "reason": "atlas_splat_rebuild_consistent_views_insufficient"}])
+    assert world.advance() == "needs_input"
+    assert _job(site)["reason"] == "atlas_background_review_required" and _job(site)["retry_at_epoch"] is None
+
+
 def test_a_parked_job_past_its_grant_is_left_as_it_is(monkeypatch, site):
     from blueprint_pipeline import website_preparation_retry as retry
     _enqueue(site)
@@ -721,6 +912,136 @@ def test_a_parked_job_past_its_grant_is_left_as_it_is(monkeypatch, site):
     site.job.write_text(json.dumps({**_job(site), "state": "failed", "reason": "atlas_scene_planner_transients_invalid"}))
     world.advance()
     assert _job(site)["state"] == "failed" and world.runs == []
+
+
+#: The room step's stop move-the-lamp-2 kept (itest-314bd4bc, 2026-11-19): its fallback pose's field-of-view audit
+#: refused one view, and the result named the refusal as its one blocker. No room, nothing to download.
+_HOST_STOP = {"status": "needs_input", "download": None, "blockers": ["atlas_context_pixel_axes_changed"],
+              "digest": "sha256:" + "3" * 64}
+
+
+def _waiting_preparation(job):
+    """Whether the capture's preparation still waits on this Atlas job (``website_reconstruction_resume``)."""
+    from blueprint_pipeline import website_reconstruction_resume as resume
+    return resume.reopenable(job, Path("/nonexistent-capture"))
+
+
+def test_a_parked_job_is_reopened_by_the_clock_and_its_stop_ends_it_once_the_schedule_is_spent(monkeypatch, site):
+    """2026-11-24 (move-the-lamp-2): a job parked for input waited for a deploy to run again, while its preparation
+    waited the job's seven days. Now the clock reopens it on the refusal schedule, with no release at all."""
+    from blueprint_pipeline import website_preparation_retry as retry
+    from blueprint_pipeline.atlas_preparation_job_control import automatic_reopens, reopens_spent
+    _enqueue(site)
+    world = World(monkeypatch, site, [_HOST_STOP] * 7)
+    _live_grant(site, world.clock + 7 * 86400)
+    monkeypatch.setattr(retry, "_release", lambda: None)
+    assert world.advance() == "needs_input" and _job(site)["reason"] == "atlas_context_pixel_axes_changed"
+    assert _job(site)["retry_at_epoch"] is None and len(world.runs) == 1
+    for done, delay in enumerate(preview.REFUSAL_RETRY_DELAYS_SECONDS):
+        assert _waiting_preparation(_job(site)) and not reopens_spent(_job(site))
+        stopped = _job(site)["revised_at_epoch"]
+        world.clock = stopped + delay - 1
+        assert world.advance() == "needs_input" and len(world.runs) == done + 1  # not yet due
+        world.clock = stopped + delay
+        assert world.advance() == "needs_input" and len(world.runs) == done + 2  # run again by itself
+        assert _job(site)["retries"][-1] == {"reason": "parked_retry", "at_epoch": world.clock,
+                                             "stopped_on": "atlas_context_pixel_axes_changed"}
+        assert automatic_reopens(_job(site)) == done + 1
+    # Six reopens, the same stop each time: it is the job's end, and nothing runs it by itself again.
+    assert reopens_spent(_job(site)) and not _waiting_preparation(_job(site))
+    world.clock += preview.REFUSAL_RETRY_DELAYS_SECONDS[-1]
+    assert world.advance() == "needs_input" and len(world.runs) == 7
+    assert world.pushed[-1]["state"] == "needs_input" and world.pushed[-1]["reason"] == "atlas_context_pixel_axes_changed"
+
+
+def test_a_new_release_brings_the_next_reopen_forward_and_counts_as_one(monkeypatch, site):
+    from blueprint_pipeline import website_preparation_retry as retry
+    from blueprint_pipeline.atlas_preparation_job_control import automatic_reopens, reopens_spent
+    _enqueue(site)
+    world = World(monkeypatch, site, [_HOST_STOP] * 8)
+    _live_grant(site, world.clock + 7 * 86400)
+    release = {"commit": "a" * 40}
+    monkeypatch.setattr(retry, "_release", lambda: release["commit"])
+    assert world.advance() == "needs_input" and len(world.runs) == 1
+    # The release that parked it is not yet recorded: one run at once (as since 2026-11-22), then the clock.
+    assert world.advance() == "needs_input" and len(world.runs) == 2
+    assert _job(site)["retries"][-1]["reason"] == "release_reopened" and _job(site)["release_reopened"] == "a" * 40
+    assert world.advance() == "needs_input" and len(world.runs) == 2  # not again on the same release
+    for commit in "bcde":  # each deploy runs it at once, well before its timed retry
+        release["commit"] = commit * 40
+        assert world.advance() == "needs_input" and _job(site)["retries"][-1]["reason"] == "release_reopened"
+    world.clock = _job(site)["revised_at_epoch"] + preview.REFUSAL_RETRY_DELAYS_SECONDS[5]
+    assert world.advance() == "needs_input" and _job(site)["retries"][-1]["reason"] == "parked_retry"
+    assert automatic_reopens(_job(site)) == 6 and reopens_spent(_job(site)) and len(world.runs) == 7
+    # A deploy no longer reopens it: no deploy is ever the way on.
+    release["commit"] = "f" * 40
+    assert world.advance() == "needs_input" and len(world.runs) == 7
+
+
+def test_a_failed_job_has_had_its_timed_retries_and_only_a_release_reopens_it_within_the_same_count(monkeypatch,
+                                                                                                    site):
+    from blueprint_pipeline import website_preparation_retry as retry
+    _enqueue(site)
+    world = World(monkeypatch, site, [_HOST_STOP])
+    _live_grant(site, world.clock + 7 * 86400)
+    monkeypatch.setattr(retry, "_release", lambda: "a" * 40)
+    reopened = [{"reason": "release_reopened", "at_epoch": world.clock - 60}] * 6
+    # Its stop is the one the run repeats (the count is per stop since stress round 2: a new stop has its own six).
+    site.job.write_text(json.dumps({**_job(site), "state": "failed", "reason": _HOST_STOP["blockers"][0],
+                                    "retries": reopened, "release_reopened": "z" * 40}))
+    world.clock += 30 * 86400 // 10
+    world.advance()
+    assert _job(site)["state"] == "failed" and world.runs == []  # six already: a new release changes nothing
+    site.job.write_text(json.dumps({**_job(site), "retries": reopened[:5]}))
+    assert world.advance() == "needs_input" and len(world.runs) == 1  # the sixth, by the new release
+    world.clock += 2 * 86400
+    assert world.advance() == "needs_input" and len(world.runs) == 1  # the count is spent: the clock does nothing
+
+
+@pytest.mark.parametrize("fixed", [True, False])
+def test_a_job_already_waiting_on_a_deploy_runs_at_its_next_check_and_ends_once_its_stop_repeats(monkeypatch, site,
+                                                                                               fixed):
+    """move-the-lamp-2 as the host kept it (2026-11-24): parked for input since 2026-11-19 on the code the audit
+    misnamed, reopened by three deploys, the same stop on the same retained bytes each time. At its next check
+    after the deploy it runs once more from its receipts, nothing bought again; with the audit fixed it goes on.
+    Were its stop to repeat, now under the audit's own code, the clock would run it on that stop's own schedule
+    (stress round 2: the count is per stop, under one overall bound) and then end it."""
+    from blueprint_pipeline import website_preparation_retry as retry
+    from blueprint_pipeline.atlas_preparation_job_control import reopens_spent
+    _enqueue(site)
+    world = World(monkeypatch, site, [_completed if fixed else _HOST_STOP, *[_HOST_STOP] * 6])
+    _live_grant(site, world.clock + 7 * 86400)
+    monkeypatch.setattr(retry, "_release", lambda: "f" * 40)
+    host = {**_job(site), "state": "needs_input", "reason": "atlas_context_field_of_view_lost", "stage": "preparation",
+            "revision": 8, "revised_at_epoch": world.clock, "updated_at_epoch": world.clock,
+            "next_attempt_at_epoch": world.clock - 2, "retry_at_epoch": None, "result_digest": _HOST_STOP["digest"],
+            "retries": [{"reason": "release_reopened", "at_epoch": world.clock - offset}
+                        for offset in (36731, 22322, 0)],
+            "release_reopened": "8bcf6bfa2763601de7628bac04e79352d72f4471"}
+    site.job.write_text(json.dumps(host))
+    assert _waiting_preparation(_job(site))
+    if fixed:
+        assert world.advance() == "ready" and len(world.runs) == 1
+        assert _job(site)["retries"][-1]["reason"] == "release_reopened"
+        return
+    assert world.advance() == "needs_input" and len(world.runs) == 1
+    assert _job(site)["reason"] == "atlas_context_pixel_axes_changed"  # the audit's own reason now
+    for delay in preview.REFUSAL_RETRY_DELAYS_SECONDS:
+        world.clock = _job(site)["revised_at_epoch"] + delay
+        assert world.advance() == "needs_input"
+    assert len(world.runs) == 7 and reopens_spent(_job(site)) and not _waiting_preparation(_job(site))
+    world.clock += 86400
+    assert world.advance() == "needs_input" and len(world.runs) == 7
+
+
+def test_an_operators_reopen_starts_the_count_afresh():
+    from blueprint_pipeline.atlas_preparation_job_control import automatic_reopens, reopens_spent
+    automatic = [{"reason": "parked_retry", "at_epoch": 1}] * 6
+    assert reopens_spent({"retries": automatic})
+    job = {"retries": [*automatic, {"reason": "atlas_background_review_required", "at_epoch": 2}]}
+    assert automatic_reopens(job) == 0 and not reopens_spent(job)
+    assert automatic_reopens({"retries": [*job["retries"], automatic[0]]}) == 1
+    assert automatic_reopens({}) == 0 and automatic_reopens({"retries": "corrupt"}) == 0
 
 
 def test_a_job_stopped_for_background_review_resumes_but_one_needing_a_new_capture_does_not(monkeypatch, site):
@@ -1483,6 +1804,49 @@ def test_atlas_job_cap_ends_without_rescheduling_any_paid_step(monkeypatch, site
     assert world.pushed[-1]["reason"] == "spending_cap_reached"
 
 
+@pytest.mark.parametrize("blockers,code", [
+    (["account_monthly_spend_limit_reached"], "account_monthly_spend_limit_reached"),
+    (["account_monthly_spend_journal_unreadable"], "account_monthly_spend_journal_unreadable"),
+    (["account_monthly_spend_report_stale"], "account_monthly_spend_report_stale"),
+    (["account_monthly_spend_limit_not_configured"], "account_monthly_spend_limit_not_configured"),
+    # The account's own code is the one named beside another limit's.
+    (["account_monthly_spend_limit_reached", "gcp_monthly_budget_admission_blocked"],
+     "account_monthly_spend_limit_reached"),
+    (["gcp_monthly_budget_admission_blocked"], "gcp_monthly_budget_admission_blocked"),
+])
+def test_the_paid_admission_chokepoints_own_refusal_waits_under_the_limits_code(monkeypatch, site, blockers, code):
+    """Stress round 2 (2026-11-24): the account's month refuses a website reservation inside
+    ``reserve_website_preparation_spend`` as ``PaidResourceAdmissionBlocked``, a RuntimeError. It took the defect's
+    refusal schedule, ended failed as ``paid_resource_admission_blocked`` and the website never heard which limit.
+    It now waits as every money wait does, rechecked until the job's deadline, under the limit's own code."""
+    from blueprint_pipeline.paid_resource_admission import PaidResourceAdmissionBlocked
+    _enqueue(site)
+    world = World(monkeypatch, site, [PaidResourceAdmissionBlocked(sorted(blockers)),
+                                      {"status": "processing", "stage": "plan"}])
+    assert world.advance() == "needs_input"
+    job = _job(site)
+    assert (job["reason"], job["retry_at_epoch"]) == (code, world.clock + preview.AUTHORITY_RECHECK_SECONDS)
+    assert "refusal_retries" not in job and job["provider_cleanup"] is None
+    assert (world.pushed[-1]["state"], world.pushed[-1]["reason"]) == ("needs_input", code)
+    assert preview._parked_without_wall(job) is False
+    world.clock += preview.AUTHORITY_RECHECK_SECONDS
+    assert world.advance() == "processing" and len(world.runs) == 2
+
+
+@pytest.mark.parametrize("code", ["website_atlas_consent_unconfigured", "website_scene_grant_policy_unconfigured"])
+def test_a_webapp_configuration_state_waits_on_our_side_and_is_never_the_sites_privacy_wall(monkeypatch, site, code):
+    """The WebApp now sends its own unconfigured states under their own codes, where it sent the consent and brief
+    codes. "consent" in the name would read as a withdrawal and end the job: each waits, rechecked, instead."""
+    _enqueue(site)
+    world = World(monkeypatch, site, [ValueError(f"website_control_preparation-spend_http_409:{code}"),
+                                      {"status": "processing", "stage": "plan"}])
+    assert world.advance() == "needs_input"
+    job = _job(site)
+    assert (job["reason"], job["retry_at_epoch"]) == (code, world.clock + preview.AUTHORITY_RECHECK_SECONDS)
+    world.clock += preview.AUTHORITY_RECHECK_SECONDS
+    assert world.advance() == "processing"
+
+
 def test_a_money_refusal_waits_as_needs_input_shown_to_the_owner_and_re_asked_until_expiry(monkeypatch, site):
     refusal = ValueError("account_monthly_spend_limit_reached")
     _enqueue(site)
@@ -1655,7 +2019,8 @@ def test_a_deterministic_refusal_waits_without_running_until_a_release_decides_i
         world.clock = _job(site)["retry_at_epoch"]
         assert world.advance() == "needs_input"
     assert len(world.runs) == 1 and _job(site)["revision"] == revision
-    monkeypatch.setattr(atlas_scene_planner, "PROPOSAL_REVIEW_REVISION", "atlas_proposal_review.r2")
+    monkeypatch.setattr(atlas_scene_planner, "PROPOSAL_REVIEW_REVISION",
+                        atlas_scene_planner.PROPOSAL_REVIEW_REVISION + ".next")
     world.clock = _job(site)["retry_at_epoch"]
     assert world.advance() == "ready" and len(world.runs) == 2
     assert "deterministic_refusal" not in _job(site)
@@ -1681,6 +2046,25 @@ def test_a_mesh_that_lies_on_none_of_its_splat_ends_at_once_and_asks_for_a_new_v
     assert "deterministic_refusal" not in job and "refusal_retries" not in job
     assert (world.pushed[-1]["state"], world.pushed[-1]["reason"]) == ("needs_input", code)
     # Nothing runs it again: not the clock, not an operator's retry.
+    world.clock += 6 * 86400
+    assert world.advance() == "needs_input" and len(world.runs) == 1
+    with pytest.raises(ValueError, match="atlas_preview_retry_requires_recoverable_failure"):
+        preview.retry_failed_job(site.job)
+
+
+@pytest.mark.parametrize("code", ["atlas_insufficient_sharp_static_views", "atlas_source_rotation_unsupported"])
+def test_a_video_file_the_same_video_always_refuses_asks_for_a_new_video_at_once(monkeypatch, site, code):
+    """Stress round 2 (2026-11-24): a survey with fewer than two sharp, well-exposed frames, and a file whose
+    display rotation is not a quarter turn, took the refusal schedule, ended failed and were reopened by the
+    clock six times; the same file repeats each every time. Each now ends at once as a new-video ask."""
+    _enqueue(site)
+    world = World(monkeypatch, site, [ValueError(code)])
+    assert world.advance() == "needs_input"
+    job = _job(site)
+    assert (job["state"], job["reason"], job["retry_at_epoch"]) == ("needs_input", code, None)
+    assert "refusal_retries" not in job
+    assert (world.pushed[-1]["state"], world.pushed[-1]["reason"]) == ("needs_input", code)
+    assert preview._parked_without_wall(job) is False
     world.clock += 6 * 86400
     assert world.advance() == "needs_input" and len(world.runs) == 1
     with pytest.raises(ValueError, match="atlas_preview_retry_requires_recoverable_failure"):

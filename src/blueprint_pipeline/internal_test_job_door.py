@@ -28,6 +28,8 @@ HANDOFF_ROOT = Path("/var/lib/blueprint/pubsub-handoffs")
 INTENT_ROOT = Path("/var/lib/blueprint/pipeline-control-plane/task-evaluation-scene-intents")
 #: The host has 8 GB of memory and no swap: two jobs' preparation and scene chains at once is the most it holds.
 MAX_IN_FLIGHT = 2
+#: The refusal when both slots are taken: nothing was made, so the same ask may come again under its key.
+SLOTS_TAKEN = "test_job_two_in_flight"
 #: A website scene grant lasts at most 7 days (AGENTS.md, scene sponsorship TTL); an older job no longer counts.
 IN_FLIGHT_FOR_SECONDS = 7 * 24 * 3600
 #: The account's existing alert line a new test job must stay under ("100" is the monthly limit itself; "80"
@@ -75,23 +77,47 @@ def _scene_ended(capture_id: str, intent_root: Path) -> bool:
     return bool(ended) and all(ended)
 
 
+def _retired(row: Mapping[str, Any], handoff_root: Path) -> bool:
+    """Storage retention retired the job's workspace: a receipt that verifies as the retention code writes it
+    records the capture as ended for good (``website_scene_workspace_retention.retired_capture_ended``).
+    Retention retires only a scene whose captures all ended and that nothing refers to any more."""
+    from .website_scene_workspace_retention import RETIRED_SUFFIX, retired_capture_ended
+
+    scene_id = f"site-{row['job_id']}"
+    return any(retired_capture_ended(storage_root=handoff_root, bucket=receipt.parents[1].name, scene_id=scene_id,
+                                     capture_id=row["capture_id"])
+               for receipt in handoff_root.glob(f"*/scenes/{scene_id}{RETIRED_SUFFIX}"))
+
+
 def finished(row: Mapping[str, Any], handoff_root: Path, intent_root: Path) -> bool:
     """Not in flight: refused by the website, its zip delivered, its preparation ended for good or on a hold
-    that waits outside the pipeline (nobody answers a test job), or its scene chain finished or ended for
-    good. A submission whose outcome is unknown keeps its slot. Read afresh on every check: a held capture a
-    release reopens counts again from the moment its ledger leaves ``completed``."""
+    that waits outside the pipeline (nobody answers a test job), its failed attempt's typed ending recorded
+    (``website_preparation_terminal.current_terminal``: its own Atlas job ended for good, so no run of it can
+    finish), its workspace retired, or its scene chain finished or ended for good. A submission whose outcome is
+    unknown keeps its slot. Read afresh on every check: a held capture a release reopens counts again from the
+    moment its ledger leaves ``completed``, and an ended one from its next attempt.
+
+    A retired workspace is read from its receipt only while the capture's folder is gone (2026-11-24: retention
+    retired nav-doorway-96 and move-the-lamp on 2026-11-21 and both counted for the rest of their seven days,
+    since a test job has no scene intent to end): a new delivery that stages the capture again is live again."""
     from .website_preparation_status import held_preparation
+    from .website_preparation_terminal import current_terminal
 
     if row.get("state") == "refused":
         return True
     if row.get("state") != "submitted":
         return False
+    present = False
     for capture in handoff_root.glob(f"*/scenes/site-{row['job_id']}/captures/{row['capture_id']}"):
-        status = str(_read(capture / "pipeline_job_ledger.json").get("status") or "")
+        present = True
+        ledger = _read(capture / "pipeline_job_ledger.json")
+        status = str(ledger.get("status") or "")
         if (_read(capture / "pipeline" / "company_simulation" / "company_simulation.json").get("delivered")
                 or (status.startswith("terminal_") and status != "terminal_success")
-                or held_preparation(capture) is not None):
+                or held_preparation(capture) is not None or current_terminal(ledger) is not None):
             return True
+    if not present and _retired(row, handoff_root):
+        return True
     return _scene_ended(row["capture_id"], intent_root)
 
 
@@ -130,6 +156,12 @@ def month_refusal(environ: Mapping[str, str] | None = None) -> str | None:
 
 def post_test_job(body: Mapping[str, Any]) -> dict[str, Any]:
     """POST the request with the existing signed Pipeline -> WebApp transport (the window extension's)."""
+    return post_signed("/api/internal/pipeline/test-jobs", body, prefix="test_job")
+
+
+def post_signed(path: str, body: Mapping[str, Any], *, prefix: str) -> dict[str, Any]:
+    """POST ``body`` to the website's signed internal ``path``. A failure before sending is ``Refused``
+    (``<prefix>_not_sent:...``); the website's HTTP refusal is ``<prefix>_webapp_http_<status>[:<code>]``."""
     from .safe_outbound_http import pinned_api_policy, request
     from .task_evaluation_launch_webapp_sync import load_pipeline_sync_token
     from .webapp_sync import _pipeline_sync_headers, validated_https_sync_url
@@ -137,15 +169,15 @@ def post_test_job(body: Mapping[str, Any]) -> dict[str, Any]:
     try:  # nothing is sent until the URL and the token are in hand: a failure here made no job
         configured = os.getenv("PIPELINE_SYNC_WEBAPP_URL", "").strip()
         if not configured:
-            raise ValueError("test_job_webapp_url_missing")
+            raise ValueError(f"{prefix}_webapp_url_missing")
         parsed = urlsplit(validated_https_sync_url(configured))
         token = load_pipeline_sync_token()
     except (ValueError, OSError, RuntimeError) as exc:
-        raise Refused(f"test_job_not_sent:{exc}"[:200]) from None
+        raise Refused(f"{prefix}_not_sent:{exc}"[:200]) from None
     origin = f"{parsed.scheme}://{parsed.netloc}"
     data = json.dumps(dict(body), separators=(",", ":"), allow_nan=False).encode()
     try:
-        response = request(f"{origin}/api/internal/pipeline/test-jobs", method="POST", data=data,
+        response = request(f"{origin}{path}", method="POST", data=data,
                            headers=_pipeline_sync_headers(token, data), timeout_seconds=60,
                            policy=pinned_api_policy(origin, max_response_bytes=20_000), max_response_bytes=20_000)
     except HTTPError as exc:
@@ -156,7 +188,7 @@ def post_test_job(body: Mapping[str, Any]) -> dict[str, Any]:
         finally:
             exc.close()
         suffix = f":{code}" if isinstance(code, str) and re.fullmatch(r"[a-z0-9_]{1,80}", code) else ""
-        raise ValueError(f"test_job_webapp_http_{exc.code}{suffix}") from None
+        raise ValueError(f"{prefix}_webapp_http_{exc.code}{suffix}") from None
     return json.loads(response.body)
 
 
@@ -177,7 +209,7 @@ def _claim(path: Path, body: Mapping[str, Any], *, ledger_root: Path, handoff_ro
     unknown = (row.get("state") in ("submitting", "submit_failed")
                and now - float(row.get("requested_at_epoch") or 0) < IN_FLIGHT_FOR_SECONDS)
     if not unknown and len(in_flight(ledger_root, handoff_root, now, intent_root)) >= MAX_IN_FLIGHT:
-        raise Refused("test_job_two_in_flight")
+        raise Refused(SLOTS_TAKEN)
     row = {"schema_version": "internal_test_job_door_row.v1", "label": body["label"],
            "footage_id": body["footage_id"], "idempotency_key": body["idempotency_key"],
            "description_sha256": digest, "door_request_id": door_request_id, "state": "submitting",
@@ -194,6 +226,10 @@ def run(request: Mapping[str, Any], *, door_request_id: str, ledger_root: Path =
     from .common import write_json
 
     body = {key: request[key] for key in ("idempotency_key", "label", "footage_id", "description")}
+    if request.get("simulation") in ("now", "on_request"):
+        # Passed to the website as chosen (``on_request``: the job waits for its simulation to be asked for;
+        # absent or ``now``: the website asks for it when it makes the job, so the full path runs).
+        body["simulation"] = request["simulation"]
     path = _row_path(ledger_root, body["idempotency_key"])
     ledger_root.mkdir(parents=True, exist_ok=True)
     with open(ledger_root / ".lock", "a", encoding="utf-8") as lock:

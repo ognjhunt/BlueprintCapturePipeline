@@ -211,24 +211,46 @@ refused only once the count reaches the limit; no amount is made up for it.
 journal line under one lock (`paid_spend_meter.admission_lock`, a file in the
 meter root), so two processes are never judged at one count.
 
-Limits of this:
+Round 2 of the stress run (2026-11-24) closed what this left open:
 
-- After the next report, a grant's cost counts only once a hold, a settlement
-  or a bill shows it. The provider lag below still applies.
-- The journal stays best effort. A unit that cannot write the meter root (for
-  example `blueprint-team-scene-packet-remote`, whose sandbox does not list it)
-  neither journals its grants nor takes the lock. A journal file another
-  account wrote (mode 0600) is skipped, as the report skips it.
+- A grant that names its cost and no held price is a hold at that cost in
+  every report after it (`paid_spend_meter.UNPRICED_HOLD_BASIS`), until its
+  settlement is journaled or a reading of its provider's bill taken a day
+  after it (`BILL_COVERS_AFTER_SECONDS`, the age to which billing evidence is
+  accepted) can show it; past its month it is the call it was. Before, it
+  stopped counting at the next report, so at $380 of $400 a $12 call a minute
+  was judged at $380 each time.
+- The report names how far it read each journal file
+  (`meter.journal.read_bytes`); the admissions after it count the lines it did
+  not read, so a report stamped ahead of the journal's clock hides nothing and
+  a grant counts once. A report that names none counts the grants from its
+  `generated_at` less the accepted 60 s skew. A reservation judged again is not
+  counted beside its own hold (`meter.journal.holds_usd`).
+- The journal is no longer best effort where it exists: a grant whose line
+  cannot be written while the meter root exists is refused
+  (`paid_spend_meter_journal_unwritable`); a clear stop never is.
+  `blueprint-team-scene-packet-remote` now lists the meter root among its
+  writable paths. A process with no meter root journals nothing, as before.
+- Each account writes its month in files of at most 8 MiB
+  (`ROLL_JOURNAL_FILE_BYTES`, `uid-<uid>.<n>.jsonl` after the first), so no file
+  reaches the readers' 16 MiB cap; a file past 12 MiB is flagged
+  (`account_spend_journal_near_cap`, warn) and one that cannot be read whole
+  pages (`account_spend_journal_unreadable`).
+- Last month's report on the 1st refuses as stale, whatever its month's limit.
+
+The provider lag below still applies.
 
 | Refusal | When |
 |---|---|
 | `account_monthly_spend_limit_reached` | The count (the report's `counted_usd` plus the admissions since it) is at or over the month's limit, or the count plus this call's maximum cost is over it. |
 | `account_monthly_spend_call_cost_invalid` | The call named a maximum cost that is not an amount (negative, not finite, not a number). |
-| `account_monthly_spend_report_stale` | The report is older than 15 min (`REPORT_MAX_AGE_SECONDS`) or is for another month. |
+| `account_monthly_spend_report_stale` | The report is older than 15 min (`REPORT_MAX_AGE_SECONDS`), more than 60 s ahead, or is for another month (on the 1st, whatever that month's limit was). |
 | `account_monthly_spend_report_missing_or_invalid` | The report is unreadable, not bound to this config's sha256 and limit, or not `cap_status: set`. |
 | `account_monthly_spend_limit_config_invalid` | The config exists but does not validate. |
 | `account_monthly_spend_limit_not_configured` | No config file, on the production control plane. |
 | `account_monthly_spend_limit_unavailable` | The check itself raised. |
+| `account_monthly_spend_journal_unreadable` | A journal file of the month cannot be read whole: its grants cannot be counted. |
+| `paid_spend_meter_journal_unwritable` | The grant's journal line could not be written while the meter root exists: it would go uncounted. |
 
 **Stops are never blocked.** `require_paid_resource_admission` takes
 `spend_effect`, which defaults to `new_spend`, so an unmarked caller is
@@ -620,16 +642,24 @@ under it.
 - **The first object is unchanged.** The build plan's first object (its
   top-ranked buildable one, `website_build_plan.built_object`) is built under
   the scene intake's allowance, held in full on the job's ledger as before.
-- **Each extra paid object is its own reservation.** Every further object the
-  plan builds and sources `generate` (ARTISAN, at its frozen per-object cap,
-  $12) reserves that cap on the job's WebApp ledger, one object at a time in the
-  plan's order, once the scene intake is held:
+- **Each extra paid object is its own reservation.** Every further object
+  compile builds with ARTISAN (at its frozen per-object cap, $12) reserves that
+  cap on the job's WebApp ledger, one object at a time in the plan's order, with
+  the scene intake's allowance counted (held, or held ahead: below). What an
+  object is built with is read from compile's own stage-3 configuration for it (`configurations`, `route_of`), or, reserved
+  before the room is reconstructed (stage 6, below), from the removal's own
+  reading of the object (`free_before_reconstruction`), never from the plan's
+  `sourcing` (stress round 2, 2026-11-24): the library comes first
+  whatever the plan said, and a parametric shape that does not fit hands its
+  object to ARTISAN. An extra object is authored with ARTISAN only under its own
+  admitted reservation (`authoring_allocation` refuses any other entry):
   `website_build_budget.admit_extra_objects` →
   `website_task_context.reserve_website_preparation_spend` (resource
   `openai_api_candidate`, provider `openai`, one request) → WebApp
   `reserveWebsitePreparationSpend` → `checkWebsiteJobCeiling`, which counts
   everything the job holds or has settled on every ledger. It is the existing
-  preparation path: no new money channel and no WebApp code change.
+  preparation path: no new money channel. The one WebApp change (stage 6) is the
+  hold ahead it counts beside the quote and never holds.
 - **Free objects reserve nothing:** library objects (Google Scanned Objects,
   SimReady) and parametric shapes (boxes, totes, bins, trays, cans).
 - **When the WebApp refuses** (`website_scene_preparation_budget_exhausted`),
@@ -658,11 +688,15 @@ under it.
 - **Partial spend.** An admitted row settles at what the object's authoring
   cost (`settle_object`, the existing OpenAI `preparation-settlement`), never
   above its reservation; until then it holds its whole quote.
-- **Retries and resumes.** Each reservation is written once
-  (`reservations/<binding>.json`, keyed by the job, the sealed plan and the
-  object) as soon as the WebApp admits it, before the local paid recheck. A
-  rerun reuses it and never asks again, and the WebApp keys its row by the same
-  binding. A resumed run of an object spends only what its reservation's frozen
+- **Retries, resumes and new plans.** Each reservation is written once
+  (`reservations/<binding>.json`, keyed by the job and the object, its target
+  and name, never by the plan, revision `website_build_budget.r2`) as soon as
+  the WebApp admits it, before the local paid recheck. A rerun or a new plan
+  reuses it and never asks again, so a superseded plan's $12 is never held
+  beside the new plan's for the same object, and the WebApp keys its row by the
+  same binding. Before a written reservation counts again, the capture's
+  current source is read (`require_current_website_source`): after the site
+  withdrew, nothing is authored under it. A resumed run of an object spends only what its reservation's frozen
   cap leaves (`authoring_allocation`, the same `resumed_authoring_allocation`
   the first object's successor uses in `website_native_submission`).
 
@@ -672,20 +706,119 @@ nominal upstream figure (a $20.50 Atlas hold), and the WebApp holds the intake's
 whole allowance up front, so a bigger allowance is refused at the cap and builds
 nothing.
 
+### Paid further objects, live (several objects per job, stage 6, 2026-11-26)
+
+A paid further object has to leave the scan before the room is reconstructed,
+which is before the scene intake's allowance is held, and only under its own
+admitted reservation, or a refusal could not keep it in the scan as filmed. So
+the reservation moves to the removal, and the WebApp counts the scored
+object's money ahead of it:
+
+- **When.** The Atlas job reserves each paid further object as it seals its
+  job-object decision (`website_atlas_pipeline._build_plan` →
+  `website_build_budget.reserve_at_removal` → `admit_extra_objects`), one at a
+  time in rank order, before the scene editor erases anything. A paid one is a
+  further object the decision would otherwise keep in the scan as needing
+  ARTISAN because no free shape fits it (no parametric shape, or a can that may
+  miss its size); one that opens stays in the scan as filmed, as before (a
+  further object is composed as one rigid body). Ranks are the intake
+  request's: the scored object 1, each further object 2 to 8
+  (`website_build_plan.built_rank`).
+- **The hold ahead.** Each reservation names `held_ahead_usd`: what the scored
+  object still needs from the job's $40, its scene intake's allowance (the
+  grant the capture runs under, `max_total_spend_usd`, the figure its intake
+  holds in full) plus the scan's share left (the Atlas configuration's
+  `remaining_cost_usd`, what the Pipeline still plans Atlas purchases within,
+  never more than the job has left). WebApp `reserveWebsitePreparationSpend`
+  counts it beside the $12 in `checkWebsiteJobCeiling` and never writes it as a
+  hold: the row counts only its quote. That is the guarantee "once the scene
+  intake is held" gave, given before the intake. The figure is frozen once per
+  job (`build_plan/budget/hold_ahead.json`), so a run that asks again asks with
+  the same command. The admission echoes it; a WebApp without the field refuses
+  it (its request schema is strict) and writes nothing, and then that object
+  and each paid one ranked below it are not reserved (`not_reserved`,
+  `website_build_budget_hold_ahead_unconfirmed`) and stay in the scan as filmed
+  under the stage 5 reason, which claims no limit refused them. The owned-capture
+  ledger refuses a reservation that names a hold ahead.
+- **Admitted** → the object leaves the scan with the job's object (its decision
+  row `removed`, naming its reservation under `paid`), and compile authors it
+  with ARTISAN under that reservation alone (`website_further_artisan.author`,
+  from `website_further_objects.place`), one at a time in rank order: what one
+  run may spend is what its frozen cap leaves (`authoring_allocation`), after the
+  capture's current source and the account's month are read again. It settles
+  at what its authoring cost (`settle_object`), before the scene intake is sent,
+  and is composed beside the scored object like a free one (`source: artisan`;
+  the README says it is a 3D model Blueprint generated, the generator's
+  estimate).
+- **Refused** at a limit on the job's paid work → it and each paid one ranked
+  below it stay in the scan as filmed under `spending_cap_reached`, named in the
+  build budget record; the README says "Kept as filmed: <name>, the job reached
+  its limit on paid work."
+- **Every reservation is settled.** A run that fails settles at what it spent
+  (the rest released at once) and its object is named not built
+  (`further_object_generation_failed`, in neither the scan nor the simulation);
+  a failed run is final. An object not built for any other reason (not
+  placeable, the editor could not erase it, no runner) settles at what any
+  earlier run spent, $0 when none started; so does every reservation of a job
+  that ships a room package (`website_further_artisan.close_all`). A run whose
+  spend cannot be read keeps its whole hold (over, never under), as does a row
+  the WebApp cannot settle now (a later pass settles it). A settled reservation
+  is never authored under again.
+- **Never a stop.** A further object's failure never stops the scored object's
+  job. At compile only a privacy or rights stop on its path is raised; anything
+  else leaves that object not built. At the removal the account's month and
+  outages are raised as every reservation raises them: a wait, which every paid
+  step of the job meets too. A hold ahead that cannot be read reserves nothing.
+
+**What is live today.** All of the above is on the live route, and it engages
+only on a host that can run ARTISAN for one further object
+(`website_further_artisan.installed_runner`). None can: ARTISAN runs only inside
+a scene attempt, under that attempt's OpenAI gate and meter, and a further
+object's usage must never be on that meter. So today nothing is reserved, and a
+paid further object stays in the scan as filmed, exactly as since stage 5. A
+runner takes the object, its estimated size and physics bounds, its task
+masks' target and frames, and what its reservation leaves; keeps its spend in
+its own meter; and returns one self-contained USD rigid body.
+
 Known edges:
 
-- **No live route calls it yet.** Today the route builds one object, so no
-  extra object is reserved.
+- **No paid further object is reserved on today's hosts** (above). Since
+  several objects per job stage 5, a job whose Atlas decision is sealed under
+  `atlas_job_object_rule.v3` builds its free further objects (a library model
+  or a parametric shape; nothing is reserved for them), and each one that would
+  need ARTISAN stays in the scan as filmed, named, under a reason that claims no
+  limit refused it (`further_object_needs_artisan`). Taking a free further object out
+  of the scan does add the scene editor's own visibility checks for it
+  (`atlas_removal_visibility`: one retained Gemini call for each selected view
+  segmentation left without its outline, at most 12 per object), reserved on the
+  job's preparation spend like every other editor call. When the editor cannot
+  take the further objects out with the job's object (a stop that would keep the
+  room as filmed, never the cap), the Atlas job erases the job's object alone,
+  once, in its own folder (`website_atlas_pipeline._erase_alone`): that erase is
+  bought again at what it costs for the one object, admitted inside the job's
+  $40 like any other editor call; at the cap the room goes as filmed, as ever.
 - **One code for two limits.** Above: the WebApp contract is unchanged, so the
   Pipeline cannot tell a dollar-cap refusal from a paid-request-count one, and
   says only what is true of both.
 
+- **The hold ahead covers the scan's Atlas share and the intake, not every
+  later call.** The handoff's own small paid calls after the removal (a build
+  choice, spec research, a clarification; Gemini, cents each) are not in it: at
+  the cap each is refused and flagged as it always was. The native ledger's
+  paid-request count is not held ahead either: each further object's row takes
+  one of the sponsorship's `max_paid_attempts` (a host value not verified).
+- **A job that never reaches its handoff** (withdrawn, its Atlas job ended)
+  keeps its further objects' holds counted: over, never under, on a job that
+  spends nothing more.
+
 Notes for the several-objects build:
 
 1. **Call `admit_extra_objects` only after the scene intake's allowance is
-   held.** The WebApp holds that allowance in full once the intake is admitted;
-   reserving an extra object before it would let the extra object take money
-   the first object's intake needs.
+   held, or with it held ahead.** The WebApp holds that allowance in full once
+   the intake is admitted; reserving an extra object before it, without the hold
+   ahead, would let the extra object take money the first object's intake
+   needs. Stage 6 reserves before it, with the hold ahead
+   (`reserve_at_removal`).
 2. **Settle an extra object's ARTISAN usage through `settle_object` only.** A
    scene attempt's meter must never also record that usage: the object's row
    and the job's journal would count it twice.
