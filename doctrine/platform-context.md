@@ -16,8 +16,9 @@ simulation of a site is built when a company asks for it and the job has a
 video.
 
 Owner direction, 2026-11-28. The goal is more deployments. A deployment
-company publishes one standing deployment offer; a site sees the offers that
-fit its job on paper and asks for one with one press, or the company sends its
+company publishes up to three standing deployment offers, one per kind of job
+(owner, 2026-11-30); a site sees the offers that fit its job on paper, one per
+company, and asks for one with one press, or the company sends its
 offer on a job that fits and the site accepts with one press. Either way the
 second press is the introduction. The pages say "deployment", never "pilot",
 and "job" stays the main word.
@@ -25,7 +26,8 @@ and "job" stays the main word.
 ### What Blueprint Does
 
 A site describes one recurring job. Blueprint turns it into a **job
-packet** that any robot deployment company can evaluate without visiting,
+packet** from which any robot deployment company can tell whether a site visit
+is worth making, and the visit confirms (owner, 2026-11-30),
 sends it to deployment companies Blueprint has approved, and tells the site
 who will take the job and on what evidence.
 
@@ -43,9 +45,10 @@ Who it is for:
 - **The deployment company** is the customer. It gets qualified jobs it would
   not otherwise see, in one format, each with the site's description and
   answers, the site's video when it has one, and a simulation when it asks for
-  one on a job with a video, so it can decide without a site visit. It
-  can publish one standing deployment offer, so that sites whose jobs fit can
-  ask for it, and send that offer on a job that fits. Deployment companies
+  one on a job with a video, so it can tell whether a site visit is worth
+  making. It can publish up to three standing deployment offers, one per kind
+  of job, so that sites whose jobs fit can ask for one, and send the offer
+  that fits on a job. Deployment companies
   will pay; how is not decided, and no price is stated anywhere. Each
   introduction is recorded as a billable event. Nothing is charged and no
   price is stated until the owner sets one.
@@ -78,10 +81,12 @@ job stands: not yet sent, sent and waiting, or no response yet. Nothing
 promises a response that has not been given.
 
 Deployment offers (owner, 2026-11-28). An approved deployment company can
-publish one standing deployment offer: the kinds of job it takes, its limits,
+publish up to three standing deployment offers, one per kind of job (owner,
+2026-11-30), each matched on its own: the kinds of job it takes, its limits,
 and its own terms (how long the first stage runs, what the site pays for it if
 anything, what the site provides, when it can start, how it charges after
-that). A site's job page shows the offers that fit its job on paper, from what
+that). A site's job page shows the offers that fit its job on paper, for each
+company the one of its offers that fits, from what
 the site said and what each company says it takes; no estimate from the video
 is used for a limit, and an answer the site has not given never rules an offer
 out. An introduction needs two agreements: the site's press under the
