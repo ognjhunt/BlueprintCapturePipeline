@@ -65,7 +65,7 @@ from typing import Any
 from . import company_share_permission as permission
 from . import website_company_clip as clip
 from .atlas_automation_plan import JOB_OBJECT_RULE
-from .atlas_unscaled_room import SCALE_NOT_MEASURED
+from .atlas_unscaled_room import MADE_REVISION, SCALE_NOT_MEASURED
 from .common import write_json
 from .decision_evidence_contracts import canonical_digest, cross_runtime_canonical_digest
 from .outbound_file_scan import capture_site_identity
@@ -789,6 +789,8 @@ def simulation_revision(source: Mapping[str, Any], *, max_bytes: int = MAX_PACKA
                                         "object_source", "object_shape", "variation_evidence", "mass_basis",
                                         "further_objects", "further_withheld")
            if source.get(key)},
+        # A room whose scale was not measured: its "How it was made" calls sizes relative (``atlas_unscaled_room``).
+        **({"made": MADE_REVISION} if (source.get("room") or {}).get("scale_not_measured") else {}),
         # The splat a look is written again from (``look_source``): a look found later, or moved, is a new package.
         **({"looks": looks} if (looks := {prim: {key: row["look_source"][key] for key in ("sha256", "runtime_to_simulator")}
                                           for prim, row in sorted(source["files"].items())

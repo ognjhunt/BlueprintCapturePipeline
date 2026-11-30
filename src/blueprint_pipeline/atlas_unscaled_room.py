@@ -33,6 +33,9 @@ UNITS_LINE = ("- scene.usda states 1 unit as 1 metre only so that tools can open
 MADE_LINES = ("Built from one phone video of the site. Shapes and proportions come from that video; sizes,",
               "distances and positions are relative, not in metres. A result in this simulation is not a promise",
               "of what a robot does at the site, and says nothing about safety. No robot is included: bring your own.")
+#: Named in such a package's revision (``website_company_simulation.simulation_revision``): its README differs from
+#: the one first delivered, so an unscaled room's package is built once more; a measured room's revision stays.
+MADE_REVISION = "made_lines_relative.v1"
 #: The room's own units, read as metres by the levelling's thresholds and carried one to one into the package.
 LEVELLING_UNITS = 1.0
 #: The room package's coordinate frame for it: no metres per unit, its units relative.

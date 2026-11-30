@@ -254,3 +254,16 @@ def test_the_readme_never_calls_an_unscaled_rooms_sizes_estimates_and_a_measured
         assert said.startswith(UNSCALED_MADE + " ")
         assert "estimates from that video" not in " ".join(readme.split())
         assert said.count(SCALE_NOT_MEASURED_NOTE) == 1
+
+
+@pytest.mark.parametrize("scale", ["measured", "unscaled"])
+def test_only_an_unscaled_rooms_package_revision_names_its_relative_readme_words(monkeypatch, scale):
+    # One package revision always holds the same README: the new words name a new revision for an unscaled room
+    # only, so its package is built once more, and a measured room's revision, and so its package, stays as it was.
+    room = {"plan_digest": "sha256:" + "0" * 64, "success_rule_defined": False, "success_rule_assumed": False,
+            **({SCALE_NOT_MEASURED: True} if scale == "unscaled" else {})}
+    package = {"files": {"Room": {"sha256": "a" * 64, "size_bytes": 1, "suffix": ".usdc", "placement": None}},
+               "axis": "Z", "room": room}
+    before = sim.simulation_revision(package)
+    monkeypatch.setattr(sim, "MADE_REVISION", "made_lines_relative.next", raising=False)
+    assert (sim.simulation_revision(package) != before) is (scale == "unscaled")
