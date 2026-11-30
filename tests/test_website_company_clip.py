@@ -149,8 +149,8 @@ def _manifest(capture: Path) -> dict:
 
 
 def test_the_sharing_statement_is_matched_exactly():
-    assert SHARING_STATEMENT_VERSIONS == ("2026-11-12.v4", "2026-11-23.v6")
-    assert covers_sharing("2026-11-12.v4") and covers_sharing("2026-11-23.v6")
+    assert SHARING_STATEMENT_VERSIONS == ("2026-11-12.v4", "2026-11-23.v6", "2026-11-30.v8")
+    assert covers_sharing("2026-11-12.v4") and covers_sharing("2026-11-23.v6") and covers_sharing("2026-11-30.v8")
     assert not any(map(covers_sharing, (OLDER, "2026-11-12.v4 ", "2026-11-12.V4", "2026-11-23.V6", "2026-11-23.v5",
                                          None, ["2026-11-23.v6"])))
 
