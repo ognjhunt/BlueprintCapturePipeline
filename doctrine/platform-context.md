@@ -9,7 +9,8 @@ document disagrees with this block, this block is right and the other document
 is out of date.
 
 Owner direction, 2026-11-29. A job is posted from its description: a
-sentence, the place, an email and a few taps. A video is optional: the site
+description, as detailed as the site likes (owner, 2026-11-30), the place, an
+email and a few taps. A video is optional: the site
 can add one any time, and an approved deployment company can ask for one. The
 simulation of a site is built when a company asks for it and the job has a
 video.
@@ -54,7 +55,7 @@ Who it is for:
 
 The job packet has one format for every job:
 
-1. The site's own sentence for the job, its answers and its constraints.
+1. The site's own description of the job, its answers and its constraints.
 2. The video, when the site adds one, with the site's rights and permissions
    recorded.
 3. The first look on paper: which kinds of robot most likely fit, from
