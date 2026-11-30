@@ -130,6 +130,25 @@ def test_a_restore_into_a_temporary_root_reproduces_the_backed_up_tree_byte_for_
     assert not (again / SITE / "captures").exists()
 
 
+def test_a_runs_reports_are_readable_like_the_ledger_and_the_stream_is_packed_fast(host, tmp_path):
+    store = FakeStore()
+    report = _run(host, store, tmp_path)
+    assert report["status"] == "complete"
+    # The first run on the host packed at tarfile's default, level 9, and ran out of its time bound. The
+    # gzip header says how the stream was packed: its extra-flags byte is 4 for the fastest level, 2 for 9.
+    first = backup._open(KEY, store.get(f"{backup.KEY_PREFIX}{report['generation']}/part-000000.bin"),
+                         f"{report['generation']}:part:0")
+    assert first[:2] == b"\x1f\x8b" and first[8] == 4 and backup.GZIP_LEVEL == 1
+    # An operator reads a run through the door, which is not root: the reports are readable, as the ledger is.
+    for name in ("latest.json", "enabled_units.json", "ledger.json"):
+        assert (tmp_path / "report" / name).stat().st_mode & 0o777 == 0o644, name
+    # The stream restores byte for byte.
+    drill = tmp_path / "drill"
+    backup.restore(store=store, key=KEY, fs_root=drill)
+    for relative, data in STATE.items():
+        assert (drill / relative).read_bytes() == data, relative
+
+
 def test_site_data_is_never_in_a_backup_even_when_present_on_disk(host, tmp_path):
     store = FakeStore()
     report = _run(host, store, tmp_path)
@@ -156,6 +175,49 @@ def test_site_data_is_never_in_a_backup_even_when_present_on_disk(host, tmp_path
     assert skipped["/var/lib/blueprint/pipeline-control-plane/task-evaluation-launch-runs"] == "site_data_never_backed_up"
     assert skipped["/var/lib/blueprint/pipeline-control-plane/result-artifact-cache"] == "site_data_never_backed_up"
     assert skipped["/opt/blueprint/task-evaluation-control-plane-releases"] == "rebuildable_release"
+
+
+def test_the_billing_reconcilers_evidence_trail_is_left_out_and_counted_and_the_ledger_beside_it_is_kept(host, tmp_path):
+    guard = f"{CP}/gpu_spend_guard"
+    for stamp in ("20261127T004422.843839Z", "20261127T005556.990412Z"):
+        _write(host, f"{guard}/billing-audit/{stamp}/response-001-vast.json", b'{"invoices": []}' * 4096)
+        _write(host, f"{guard}/billing-audit/{stamp}/provider_billing_source_receipt.json", b'{"receipt": 1}')
+    _write(host, f"{guard}/metered-call-events/4fdd11dd/14f6a3f9.attempted.json", b'{"call": 1}')
+    _write(host, f"{guard}/paid_spend_admission_lock.json", b'{"status": "open"}')
+    store = FakeStore()
+    report = _run(host, store, tmp_path)
+    assert report["status"] == "complete"
+    # Each of the two folders is left out whole, however much it holds, and the report says so.
+    counts = report["roots"][f"/{guard}"]
+    assert counts["excluded"] == {"excluded_by_allowlist": 2}
+    drill = tmp_path / "drill"
+    backup.restore(store=store, key=KEY, fs_root=drill)
+    assert (drill / guard / "spend_ledger.json").read_bytes() == STATE[f"{guard}/spend_ledger.json"]
+    assert (drill / guard / "paid_spend_admission_lock.json").read_bytes() == b'{"status": "open"}'
+    assert not (drill / guard / "billing-audit").exists() and not (drill / guard / "metered-call-events").exists()
+    root = next(item for item in backup.ALLOWLIST if item.path == f"/{guard}")
+    assert root.exclude == ("billing-audit", "metered-call-events") and "not backed up" in root.reason
+
+
+def test_the_sam_queues_records_are_kept_and_the_watchdogs_sweep_receipts_beside_them_are_left_out(host, tmp_path):
+    queue = f"{CP}/sam31-preparation-executions"
+    _write(host, f"{queue}/completed/sam31-e41bd19c.json", b'{"status": "completed"}')
+    _write(host, f"{queue}/results/sam31-e41bd19c.json", b'{"result": 1}')
+    for index in range(40):
+        _write(host, f"{queue}/watchdog-cgroup-cleanup/dispatcher-cgroup-cleanup-{index}.json", b'{"swept": 0}')
+    store = FakeStore()
+    report = _run(host, store, tmp_path)
+    assert report["status"] == "complete"
+    counts = report["roots"][f"/{queue}"]
+    # The whole folder is one exclusion, however many receipts it holds.
+    assert counts["files"] == 2 and counts["excluded"] == {"excluded_by_allowlist": 1}
+    drill = tmp_path / "drill"
+    backup.restore(store=store, key=KEY, fs_root=drill)
+    assert (drill / queue / "completed/sam31-e41bd19c.json").read_bytes() == b'{"status": "completed"}'
+    assert not (drill / queue / "watchdog-cgroup-cleanup").exists()
+    # Listed once, as a records-only queue.
+    listed = [item for item in backup.ALLOWLIST if item.path == f"/{queue}"]
+    assert len(listed) == 1 and listed[0].records_only and listed[0].exclude == ("watchdog-cgroup-cleanup",)
 
 
 def test_no_allowlisted_root_is_site_data():
@@ -201,17 +263,140 @@ def test_seven_days_are_kept_and_the_newest_generation_always(host, tmp_path):
     assert store.generations() == {recent["generation"], newest["generation"]}
 
 
-def test_the_key_file_must_be_private_and_well_formed(tmp_path):
-    path = tmp_path / "key"
-    path.write_text(KEY.hex())
-    path.chmod(0o604)
-    with pytest.raises(backup.StateBackupError, match="unsafe"):
-        backup.load_key(path)
-    path.chmod(0o600)
-    assert backup.load_key(path) == KEY
-    path.write_text("not-a-key")
-    with pytest.raises(backup.StateBackupError, match="invalid"):
-        backup.load_key(path)
+def _owner_key(tmp_path: Path, name: str = "owner", *, bits: int = 3072) -> tuple[Path, Path]:
+    """A test key pair: the private PEM (0600) and the recipient file a release would carry."""
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    private = rsa.generate_private_key(public_exponent=65537, key_size=bits)
+    private_path = tmp_path / f"{name}-private.pem"
+    private_path.write_bytes(private.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                                   serialization.NoEncryption()))
+    private_path.chmod(0o600)
+    public = private.public_key()
+    recipient_path = tmp_path / f"{name}-recipient.json"
+    recipient_path.write_text(json.dumps({
+        "schema_version": backup.RECIPIENT_SCHEMA,
+        "public_key_pem": public.public_bytes(serialization.Encoding.PEM,
+                                              serialization.PublicFormat.SubjectPublicKeyInfo).decode("ascii"),
+        "fingerprint": backup._public_fingerprint(public)}))
+    return private_path, recipient_path
+
+
+def test_a_backup_sealed_to_the_owners_public_key_restores_with_the_private_key_alone(host, tmp_path):
+    private_path, recipient_path = _owner_key(tmp_path)
+    recipient = backup.load_recipient(recipient_path)
+    key, envelope = backup.new_generation_key(recipient)
+    store = FakeStore()
+    report = backup.run_backup(fs_root=host, store=store, key=key, key_envelope=envelope,
+                               report_root=tmp_path / "report",
+                               site_roots=[host / "var/lib/blueprint/pubsub-handoffs"], part_bytes=4096)
+    assert report["status"] == "complete" and report["recipient_fingerprint"] == recipient["fingerprint"]
+    seal = json.loads(store.get(f"{backup.KEY_PREFIX}{report['generation']}/seal.json"))
+    assert seal["key_envelope"] == envelope and seal["digest"] == canonical_digest(seal, digest_field="digest")
+    # Nothing in the bucket holds the generation's key in the clear, and the host kept none.
+    assert all(key not in data for rows in store.objects.values() for _, data in rows)
+    assert not list((tmp_path / "report").rglob("*key*"))
+    drill = tmp_path / "drill"
+    receipt = backup.restore(store=store, private_key_path=private_path, fs_root=drill)
+    assert receipt["generation"] == report["generation"]
+    for relative, data in STATE.items():
+        assert (drill / relative).read_bytes() == data, relative
+    # Each generation gets its own key.
+    assert backup.new_generation_key(recipient)[0] != key
+
+
+def test_only_the_private_key_the_generation_was_sealed_to_can_open_it(host, tmp_path):
+    private_path, recipient_path = _owner_key(tmp_path)
+    other_private, _ = _owner_key(tmp_path, "other")
+    key, envelope = backup.new_generation_key(backup.load_recipient(recipient_path))
+    store = FakeStore()
+    backup.run_backup(fs_root=host, store=store, key=key, key_envelope=envelope, report_root=tmp_path / "report",
+                      site_roots=[host / "var/lib/blueprint/pubsub-handoffs"], part_bytes=4096)
+    with pytest.raises(backup.StateBackupError, match="private_key_does_not_match_generation"):
+        backup.restore(store=store, private_key_path=other_private, fs_root=tmp_path / "drill")
+    with pytest.raises(backup.StateBackupError, match="private_key_required"):
+        backup.restore(store=store, fs_root=tmp_path / "drill")
+    # The private key file must be the owner's alone, a regular file, and a key.
+    private_path.chmod(0o640)
+    with pytest.raises(backup.StateBackupError, match="private_key_file_unsafe"):
+        backup.open_generation_key(envelope, private_path)
+    private_path.chmod(0o600)
+    assert backup.open_generation_key(envelope, private_path) == key
+    link = tmp_path / "link.pem"
+    link.symlink_to(private_path)
+    with pytest.raises(backup.StateBackupError, match="private_key_file_unsafe"):
+        backup.open_generation_key(envelope, link)
+    with pytest.raises(backup.StateBackupError, match="private_key_unreadable"):
+        backup.open_generation_key(envelope, tmp_path / "absent.pem")
+    for broken in ({**envelope, "scheme": "none"}, {**envelope, "wrapped_key": "not base64!"},
+                   {**envelope, "wrapped_key": envelope["wrapped_key"][:-8] + "AAAAAAA="}, None):
+        with pytest.raises(backup.StateBackupError, match="key_envelope_invalid"):
+            backup.open_generation_key(broken, private_path)
+    assert not (tmp_path / "drill").exists()
+
+
+def test_the_recipient_file_is_refused_unless_it_is_one_strong_key_with_its_own_fingerprint(tmp_path):
+    _, recipient_path = _owner_key(tmp_path)
+    good = json.loads(recipient_path.read_text())
+    assert backup.load_recipient(recipient_path)["fingerprint"] == good["fingerprint"]
+    _, other = _owner_key(tmp_path, "other")
+    _, weak = _owner_key(tmp_path, "weak", bits=2048)
+    cases = (({**good, "fingerprint": json.loads(other.read_text())["fingerprint"]}, "fingerprint_mismatch"),
+             ({**good, "public_key_pem": json.loads(other.read_text())["public_key_pem"]}, "fingerprint_mismatch"),
+             (json.loads(weak.read_text()), "key_unsupported"),
+             ({**good, "schema_version": "v0"}, "recipient_invalid"),
+             ({**good, "public_key_pem": "-----BEGIN PUBLIC KEY-----\nnot a key\n-----END PUBLIC KEY-----\n"},
+              "recipient_invalid"))
+    for value, reason in cases:
+        recipient_path.write_text(json.dumps(value))
+        with pytest.raises(backup.StateBackupError, match=reason):
+            backup.load_recipient(recipient_path)
+    recipient_path.write_text("{")
+    with pytest.raises(backup.StateBackupError, match="recipient_unreadable"):
+        backup.load_recipient(recipient_path)
+    with pytest.raises(backup.StateBackupError, match="recipient_unreadable"):
+        backup.load_recipient(tmp_path / "absent.json")
+    link = tmp_path / "link.json"
+    link.symlink_to(other)
+    with pytest.raises(backup.StateBackupError, match="recipient_file_unsafe"):
+        backup.load_recipient(link)
+
+
+def test_the_release_carries_the_owners_public_key_and_no_private_one():
+    path = backup.RELEASE_RECIPIENT_PATH
+    assert path == Path(__file__).resolve().parents[1] / "config" / backup.RECIPIENT_FILENAME
+    recorded = json.loads(path.read_text())
+    recipient = backup.load_recipient(path)
+    assert recipient["fingerprint"] == recorded["fingerprint"] and recipient["public_key"].key_size >= 3072
+    assert recorded["decision"]["by"] == "owner"
+    text = path.read_text()
+    assert "PRIVATE KEY" not in text and "@" not in text
+    # A generation sealed to it carries the envelope a restore opens.
+    _, envelope = backup.new_generation_key(recipient)
+    assert envelope["scheme"] == backup.ENVELOPE_SCHEME and envelope["recipient_fingerprint"] == recorded["fingerprint"]
+
+
+def test_the_timers_run_seals_to_the_release_key_and_reads_no_key_file(host, tmp_path, monkeypatch):
+    private_path, recipient_path = _owner_key(tmp_path)
+    store = FakeStore()
+    seen: dict = {}
+
+    def fake_run(**kwargs):
+        seen.update(kwargs)
+        return {"status": "complete", "withdrawal_purge": {"outcome": None}}
+
+    monkeypatch.setattr(backup.S3BackupStore, "configured", classmethod(lambda cls: store))
+    monkeypatch.setattr(backup, "run_backup", fake_run)
+    monkeypatch.setenv(backup.RECIPIENT_FILE_ENV, str(recipient_path))
+    monkeypatch.setenv(backup.REPORT_ROOT_ENV, str(tmp_path / "report"))
+    monkeypatch.delenv(backup.PRIVATE_KEY_FILE_ENV, raising=False)
+    assert backup.main(["run"]) == 0
+    assert backup.open_generation_key(seen["key_envelope"], private_path) == seen["key"]
+    # A restore names the owner's private key or refuses; it never guesses one.
+    with pytest.raises(SystemExit, match=backup.PRIVATE_KEY_FILE_ENV):
+        backup.main(["restore", "--fs-root", str(tmp_path / "drill")])
 
 
 # --------------------------------------------------------------------------- withdrawal purge
@@ -365,11 +550,15 @@ def test_a_backup_that_stopped_pages_and_a_host_never_set_up_warns(tmp_path, mon
     assert capacity._severity(backup.NOT_CONFIGURED_CODE) == "warn"
     report.mkdir()
     ledger = backup.ledger_path(report)
-    backup._write_ledger(ledger, [{"id": "g-a", "started_at_epoch": now - 3 * 3600, "status": "sealed"},
+    # Hourly runs: one missed run (two hours since the last complete one) is not a page; four hours is.
+    backup._write_ledger(ledger, [{"id": "g-a", "started_at_epoch": now - 2 * 3600, "status": "sealed"},
+                                  {"id": "g-b", "started_at_epoch": now - 600, "status": "incomplete"}])
+    assert stall._check_state_backup(now=now)[1] == []
+    backup._write_ledger(ledger, [{"id": "g-a", "started_at_epoch": now - 4 * 3600, "status": "sealed"},
                                   {"id": "g-b", "started_at_epoch": now - 600, "status": "incomplete"}])
     section, alerts = stall._check_state_backup(now=now)
     assert section["status"] == "stale" and [row["code"] for row in alerts] == [backup.STALE_CODE]
-    assert backup.STALE_CODE in stall.PAGE_CODES and "3.0h" in stall.describe(alerts[0])
+    assert backup.STALE_CODE in stall.PAGE_CODES and "4.0h" in stall.describe(alerts[0])
     backup._write_ledger(ledger, [{"id": "g-c", "started_at_epoch": now - 900, "status": "sealed"}])
     assert stall._check_state_backup(now=now)[1] == []
     ledger.write_text("{broken")

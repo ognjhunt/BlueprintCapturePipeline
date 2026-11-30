@@ -53,8 +53,8 @@ at once. A stall that continues posts again each hour.
 | `team_scene_packet_stalled` | A team scene packet request waited in `pending/` or `processing/`, or stayed `blocked` (`status: retry_overdue` when its timed retry fell due and it is still blocked). | 8 h | Read the request's `team-scene-packets/status/<key>.json` and `blueprint-team-scene-packet.service`'s journal. |
 | `rigid_probe_stalled` | A rigid robot-free probe entry stayed in `pending/` and its latest attempt recorded nothing new, or a retired staging refusal's timed retry is overdue (`status: retry_overdue`). | 8 h | Read the latest `rigid-robot-free-probes/jobs/<key>-*/attempts/<NN>/rigid_robot_free_probe_ingest.json` (`status` in the page is its `state`) and the runner's journal. |
 | `stall_check_incomplete` (warn) | A check could not read what it needs. | none | Read the `stall` section: `door cat /var/lib/blueprint/pipeline-control-plane/capacity/summary.json`. |
-| `control_plane_backup_stale` | No complete control-plane state backup for too long (`status: never_completed`, or the last one's age). | 2 h since the newest complete backup | `door status` for a hold on `blueprint-control-plane-state-backup.timer` (`door release-hold` it if forgotten), `door journal blueprint-control-plane-state-backup.service -n 200` for the failure, then `door unit start blueprint-control-plane-state-backup.timer`. Backup and rebuild: the last section of this file. |
-| `control_plane_backup_not_configured` (warn, not a page) | No state backup has ever run on this host: its ledger does not exist. | Every capacity tick until one runs | The backup unit is skipped until its bucket file is installed (`door journal blueprint-control-plane-state-backup.service` says `unmet condition check`). Owner step: install `/etc/blueprint/control-plane-backup/b2_bucket` and its key. |
+| `control_plane_backup_stale` | No complete control-plane state backup for too long (`status: never_completed`, or the last one's age). | 3 h since the newest complete backup | `door status` for a hold on `blueprint-control-plane-state-backup.timer` (`door release-hold` it if forgotten), `door journal blueprint-control-plane-state-backup.service -n 200` for the failure, then `door unit start blueprint-control-plane-state-backup.timer`. Backup and rebuild: the last section of this file. |
+| `control_plane_backup_not_configured` (warn, not a page) | No state backup has ever run on this host: its ledger does not exist. | Every capacity tick until one runs | The backup unit is skipped on a release without the owner's public key (`config/control_plane_state_backup_recipient.v1.json`) or a host without the artifact store's bucket file (`door journal blueprint-control-plane-state-backup.service` says `unmet condition check`). Deploy `main`; nothing is installed by hand. |
 | `website_preparation_blueprint_fault` (pages once) | A website preparation stopped on a fault in Blueprint's own code, not the site's input (`preparation_fault_alert.py`). | once per fault | Fix the cause in a release. The retry lane runs the job once more in its window's last two hours ([`../architecture/job-retry-and-deadlines.md`](../architecture/job-retry-and-deadlines.md) §8), so the fix must be live before then. |
 | `website_atlas_look_draft_final` (pages once) | A job's refined splat kept failing until its window ended, so its look is the draft for good (`preparation_fault_alert.py`). | once per job | Nothing more can be bought for that job ([`../architecture/job-retry-and-deadlines.md`](../architecture/job-retry-and-deadlines.md) §9). Read why the refined splat failed (the job's `last_error` and its splat attempts under `pipeline/atlas/`) and fix that cause for later jobs. |
 
@@ -67,9 +67,12 @@ The job-store checks also skip these cases:
 - an Atlas job that is `ready`, `failed` or `withdrawn`, or `needs_input`
   with no scheduled recheck or waiting on privacy, rights or money. Parked
   jobs stay visible under `dispositions` in the Atlas stall summary. Since
-  2026-11-22 a job parked on no wall runs once more by itself on each new
-  release while its grant is live and it can still finish in its window
-  (`website_atlas_preview._reopen_parked_after_release`); a provider's 401,
+  2026-11-24 a job parked for input on no wall runs once more by itself on
+  the six timed refusal retries (a new release brings the next one forward
+  and counts), and one that ended `failed` on each new release, six automatic
+  reopens in all, while its grant is live and it can still finish in its
+  window (`website_atlas_preview._reopen_parked`); then its stop is its end
+  and its preparation stops waiting on it; a provider's 401,
   402 or 403 waits as an outage and pages once per service
   (`website_provider_account_refused`); since 2026-11-23 so does a provider's
   answer that Blueprint's account has no credit left, and the page counts the
@@ -858,19 +861,44 @@ acknowledgement within 10 business days and completion within 30 days
      none). If it cannot tell, it counts the host as busy;
    - plans at most one site, the one whose last attempt is oldest, and records
      the outcome beside the tombstone (below);
+   - keeps what each run's records name, under the report root's
+     `run-scan-cache/` (`website_withdrawal_run_scan_cache`), and reads a run's
+     records again only when they changed. A plan keeps at least one new run
+     and stops starting new ones 25 minutes into the pass; the site is then
+     `scanning`, and the next pass goes on from what was kept. The plan is the
+     same as one that read everything. Before this, the first plan on the host
+     read at least 9 GiB of run records (mostly the early trial's policy
+     canaries) and was killed at the 45-minute start timeout on each try
+     (2026-11-25);
    - deletes only under the owner's standing approval (below), through the
      deletion tool's own `--apply` path with the plan's exact digest.
 
-Without the approval file the pass only plans. That is the state right after
-the first deploy: it deletes nothing until the owner installs the file.
+Without a valid approval the pass only plans. The owner's approval ships with
+the release since 2026-11-26 (below), so a deployed host has one.
 
 ### The standing approval
 
-AGENTS.md: deleting retained data needs the owner's approval. The owner gives
-it once, as a file the owner installs by hand as root, mode 0644:
-`/etc/blueprint/website-withdrawal-deletion-approval.json`. The example is
-`deploy/website-withdrawal-deletion/standing-approval.example.json`. No deploy
-step installs it, and as shipped it does not validate.
+AGENTS.md: deleting retained data needs the owner's approval. The owner gave it
+on 2026-11-26, with a cool-off of 72 hours. It is recorded in a reviewed,
+committed file, `config/website_withdrawal_deletion_standing_approval.v1.json`,
+which every release carries, as the month's spend limit is. A deploy installs
+it and a rebuilt host has it; nobody installs anything by hand.
+
+Before that date the approval existed only as a file the owner had to install
+as root. None was ever installed, so the first withdrawal (acknowledged
+2026-11-25) deleted nothing on the host.
+
+The owner can still put a file of their own on the host, as root, mode 0644:
+`/etc/blueprint/website-withdrawal-deletion-approval.json` (example:
+`deploy/website-withdrawal-deletion/standing-approval.example.json`). Whenever
+that file exists it is read instead of the release's, valid or not. Use it to
+change the cool-off without a deploy, or to stop deletion at once (below).
+`door status` shows which one is in force:
+`website_withdrawal_deletion.approval_source` is `release` or `host_file`.
+
+To change the recorded approval, change the committed file in a pull request
+and deploy. It is the owner's decision: do not change it without the owner's
+word, and record the date and the decision in its `note`.
 
 | Field | Rule |
 |---|---|
@@ -882,8 +910,9 @@ step installs it, and as shipped it does not validate.
 | `cool_off_hours` | A whole number from 0 to 720 |
 | `note` | Optional, at most 1,000 characters |
 
-Any other field, a link, a file not owned by root, or a file that group or
-others can write makes the approval invalid.
+Any other field or a link makes an approval invalid. So does a host file not
+owned by root, or one that group or others can write. The release's file is
+not held to owner and mode: it sits in the tree the code runs from.
 
 The approval covers a plan only in its policy class:
 
@@ -898,10 +927,16 @@ The approval covers a plan only in its policy class:
 The apply re-plans and keeps every refusal of the tool. Money records, ledgers,
 the audit journal and other sites' data are never deleted. The sealed receipt
 records `authorization`: `kind: standing_owner_approval`, the approval's
-`approval_digest` (sha256 of the file's bytes), who approved, the policy class
-and the checks.
+`approval_digest` (sha256 of the file's bytes), where it was read
+(`approval_source`, `approval_path`), who approved, the policy class and the
+checks.
 
-To withdraw the approval, delete the file. Passes then only plan again.
+To withdraw the approval:
+
+- At once, on the host: install a host file whose `expires_at` is in the past.
+  Passes then only plan, and `website_withdrawal_approval_invalid` posts.
+  Deleting the host file later puts the release's approval back in force.
+- For good: remove the committed file in a pull request and deploy.
 
 ### What a pass records
 
@@ -911,11 +946,13 @@ latest plan is next to it, in `automatic_deletion_plan.json`.
 | `status` | Meaning | Do this |
 |---|---|---|
 | `planning`, `applying` | A pass is in this step. If the next pass finds this, the run was killed and it is recorded as `failed`, `interrupted_while_<step>`. | Nothing |
+| `scanning` | The plan stopped at its reading time. `run_scan` counts the runs it read and reused. It is planned again on the next pass, which goes on from what was kept. Not a failure. | Nothing |
 | `planned` | Nothing unresolved. `waiting_on` says what for: `standing_approval_absent`, `_invalid` or `_expired`, `cool_off`, `money_unsettled`, `host_busy`. | Owner: install or fix the approval. For money, wait. |
 | `unresolved` | The plan has `unresolved` copies. `unresolved_reasons` counts them by reason. | Read the plan; see "Make and read a plan". |
 | `legal_hold` | `legal_hold.json` holds the site. Nothing is deleted. | Nothing, until the hold is lifted |
 | `failed` | `last_error`, `failure_count`, `next_attempt_at_epoch`. It retries after 1 h, 4 h, then every 24 h. It never stops trying. | Read `last_error` and the journal |
 | `applied` | `receipt_digest`; the receipt is in `deletion_receipts/`. | Nothing |
+| `incomplete` | Applied, but something is left; `waiting_on` names each holder. Planned and applied again after 1 h (a provider delete failed) or 6 h. When only `capture_source_bucket` is left, it is not applied again until a source bucket is named, and `owner_action` says so. | See "Complete or incomplete" |
 
 A waiting plan is planned again every 6 hours. A clean plan that waits only for
 the approval or the cool-off is applied on the first pass after both allow it.
@@ -930,6 +967,126 @@ The capacity controller copies its counts into the capacity summary as
 `cool_off`, `unresolved`, `money_unsettled`, `legal_hold`, `failing` and
 `overdue`.
 
+### Offloaded runs older than the site
+
+The pass never reads offloaded archives. A run whose directory went to B2 is
+judged by its sealed pointer alone. One that names no site used to be
+`unresolved` (`website_withdrawal_deletion_offloaded_run_binding_undetermined`)
+whatever its age, so no plan on the host could apply: on 2026-11-27 the host
+had 144 readable pointers of that kind, all offloaded by 2026-11-23 01:22:43Z,
+about 14 hours before the withdrawn site's first record there.
+
+Since 2026-11-27 such a run is cleared when its sealed evidence-offload pointer
+(`<run>.offloaded.v1.json`, status `offloaded`) says it left the host more
+than 6 hours before the site's earliest record on the host. The site's
+earliest record is the earlier of:
+
+- the handoff listener's `started_at` in each capture's
+  `pipeline_job_ledger.json`, and the start of every attempt in its history.
+  The listener writes it at its first lease claim and carries it forward;
+- the modification time of the site directory and of everything under it.
+
+The pointer's `offloaded_at_epoch` is not the moment its run was archived. It
+is the start of the clean-up tick that archived it: the storage clean-up reads
+the clock once and passes that one time to every step of the tick
+(`control_plane_storage_gc.py`, `clock = lambda: observed_at`). A file written
+into a sealed run later in the same tick can be in the archive. A tick runs at
+most 3 hours: `TimeoutStartSec=3h` in
+`deploy/systemd/blueprint-control-plane-storage-gc.service` stops it there. So
+an archive holds nothing written more than 3 hours after its pointer's time.
+The 6-hour margin holds because it is longer than that limit. It leaves 3
+hours for anything of the site the host wrote before the site's earliest
+recorded time; that gap was not measured. Equal times stay undetermined.
+
+The first plan that finds the record seals it in
+`<site>/website_withdrawal/site_earliest_record.json`; the apply keeps the
+journal, so a plan after the apply still has it. So a plan writes that one
+file; it is not read-only.
+
+A run stays undetermined when: its pointer is not sealed, not an evidence
+offload pointer, not `offloaded`, or has no usable time; it has a leftover
+beside it; it left less than 6 hours before the site; a capture has no readable
+ledger; or the scene workspace was retired. A retirement is seen by its receipt
+`<site>.retired.v1.json`, by a receipt moved aside or a receipt temporary
+(`.<site>.retired.v1.json.*`), by a `.retiring-<site>-*` leftover, or by a job
+ledger row with `source: scene_retirement_receipt`. The moved-aside receipt,
+the temporary and the ledger row count since the review of 2026-11-27. The
+listener writes that row into a ledger it starts after a retirement that ended
+for lost authority. The retention code moves the receipt
+aside when a later delivery made a new workspace for the site, and a restore
+does the same. The new ledger then starts late, so the site's first life
+would have been missed. A pointer the service cannot read
+stays `website_withdrawal_deletion_record_unreadable`. Its file time is never
+used. The door could not open 74 pointers on 2026-11-27 (`open_failed`; the
+door reads as `blueprint`, like the unit). If the unit cannot read them either,
+the plan stays `unresolved` until the owner gives them the owner and group of
+their run root, as the offload now does for each new pointer
+(`control_plane_evidence_offload._adopt_root_owner`). Whose they are now is
+not known: the door shows no owner or mode.
+
+The rule adds nothing to what is deleted. A cleared run, its pointer and its B2
+archive stay. The plan and the receipt list each one under
+`offloaded_runs_older_than_site`, with `reason`
+(`website_withdrawal_deletion_offloaded_run_predates_site`),
+`offloaded_at_epoch` and `site_earliest_record_epoch`. The receipt's
+`remaining` counts them (`offloaded_runs_older_than_site`). An object that a
+cleared run and one of the site's runs both name is still `unresolved`.
+
+What the rule does not do:
+
+- It clears only runs offloaded more than 6 hours before the site came. It
+  never clears a run offloaded after. The clean-up offloads a sealed run once
+  nothing in it has changed for 48 hours (the hot window,
+  `BLUEPRINT_CONTROL_PLANE_EVIDENCE_HOT_WINDOW_SECONDS=172800` in the clean-up
+  unit), and a run with no terminal receipt after 3 days. It runs every hour.
+- So any run the clean-up offloads after the site's first record, whoever's it
+  is, makes that site's plan `unresolved` again if its pointer names no site.
+  Only reading that run's archive by hand settles it.
+- It does not read the capture's birth records.
+
+Two older gaps, closed by stop-gaps on 2026-11-27:
+
+- A retirement receipt moved aside (after a restore, or when a workspace was
+  born again) names an archive of the site's workspace. The plan does not
+  delete that archive. Since 2026-11-27 each such file, and each receipt
+  temporary, is an `unresolved` row
+  (`website_withdrawal_deletion_moved_aside_retirement_receipt`). The row
+  names the file and, when it can be read, the archive (`archive_uri`). So
+  nothing is applied, and after 72 hours the unresolved page names the reason.
+  Deleting that archive is still owed. It needs its own review. Until then the
+  owner settles such a site by hand.
+- Scene workspace retention could retire a withdrawn site's workspace once
+  nothing in it changed for 48 hours. It archived the tombstone with it, and
+  the pass then found no withdrawal at all. Since 2026-11-27 retention never
+  retires a workspace with anything at `website_withdrawal/tombstone.json`.
+  The plan says `withdrawal_tombstone_present`. This covers the hourly
+  storage clean-up and the door's `retire-scene-workspace`; both use the same
+  plan and apply. A workspace without a tombstone is retired as before.
+
+What the owner does around the first apply:
+
+1. The door could not open 74 pointer files on 2026-11-27. The door runs as
+   `blueprint`, the same user as the deletion unit. If the unit cannot read
+   them either, the plan stays `unresolved` until their owner and group are
+   corrected as root. Give each the owner and group of its run root.
+   `control_plane_evidence_offload._adopt_root_owner` does that for each new
+   pointer.
+2. The capture source bucket must be named before the first apply. Named
+   afterwards, the new plan also sees every run offloaded since the first
+   apply, and is very likely `unresolved`. Since 2026-11-27 the unit file names
+   it (`BLUEPRINT_WEBSITE_WITHDRAWAL_SOURCE_BUCKET=blueprint-8c1ca.appspot.com`)
+   with a key of the unit's own
+   (`BLUEPRINT_WEBSITE_WITHDRAWAL_SOURCE_CREDENTIALS_FILE`, below). The owner
+   made that key on 2026-11-27. The environment file's
+   `GOOGLE_APPLICATION_CREDENTIALS` is the handoff listener's key, which may
+   only list and read that bucket.
+3. The first apply runs by itself on the first pass after the cool-off ends.
+   Read `<site>/website_withdrawal/automatic_deletion_plan.json` after the
+   first plan on the new release, before the cool-off ends. To stop the apply,
+   install a host approval file whose `expires_at` is in the past (above). If
+   the cool-off has already ended when the release lands, the first clean plan
+   applies in the same pass; install that file before the deploy to read first.
+
 ### Alerts
 
 The pass posts on the capacity alert route,
@@ -941,11 +1098,12 @@ posting code. A new alert posts at once. The same alerts post again after
 |---|---|---|
 | `website_withdrawal_approval_invalid` | The approval file exists but does not validate, or has expired (`reason`). | Owner: fix or replace the file |
 | `website_withdrawal_deletion_unresolved` | A site was `unresolved` or waited on money for 72 h. | Read the plan's `unresolved` rows |
-| `website_withdrawal_deletion_failing` | A site failed 3 times in a row. | Read `last_error` and the journal |
+| `website_withdrawal_deletion_failing` | A site failed 3 times in a row. A clean plan whose apply fails counts as a failure (since 2026-11-27; before, the clean plan set the count back to 0, so an apply failing every pass never paged as failing). A failed pass keeps the time the site has been blocked. | Read `last_error` and the journal |
 | `website_withdrawal_deletion_overdue` | A withdrawal is 21 days old without a receipt and has no legal hold, whatever it waits on (the approval too). The promise is 30 days. | Find what it waits on in `door status` |
 | `website_withdrawal_scan_incomplete` | A site root could not be listed. | Read the journal |
 
-An absent approval file is not an alert by itself.
+An absent approval is not an alert by itself. With the release's file it is
+absent only on a release from before 2026-11-26.
 
 ### By hand
 
@@ -971,9 +1129,37 @@ Known gaps:
 - The nine roots with no per-site binding are read through an ownership index
   (below). Entries whose owner cannot be determined are never deleted.
 - Some provider copies have no delete endpoint (below).
-- Without `BLUEPRINT_WEBSITE_WITHDRAWAL_SOURCE_BUCKET` in the environment file,
-  the pass does not delete the capture source bucket prefix `scenes/site-<id>/`.
-  The receipt names it under `remaining`.
+- Without `BLUEPRINT_WEBSITE_WITHDRAWAL_SOURCE_BUCKET` (the unit file names it
+  since 2026-11-27), the pass does not delete the capture source bucket prefix
+  `scenes/site-<id>/`.
+  The receipt names it under `remaining` and `incomplete_reasons`, and the site
+  stays `incomplete` with `owner_action` in its state and in `summary.json`.
+  It is not applied again until the variable is set (before 2026-11-27 it was
+  applied again every 6 hours, and from the third time failed on the
+  write-once receipt every hour). It pages as
+  `website_withdrawal_deletion_unresolved` after 72 hours.
+- The bucket step uses the key in
+  `BLUEPRINT_WEBSITE_WITHDRAWAL_SOURCE_CREDENTIALS_FILE`:
+  `/etc/blueprint/credentials/website-withdrawal-deletion.json`, owner and
+  group `root:blueprint`, mode `0640`. It belongs to
+  `website-withdrawal-deletion@blueprint-8c1ca.iam.gserviceaccount.com`. That
+  account's only grant is the custom role `websiteWithdrawalSourceDeleter`
+  (`storage.objects.list`, `get` and `delete`) on
+  `gs://blueprint-8c1ca.appspot.com`. No other unit holds the delete right.
+  Without the variable the client uses the environment's default credentials.
+  If the key file is missing, the pass fails before it plans. Before its first
+  delete, the apply checks that the key may list, read and delete in the
+  bucket. Without that right it deletes nothing and fails as
+  `capture_source_bucket_permission_missing:<names>`.
+- The bucket keeps deleted objects for 7 days (soft delete), and nothing can
+  remove them sooner. The apply deletes every live version, then lists each
+  soft-deleted version with its `hard_delete_time`: in
+  `provider_retention_remains` (kind `soft_deleted_object`) and under
+  `remaining` as `capture_source_bucket_soft_deleted`. It records no cloud
+  absence while any is left. Before 2026-11-27 the apply raised
+  `website_cleanup_cloud_retained_versions_pending` after the local deletes,
+  and every pass failed for those 7 days. A soft-deleted version with no
+  purge time still fails the apply (`website_cleanup_cloud_soft_delete_unbounded`).
 
 ### Complete or incomplete
 
@@ -989,7 +1175,8 @@ Each receipt says `deletion_status`, one of three values:
 
 The hourly passes end on the first two. `door status` counts each value
 separately (`website_withdrawal_deletion.withdrawals`). An `incomplete` site is planned
-again (after 1 h when a provider delete failed, else 6 h), and the
+again (after 1 h when a provider delete failed, else 6 h), except when only the
+capture source bucket is left and none is named (above). The
 existing alerts cover it: blocked 72 h, failing 3 times, overdue at 21 days.
 A receipt from before this field existed reads as incomplete.
 
@@ -1127,7 +1314,10 @@ an in-memory B2 store and an in-memory source bucket. It:
 
 It fails if a covered copy remains, if a policy data class has no row, if
 anything of the other site changed, or if it wrote, removed or renamed anything
-outside its temporary directory.
+outside its temporary directory. Its world also has an unrelated run offloaded
+30 days before the site came, whose sealed pointer names no site, as most
+offloaded runs on the host do. The drill fails unless the plan clears it, the
+receipt lists it, and its pointer and archive are untouched.
 
 `--automatic` runs the hourly pass on the same synthetic site instead. With no
 approval, the pass plans and deletes nothing. With a synthetic approval written
@@ -1148,7 +1338,7 @@ A drill on a fresh synthetic job on the host:
    `door cat <site>/website_withdrawal/automatic_deletion_state.json` and
    `automatic_deletion_plan.json` beside it. Record its `unresolved`, `runs`,
    `objects` and `uncovered_pipeline_roots` in tracker row G-02.
-6. Only with the owner's standing approval installed does a pass apply it.
+6. A pass applies it once the standing approval's cool-off has passed.
    Then read the receipt with `door cat`, and record its `authorization`,
    `remaining` and `policy_copy_classes` in G-02.
 
@@ -1194,7 +1384,7 @@ deploy before you turn it on.
 
 ## Control-plane state backup and host rebuild
 
-What is backed up, every 15 minutes (`blueprint-control-plane-state-backup.timer`,
+What is backed up, every hour (`blueprint-control-plane-state-backup.timer`,
 `control_plane_state_backup.ALLOWLIST`): ledgers, money records, receipts, consents,
 standing approvals, job queues (their JSON records), `/etc/blueprint` without
 `provider-secrets/`, `credentials/` and `control-plane-backup/`, and each site's
@@ -1203,13 +1393,45 @@ reconstructions, run evidence and the site-derived stores. Caches, scratch and
 releases are skipped too. Each run's report (`control-plane-backup/latest.json`)
 names every skipped root and why, and counts what a size bound left out.
 
-- Encryption: AES-GCM under the owner's key. Only the host and the holder of the key
-  can read a backup. The bucket sees only part digests and times.
+One part of an allowlisted root is left out on purpose: under
+`gpu_spend_guard/`, the billing reconciler's `billing-audit/` (every provider
+billing response it ever fetched, one folder about every ten minutes) and
+`metered-call-events/` (its log of those calls). On 2026-11-27 `billing-audit/`
+held 72,235 folders of about 1.4 MB each. The first two runs on the host
+stopped at the time bound inside it, at 3.3 GB and at 5.2 GB. The next
+reconciler run refetches what it needs, and a restore waits for that run
+before paid admission reopens. The spend ledger, the admission lock, the
+billing export and the daily snapshot beside those folders are backed up. A
+host that is lost loses that history of raw provider responses; the providers
+keep their own invoices.
+
+The same holds under `sam31-preparation-executions/`: the queue's own records
+are backed up, and `watchdog-cgroup-cleanup/` beside them is not. It held
+148,683 one-line sweep receipts on 2026-11-27, the last written 2026-11-12,
+against 486 queue records, and no job resumes from them.
+
+A run is bounded at 20 minutes and 2 GiB. Measured on 2026-11-27 with both
+folders above left out: about 40,000 files and 0.5 GB before packing.
+
+- Encryption: AES-GCM under a key made for that generation alone. That key is
+  sealed to the owner's public key and travels in the generation's seal. The
+  public key is a committed file every release carries,
+  `config/control_plane_state_backup_recipient.v1.json` (owner decision
+  2026-11-26). The host holds no backup secret: it can write a backup and cannot
+  read one. Only the holder of the private key can read a backup. The bucket
+  sees only part digests, times and the sealed key.
+- Where: the B2 bucket the host already writes job artifacts to, under the
+  backup's own prefix, `control-plane-state/generations/`. The unit reads that
+  store's files under `/etc/blueprint/provider-secrets/`. Nothing is installed
+  by hand for a backup.
 - Kept: seven days. The newest complete generation is always kept.
-- Until the owner installs the key and bucket files (owner steps below), the unit is
-  skipped and nothing is backed up. Once a backup has completed, the stall alarm pages
-  `control_plane_backup_stale` when none completes for two hours, even if the unit
-  never runs (a forgotten door hold, a dead timer).
+- The unit is skipped only on a release without the public key or a host
+  without the bucket's files. Once a backup has completed, the stall alarm pages
+  `control_plane_backup_stale` when none completes for three hours, even if the
+  unit never runs (a forgotten door hold, a dead timer).
+- To change the key, replace `public_key_pem` and `fingerprint` together in a
+  reviewed commit and deploy. Later generations are sealed to the new key.
+  Earlier ones still need the old private key until they age out in seven days.
 - A run is bounded in bytes and time. A run that cannot finish is `incomplete`,
   uploads no seal and fails the unit, so the failure notifier reports it.
 - Env files under `/etc/blueprint` are in the backup, encrypted. If one holds a
@@ -1258,18 +1480,39 @@ retires the hold. No operator step clears it.
   `mount_work_volume.sh` itself on a fresh, empty host. The volume step needs
   `rsync` on the host; without it, the step refuses.
 
-**Owner steps** (none done; the repository states no price for the bucket):
+**Owner steps:**
 
-1. Create a dedicated private B2 bucket, versioning on, with no object lock (the
-   withdrawal purge must be able to delete versions).
-2. Create an application key that can reach only that bucket.
-3. Put these files under `/etc/blueprint/control-plane-backup/` (0600 root):
-   - `b2_key_id`, `b2_application_key`, `b2_bucket`, `b2_s3_endpoint_url`, `b2_region`;
-   - `encryption_key`: 64 hex characters, for example from `openssl rand -hex 32`.
+1. Keep the private key. It was made on 2026-11-26 and handed to the owner as
+   `blueprint-control-plane-backup-private-key.pem`. Its public half's
+   fingerprint is in the committed file. It is in no repository and on no host.
+   Without it no backup can be read. If it is lost, make a new pair and replace
+   the committed public key; backups from before that cannot be read.
+2. Keep the secrets that `deploy/host/rebuild-owner-secrets.txt` lists, outside
+   the host. At a rebuild the private key goes beside them, as
+   `control-plane-backup/private_key.pem` (mode 0600) under `--secrets-from`.
+   The rebuild reads it there and never copies it onto the host.
+3. Run the first restore drill, into a temporary root. It needs the private
+   key, so only the owner can run it. On the host, as root, with the key copied
+   there for the drill and removed after:
 
-   Keep an offline copy of the key and the bucket credentials. Without them no
-   backup can be restored.
-4. Keep the secrets that `deploy/host/rebuild-owner-secrets.txt` lists, outside the host.
-5. Run the first restore drill on the real host, into a temporary root:
-   `python -m blueprint_pipeline.control_plane_state_backup restore --fs-root /tmp/drill`
-   with the unit's environment. Then compare files, and delete the temporary root.
+   ```bash
+   cd /opt/blueprint/task-evaluation-control-plane
+   env PYTHONPATH=src \
+     BLUEPRINT_CONTROL_PLANE_BACKUP_PRIVATE_KEY_FILE=/root/private_key.pem \
+     BLUEPRINT_CONTROL_PLANE_BACKUP_ACCESS_KEY_ID_FILE=/etc/blueprint/provider-secrets/backblaze_b2_key_id \
+     BLUEPRINT_CONTROL_PLANE_BACKUP_SECRET_ACCESS_KEY_FILE=/etc/blueprint/provider-secrets/backblaze_b2_application_key \
+     BLUEPRINT_CONTROL_PLANE_BACKUP_BUCKET_FILE=/etc/blueprint/provider-secrets/backblaze_b2_bucket \
+     BLUEPRINT_CONTROL_PLANE_BACKUP_ENDPOINT_URL_FILE=/etc/blueprint/provider-secrets/backblaze_b2_s3_endpoint_url \
+     BLUEPRINT_CONTROL_PLANE_BACKUP_REGION_FILE=/etc/blueprint/provider-secrets/backblaze_b2_region \
+     /opt/blueprint/BlueprintCapturePipeline/.venv/bin/python \
+     -m blueprint_pipeline.control_plane_state_backup restore --fs-root /tmp/drill
+   ```
+
+   Then compare files, and delete the temporary root and `/root/private_key.pem`.
+
+Not proven until the first runs are read (`door cat` of
+`/var/lib/blueprint/pipeline-control-plane/control-plane-backup/latest.json`):
+that the artifact store's key may write, list and delete object versions under
+the backup's prefix. A run that cannot is `incomplete` and fails the unit, so
+the failure notifier reports it. The bucket's own lifecycle rules are not
+recorded in this repository.

@@ -24,19 +24,23 @@ from .sam31_source_track_provider_stage import run_sam31_source_track_stage
 from .scene_placement.sam31_source_track_provider import RUN_REQUEST_SCHEMA_VERSION
 from .scene_placement.semantic_gaussian_lifting import canonical_json_digest
 from .website_task_target_choice import TaskTargetAmbiguous, best_supported_guess, chosen_track
-from .website_track_mask_codec import (canonical_track_digest, decode_track_mask, load_track_json, mask_runs,
-                                       plain_runs, write_track_json)
+from .website_track_mask_codec import (canonical_track_digest, decode_track_mask, holds_track_json,
+                                       load_track_json, mask_runs, plain_runs, write_track_json)
 
 
 def _plain_ambiguity(function):
-    """An ambiguity refusal leaves with its instances' runs as plain lists, like every returned track."""
+    """An ambiguity refusal leaves with its instances' runs as plain lists, like every returned track.
+
+    A caller that asks for ``compact_runs`` receives them compact, as it receives the tracks.
+    """
 
     @functools.wraps(function)
     def plain(*args, **kwargs):
         try:
             return function(*args, **kwargs)
         except TaskTargetAmbiguous as exc:
-            exc.candidates = plain_runs(exc.candidates)
+            if not kwargs.get("compact_runs"):
+                exc.candidates = plain_runs(exc.candidates)
             raise
     return plain
 
@@ -326,8 +330,10 @@ def segment_grounded_static_target(*, target: Mapping[str, Any], registry: list[
         crop_path = output_root / "source-crop.png"
         image.crop(crop_box).save(crop_path)
     left, top, right, bottom = crop_box
+    # Recorded as the list its JSON reads back as: the manifest made here is compared with the one kept.
+    crop_pixels = list(crop_box)
     crop_registry = [{**frame, "model_frame_index": 0, "width": right - left, "height": bottom - top,
-                      "source_crop_box_pixels": crop_box, "source_image_digest": grounding["image_digest"]}]
+                      "source_crop_box_pixels": crop_pixels, "source_image_digest": grounding["image_digest"]}]
     # Location already identifies the target in this crop. Drop an optional
     # leading color adjective, which can exclude a shaded/cream-colored book.
     concept = re.sub(r"^(?:white|black|blue|red|green|yellow|orange|purple|brown|gray|grey|cream)(?:-colou?red)?\s+",
@@ -348,7 +354,7 @@ def segment_grounded_static_target(*, target: Mapping[str, Any], registry: list[
             edges = np.diff(np.pad(full.reshape(-1).astype(np.int8), (1, 1)))
             starts, ends = np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)
             observations.append({**row, "width": frame["width"], "height": frame["height"],
-                "source_crop_box_pixels": crop_box, "crop_mask_digest": canonical_digest(row),
+                "source_crop_box_pixels": crop_pixels, "crop_mask_digest": canonical_digest(row),
                 "runs": [{"start": int(start), "length": int(end - start)} for start, end in zip(starts, ends)]})
         tracks.append({**track, "track_id": track["track_id"] + "-static-frame", "observations": observations,
                        "coverage": "single_observed_frame", "provider_binding_digest": result["binding_digest"]})
@@ -496,7 +502,12 @@ def run_website_task_masks(*, plan: Mapping[str, Any], source_geometry: Mapping[
                           compact_runs: bool = False) -> dict[str, Any]:
     """``target_guesses``, when given, receives each best supported guess made for an ambiguous object to move.
 
-    Returned source tracks carry plain lists of runs unless ``compact_runs`` asks for ``RunLengths``.
+    Returned source tracks, and each guess's candidates, carry plain lists of runs unless
+    ``compact_runs`` asks for ``RunLengths``. Each source track spans the whole video at full
+    resolution: a large object on a long 4K clip has millions of runs, about 256 bytes each as
+    plain dicts and 8 compact. A caller that asks for compact runs writes and hashes them with
+    ``website_track_mask_codec``, to the bytes and digests the plain lists give (the clean plate
+    and the scene handoff do).
     """
     targets = tracked_task_targets(plan)
     if not [target for target in targets if not is_person_removal(target)]:
@@ -669,6 +680,11 @@ def run_website_task_masks(*, plan: Mapping[str, Any], source_geometry: Mapping[
     selected = []
     deferred_target_ids = []
     selected_track_ids = set()
+
+    def candidate_runs(tracks: list[Mapping[str, Any]]) -> list[Any]:
+        """A guess's candidates are whole tracks too: compact for a caller that handles compact runs."""
+        return tracks if compact_runs else plain_runs(tracks)
+
     for target in targets:
         if target["target_id"] in retained_targets:
             retained_target = retained_targets[target["target_id"]]
@@ -803,7 +819,7 @@ def run_website_task_masks(*, plan: Mapping[str, Any], source_geometry: Mapping[
             if surface:
                 identity = {**identity, "selection_basis": "best_supported_guess"}
             elif target_guesses is not None:
-                target_guesses.append({"target": dict(target), "candidates": plain_runs(list(unresolved.candidates)),
+                target_guesses.append({"target": dict(target), "candidates": candidate_runs(list(unresolved.candidates)),
                                        "frames": list(unresolved.frames or identity_frames),
                                        "guessed_track_id": str(identity["track_id"])})
             if provider == "meta":
@@ -822,7 +838,7 @@ def run_website_task_masks(*, plan: Mapping[str, Any], source_geometry: Mapping[
                             "site_choice_question_digest": site_choice["question_digest"]}
             elif target_guesses is not None and not any(
                     (row.get("target") or {}).get("target_id") == target["target_id"] for row in target_guesses):
-                target_guesses.append({"target": dict(target), "candidates": plain_runs(list(pool)),
+                target_guesses.append({"target": dict(target), "candidates": candidate_runs(list(pool)),
                                        "frames": list(identity_frames),
                                        "guessed_track_id": str(identity["track_id"])})
         track = {**next(row for row in tracks if row["track_id"] == identity["track_id"]),
@@ -869,7 +885,7 @@ def run_website_task_masks(*, plan: Mapping[str, Any], source_geometry: Mapping[
     manifest["digest"] = canonical_track_digest(manifest, digest_field="digest")
     manifest_path = manifest_root / ("task_masks.object_removal.json" if deferred_target_ids else "task_masks.json")
     if recovering and manifest_path.is_file():
-        if load_track_json(manifest_path) != manifest:
+        if not holds_track_json(manifest_path, manifest):
             raise ValueError("website_retained_static_masks_manifest_changed")
     else:
         write_track_json(manifest_path, manifest)
@@ -921,7 +937,7 @@ def complete_retained_static_task_masks(*, plan: Mapping[str, Any],
             task_context=task_context, source_video=source_video, view_plan=view_plan,
             retained_static_masks=task_masks, recovery_geometry=recovery_geometry, compact_runs=True)
     completed_path = output_root.resolve() / canonical_digest(task_masks["binding"])[7:23] / "task_masks.json"
-    if completed_path.is_file() and load_track_json(completed_path) != complete:
+    if completed_path.is_file() and not holds_track_json(completed_path, complete):
         raise ValueError("website_retained_static_masks_manifest_changed")
     if not completed_path.is_file():
         write_track_json(completed_path, complete)
@@ -946,6 +962,64 @@ def _select_retained_static_task_masks(*, plan: Mapping[str, Any], source_geomet
                                        task_masks: Mapping[str, Any], output_root: Path,
                                        view_plan_root: Path) -> dict[str, Any]:
     """``select_retained_static_task_masks`` with the retained tracks' runs kept compact."""
+    verified_tracks, prompts, registry, provider_digest, result_path, input_digest = _retained_provider_tracks(
+        plan=plan, source_geometry=source_geometry, task_masks=task_masks, output_root=output_root,
+        view_plan_root=view_plan_root)
+    deferred, targets = task_masks["deferred_target_ids"], tracked_task_targets(plan)
+    selected = list(task_masks["targets"])
+    selected_ids = {row["source_track"]["track_id"] for row in selected}
+    frames = [{"frame_id": row["source_frame_id"], "timestamp_seconds": row["decoded_pts_seconds"]}
+              for row in registry]
+    geometry_ids = {frame["frame_id"] for frame in source_geometry["frames"]}
+    for target in targets:
+        if target["target_id"] not in deferred:
+            continue
+        prompt = _retained_prompt(target, prompts)
+        label = prompt["output_label"]
+        identity = select_task_track(target=target,
+            tracks=[{**track, "label": target["target_id"]} for track in verified_tracks
+                    if track.get("label") == label], frames=frames)
+        if identity["track_id"] in selected_ids:
+            raise ValueError("website_task_targets_resolve_to_same_instance")
+        selected_ids.add(identity["track_id"])
+        sampled = {**identity, "observations": [row for row in identity["observations"]
+                     if row["source_frame_id"] in geometry_ids]}
+        if not sampled["observations"]:
+            raise ValueError(f"website_retained_static_geometry_observation_missing:{target['target_id']}")
+        selected.append({"target_id": target["target_id"], "target_role": target.get("target_role"),
+            "semantic_label": target["semantic_label"], "task_effect": target["task_effect"],
+            "segmentation_prompt": prompt["text"],
+            "placement_relation": target.get("placement_relation"),
+            "articulated_part": target.get("articulated_part") or "",
+            "articulation_kind": target.get("articulation_kind") or "",
+            "disposition": target["disposition"], "source_track": identity,
+            "track": track_at_geometry_resolution(sampled, source_geometry["frames"]),
+            "estimated_visible_bounds": None})
+    complete = {**task_masks, "status": "completed", "targets": selected,
+        "retained_static_source": {"provider_binding_digest": provider_digest,
+                                   "provider_result_digest": _sha256_file(result_path),
+                                   "retained_video_receipt_digest": input_digest}}
+    complete.pop("deferred_target_ids")
+    complete["digest"] = canonical_track_digest(complete, digest_field="digest")
+    return complete
+
+
+def _retained_prompt(target: Mapping[str, Any], prompts: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
+    """The one retained prompt asked with ``target``'s words."""
+    text = (target.get("segmentation_prompt") or target["semantic_label"]).strip().casefold()
+    matching_prompts = [row for row in prompts if row.get("text", "").strip().casefold() == text]
+    if len(matching_prompts) != 1:
+        raise ValueError(f"website_retained_static_prompt_missing:{target['target_id']}")
+    return matching_prompts[0]
+
+
+def _retained_provider_tracks(*, plan: Mapping[str, Any], source_geometry: Mapping[str, Any],
+                              task_masks: Mapping[str, Any], output_root: Path,
+                              view_plan_root: Path) -> tuple[list[Any], list[Any], list[Any], str, Path, str]:
+    """The first paid segmentation answer's tracks, read back with every check of the retained selection.
+
+    Returns its verified tracks (runs compact), prompts, decoded-frame registry, provider binding digest, result
+    path and the retained video receipt's digest. Raises the retained selection's refusals; reads only."""
     deferred = task_masks.get("deferred_target_ids")
     targets = tracked_task_targets(plan)
     if (task_masks.get("status") != "object_removal_ready" or not isinstance(deferred, list) or not deferred
@@ -971,7 +1045,7 @@ def _select_retained_static_task_masks(*, plan: Mapping[str, Any], source_geomet
     request_key = canonical_digest({key: value for key, value in binding.items() if key != "target_choices_digest"})
     root = output_root.resolve() / request_key[7:23]
     first_manifest = output_root.resolve() / canonical_digest(binding)[7:23] / "task_masks.object_removal.json"
-    if not first_manifest.is_file() or load_track_json(first_manifest) != task_masks:
+    if not first_manifest.is_file() or not holds_track_json(first_manifest, task_masks):
         raise ValueError("website_retained_static_masks_manifest_changed")
     if binding["mask_input_pixels"] == "selected_original_views_v1":
         plans = list(view_plan_root.glob("*/view_plan.json"))
@@ -1051,45 +1125,76 @@ def _select_retained_static_task_masks(*, plan: Mapping[str, Any], source_geomet
         verified_tracks.extend(parsed.get("tracks") or [])
     if verified_tracks != result.get("tracks"):
         raise ValueError("website_retained_static_provider_tracks_changed")
-    selected = list(task_masks["targets"])
-    selected_ids = {row["source_track"]["track_id"] for row in selected}
-    frames = [{"frame_id": row["source_frame_id"], "timestamp_seconds": row["decoded_pts_seconds"]}
-              for row in registry]
-    geometry_ids = {frame["frame_id"] for frame in source_geometry["frames"]}
-    for target in targets:
-        if target["target_id"] not in deferred:
+    return verified_tracks, prompts, registry, provider_digest, result_path, input_digest
+
+
+#: A destination masked in one frame (``segment_grounded_static_target``) and a track of its prompt in the retained
+#: full-video answer are one surface when their masks on that frame overlap at least this much (intersection over
+#: union): two masks of one surface overlap far more (0.91 for job move-the-lamp-2's glass shelf), a neighbouring
+#: object little. The bar a frame's mask meets against an estimated outline (``website_unscanned_surface``).
+SURFACE_VIEWS_MIN_IOU = 0.5
+SURFACE_VIEWS_BASIS = "retained_video_track_matching_the_one_frame_mask"
+
+
+def surface_views(*, plan: Mapping[str, Any], source_geometry: Mapping[str, Any], task_masks: Mapping[str, Any],
+                  completed: Mapping[str, Any], output_root: Path, view_plan_root: Path) -> dict[str, dict[str, Any]]:
+    """The frames that show an "on" destination the completed masks hold in one frame only, by target id.
+
+    Job move-the-lamp-2 (24 Nov): the retained full-video answer tracked the glass shelf in 134 frames, but that
+    track's boxes met the analysis's anchors at 0.234 (``select_task_track`` asks 0.25) and the exact-frame
+    grounding's box, which reached up to the top of the frame, at 0.13. So the shelf was kept as its one-frame
+    image mask, which matches that video track at 0.91 on their frame. One frame cannot place a surface the scan
+    did not show (``website_unscanned_surface`` asks three). The selection stays as kept (``completed`` is the
+    digest-bound manifest every retry compares); this names beside it, for each such destination, the one retained
+    video track of its prompt whose mask on that frame overlaps the one-frame mask by ``SURFACE_VIEWS_MIN_IOU``,
+    with that overlap. ``plan``, ``source_geometry``, ``task_masks`` (the first manifest), ``output_root`` and
+    ``view_plan_root`` are the retained completion's own inputs; the answer is read back with every check of its
+    selection (``_retained_provider_tracks``). Reads only, buys nothing. Empty for a destination with no such
+    track, or more than one, or when that answer cannot be read: it keeps its one frame, as before."""
+    rows = [row for row in completed.get("targets") or [] if row.get("placement_relation") == "on"
+            and isinstance(row.get("source_track"), Mapping)
+            and row["source_track"].get("coverage") == "single_observed_frame"
+            and len(row["source_track"].get("observations") or []) == 1]
+    if not rows:
+        return {}
+    try:
+        tracks, prompts, _, provider_digest, _, _ = _retained_provider_tracks(
+            plan=plan, source_geometry=source_geometry, task_masks=task_masks, output_root=output_root,
+            view_plan_root=view_plan_root)
+    except (OSError, KeyError, TypeError, ValueError):
+        return {}
+    planned = {row["target_id"]: row for row in tracked_task_targets(plan)}
+    taken = {row["source_track"].get("track_id") for row in completed["targets"]
+             if isinstance(row.get("source_track"), Mapping)}
+    views = {}
+    for row in rows:
+        try:
+            label = _retained_prompt(planned[row["target_id"]], prompts)["output_label"]
+        except (KeyError, ValueError):
             continue
-        text = (target.get("segmentation_prompt") or target["semantic_label"]).strip().casefold()
-        matching_prompts = [row for row in prompts if row.get("text", "").strip().casefold() == text]
-        if len(matching_prompts) != 1:
-            raise ValueError(f"website_retained_static_prompt_missing:{target['target_id']}")
-        label = matching_prompts[0]["output_label"]
-        identity = select_task_track(target=target,
-            tracks=[{**track, "label": target["target_id"]} for track in verified_tracks
-                    if track.get("label") == label], frames=frames)
-        if identity["track_id"] in selected_ids:
-            raise ValueError("website_task_targets_resolve_to_same_instance")
-        selected_ids.add(identity["track_id"])
-        sampled = {**identity, "observations": [row for row in identity["observations"]
-                     if row["source_frame_id"] in geometry_ids]}
-        if not sampled["observations"]:
-            raise ValueError(f"website_retained_static_geometry_observation_missing:{target['target_id']}")
-        selected.append({"target_id": target["target_id"], "target_role": target.get("target_role"),
-            "semantic_label": target["semantic_label"], "task_effect": target["task_effect"],
-            "segmentation_prompt": matching_prompts[0]["text"],
-            "placement_relation": target.get("placement_relation"),
-            "articulated_part": target.get("articulated_part") or "",
-            "articulation_kind": target.get("articulation_kind") or "",
-            "disposition": target["disposition"], "source_track": identity,
-            "track": track_at_geometry_resolution(sampled, source_geometry["frames"]),
-            "estimated_visible_bounds": None})
-    complete = {**task_masks, "status": "completed", "targets": selected,
-        "retained_static_source": {"provider_binding_digest": provider_digest,
-                                   "provider_result_digest": _sha256_file(result_path),
-                                   "retained_video_receipt_digest": input_digest}}
-    complete.pop("deferred_target_ids")
-    complete["digest"] = canonical_track_digest(complete, digest_field="digest")
-    return complete
+        observation = row["source_track"]["observations"][0]
+        mask = decode_track_mask(observation)
+        matching = []
+        for track in tracks:
+            seen = next((item for item in track.get("observations") or []
+                         if item.get("source_frame_id") == observation["source_frame_id"]), None)
+            if track.get("label") != label or track.get("track_id") in taken or seen is None:
+                continue
+            other = decode_track_mask(seen)
+            if other.shape != mask.shape:
+                other = np.asarray(Image.fromarray(other).resize(mask.shape[::-1], Image.Resampling.NEAREST))
+            union = int((mask | other).sum())
+            overlap = float((mask & other).sum()) / union if union else 0.0
+            if overlap >= SURFACE_VIEWS_MIN_IOU:
+                matching.append((overlap, track))
+        if len(matching) == 1:
+            overlap, track = matching[0]
+            views[row["target_id"]] = {"basis": SURFACE_VIEWS_BASIS, "track_id": track["track_id"],
+                                       "provider_binding_digest": provider_digest,
+                                       "matched_frame_id": observation["source_frame_id"], "matched_iou": overlap,
+                                       "minimum_iou": SURFACE_VIEWS_MIN_IOU,
+                                       "track": {**track, "label": row["target_id"]}}
+    return views
 
 
 #: The task targets a surface-height prior may measure.
@@ -1178,8 +1283,14 @@ def _registry_frames(task_masks: Mapping[str, Any], source_geometry: Mapping[str
     return True
 
 
-def bind_task_masks_to_geometry(*, task_masks: Mapping[str, Any], source_geometry: Mapping[str, Any]) -> dict[str, Any]:
-    """Lift the retained selected tracks after reconstruction; never call SAM again."""
+def bind_task_masks_to_geometry(*, task_masks: Mapping[str, Any], source_geometry: Mapping[str, Any],
+                                surface_views: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, Any]:
+    """Lift the retained selected tracks after reconstruction; never call SAM again.
+
+    ``surface_views`` (``surface_views``, by target id) are lifted the same way beside a destination's own track,
+    as its ``surface_views`` with their basis, where they show it in more geometry frames: only the estimate of a
+    surface the scan did not show reads them (``website_unscanned_surface``). Every other reading of the target
+    keeps its own track and bounds."""
     if task_masks.get("deferred_target_ids"):
         raise ValueError("website_static_task_masks_pending")
     if (task_masks.get("digest") != canonical_track_digest(task_masks, digest_field="digest")
@@ -1198,7 +1309,15 @@ def bind_task_masks_to_geometry(*, task_masks: Mapping[str, Any], source_geometr
         # A removed person is masked out of the views, never rebuilt or placed,
         # and geometry views are chosen without people: no bounds are needed.
         bounds = None if is_person_removal(target) else estimate_target_bounds(track, frames)
-        targets.append({**target, "track": track, "estimated_visible_bounds": bounds})
+        row = {**target, "track": track, "estimated_visible_bounds": bounds}
+        views = (surface_views or {}).get(target["target_id"])
+        if views is not None:
+            lifted = track_at_geometry_resolution({**views["track"], "observations": [
+                item for item in views["track"]["observations"] if item["source_frame_id"] in ids]}, frames)
+            if len(lifted["observations"]) > len(track["observations"]):
+                row["surface_views"] = {**{key: value for key, value in views.items() if key != "track"},
+                                        "track": lifted}
+        targets.append(row)
     value = {**task_masks, "targets": targets, "source_geometry_digest": source_geometry["digest"],
              "binding": {**task_masks["binding"], "geometry_digest": source_geometry["digest"]}}
     value["digest"] = canonical_track_digest(value, digest_field="digest")

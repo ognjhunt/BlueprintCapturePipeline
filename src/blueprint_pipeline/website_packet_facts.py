@@ -7,8 +7,10 @@ registration residual, every estimate the scene rests on); and Blueprint's own e
 say, the object's weight and how often the job runs (``website_job_estimates``).
 
 It is read-only and pays for nothing. It reads what the scene handoff names: the handoff (sealed by its digest),
-the preparation it names (sealed, and bound to the current task context), the base scene it names, and the robot fit
-table when one is verified (``website_robot_fit_projection``). Anything it cannot read or verify is left out (None),
+the preparation it names (sealed, and bound to the current task context) or, for a room package shipped on compile's
+own stops, the one its sealed record names by digest (job move-the-lamp-2: the company page said nothing about the
+object was estimated while telling the company to size a stand-in from those facts), the base scene it names, and the
+robot fit table when one is verified (``website_robot_fit_projection``). Anything it cannot read or verify is left out (None),
 so it never fails a status read.
 
 Each line is plain words, never a price, an id, a path or a link. A line that is Blueprint's estimate of something
@@ -26,9 +28,11 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from .atlas_scene_estimates import (DESTINATION_OVERHANG, OBJECT_SIZE_DISAGREES_WITH_PUBLISHED,
-                                    OBJECT_SIZE_FROM_ITS_POINTS, SUPPORT_GUESSED, SUPPORT_HEIGHT,
-                                    preparation_record_flags)
+from .atlas_automation_plan import SCENE_COMPLETION_NOT_ADMITTED
+from .atlas_scene_estimates import (DESTINATION_BOX_MEETS_ROOM, DESTINATION_OVERHANG,
+                                    OBJECT_SIZE_DISAGREES_WITH_PUBLISHED, OBJECT_SIZE_FROM_ITS_POINTS,
+                                    SUPPORT_GUESSED, SUPPORT_HEIGHT, preparation_record_flags)
+from . import website_destination_unheld as unheld
 
 SCHEMA_VERSION = "website_packet_facts.v1"
 #: The record's bound inside the status receipt; lines are cut from the end of the estimates past it.
@@ -43,10 +47,12 @@ ESTIMATE_SENTENCES = {
     "scene_estimate:floor": "A flat floor stands in for an uneven or missing scanned floor.",
     "scene_estimate:collider_registration": "Where the collision surfaces sit, or which faces were kept, is an estimate.",
     "scene_estimate:surrounding_views_dropped": "Some views of the surroundings were left out.",
-    "scene_estimate:task_views_left_out": "Some views of the job's area were too blurred or did not connect to the others and were left out; the object's start position comes from the views that were kept.",
+    "scene_estimate:task_views_left_out": "Some views of the job's area were too blurred, did not connect to the others, or were more views than the rebuild takes, and were left out; the object's start position comes from the views that were kept.",
     "scene_estimate:surroundings_not_connected": "Only the job's area was filmed in views that connect. Any of the room around it in the simulation was not filmed; it is generated from the surrounding footage.",
+    "scene_estimate:surroundings_past_frame_budget": "The views of the room around the job's area were more views than the rebuild takes beside the job's area, and were left out. Any of the room around it in the simulation is generated from the footage of the job's area.",
     SUPPORT_GUESSED: "No surface lay at the object's estimated bottom: Blueprint chose the surface it rests on from the video (the one its frames show it touching, else the nearest under it) and corrected where it rests onto that surface, as the object size line says.",
     DESTINATION_OVERHANG: "No surface at the destination holds the object's whole footprint: it is placed with its centre over the surface and part of its footprint over the edge, as the overhang line says.",
+    DESTINATION_BOX_MEETS_ROOM: unheld.BOX_MEETS_ROOM_SENTENCE,
     OBJECT_SIZE_FROM_ITS_POINTS: "The object's masks also took in what lies under or behind it in some frames: Blueprint estimated its size from the video's points of the object that the frames agree on, as the object size line says.",
     OBJECT_SIZE_DISAGREES_WITH_PUBLISHED: "The published size of the object's exact model disagrees with the size estimated from the video; the simulation keeps the video's estimate.",
     "scene_estimate:destination_surface_estimated": "The destination shelf or surface did not show in the scan (glass and other see-through or shiny surfaces often do not); it was estimated from its visible edges in the video and is in the collision file, not in the look.",
@@ -60,7 +66,34 @@ ESTIMATE_SENTENCES = {
     SUPPORT_HEIGHT: "The surface under the object is at a different height in the collision geometry than in the reconstruction's picture; it was not corrected, as the surface height line says.",
     "task_object_box_fit_offset": "In the frames, the centre of the box Blueprint fitted to the object is off the centre of the object's outline by more than the placement uncertainty. This is how well the box fits the object, not where it sits in the room.",
     "task_object_box_fit_size": "In the frames, the box Blueprint fitted to the object and the object's outline differ in size by more than 15 % along a side, as the object size line says: the size is less certain than the scale band alone suggests.",
+    # The scene's generated gap views were not admitted (``atlas_scene_automation``, ``website_atlas_pipeline``):
+    # the base scene's ``scene_completion``. The company package's README says the same words (``NOT_FILLED_IN``).
+    SCENE_COMPLETION_NOT_ADMITTED: "Parts of the room the video did not show were not filled in.",
+    # A further object of a several-object job that was not built as its own object (``website_further_objects``). Its
+    # reasons are many (a paid model, a place or check that failed, a request that could not take it) and the flag
+    # carries none, so the sentence names none; the package's plan note says which and why.
+    "scene_estimate:further_object_left_in_scan": "One or more of the job's other objects were not built as objects of their own: they are left as the scan shows them, and the success rule does not score them.",
+    # One taken out of the scan before it was made, to be built as its own object, and then not built: it is in
+    # neither the scan nor the simulation, so the sentence never says it is in the scan.
+    "scene_estimate:further_object_removed_not_built": "One or more of the job's other objects were taken out of the scan to be built as objects of their own, but could not be built, so they are not in this simulation.",
 }
+#: Where the gap views were not admitted nothing was generated, so the surroundings lines say only what was left out.
+NOT_FILLED_IN_SENTENCES = {
+    "scene_estimate:surroundings_not_connected": "Only the job's area was filmed in views that connect; the views of the room around it were left out.",
+    "scene_estimate:surroundings_past_frame_budget": "The views of the room around the job's area were more views than the rebuild takes beside the job's area, and were left out.",
+}
+#: ``scene_estimate:destination_guessed`` marks a goal that is Blueprint's choice, never the site's named place
+#: (``website_destination_area.choose_destination``: every basis but ``named_region``). Its sentence above holds only
+#: where the site's sentence named nowhere to put the object: the harness's farthest spot on the surface it starts on
+#: (``website_task_preparation``'s relocation ``no_destination_beyond_start_support``). Where the sentence named the
+#: destination, only where on it (and, for a surface that was itself a best guess among several in the video,
+#: ``surface_guess``, which surface it is) was Blueprint's: job move-the-lamp-2 names the glass shelf on the wall.
+DESTINATION_NAMED_SENTENCES = {
+    "spot": "The site's sentence names where the object goes; the spot on that surface where the goal is set is "
+            "Blueprint's choice.",
+    "surface": "The site's sentence names where the object goes; which surface in the video it is, and the spot on "
+               "it where the goal is set, are Blueprint's best guess."}
+NO_DESTINATION_NAMED = "no_destination_beyond_start_support"
 #: Estimates recorded for Blueprint's own checks that say nothing a company can act on: never shown on its page.
 UNSAID = frozenset({"scene_estimate:review_citations_dropped"})
 #: Whether the job's object keeps its shape when handled (``task_profile_contracts.task_object_rigidity``, on the
@@ -361,6 +394,10 @@ def measured_and_estimated(preparation: Mapping[str, Any], base_scene: Mapping[s
     if overhang.get("flag") == DESTINATION_OVERHANG and reach is not None and reach > 0:
         estimated.append(line("The object's footprint is larger than the supported part of the surface at that spot: "
                               f"about {reach * 100:.1f} cm hangs over its edge; its centre is over the surface."))
+    # No spot on the destination's surface held the object: the room ships without it (``website_destination_unheld``).
+    not_placed = unheld.sentence(_mapping(prep.get("destination_unheld")).get("cause"), "the surface it goes to")
+    if not_placed:
+        estimated.append(line(not_placed))
     weight = weight_line(prep)  # Blueprint's best estimate, labelled, never as weighed
     if weight is not None:
         estimated.append(line(weight, "item_weight"))
@@ -378,9 +415,28 @@ def measured_and_estimated(preparation: Mapping[str, Any], base_scene: Mapping[s
     # Every estimate the preparation record itself carries, read as the publication reads it
     # (``atlas_scene_estimates.preparation_record_flags``): its choices, its checks and its corrections.
     codes |= preparation_record_flags(prep)
-    estimated += [line(ESTIMATE_SENTENCES.get(code, "Another estimate the scene rests on, not yet described in "
-                                                    "words.")) for code in sorted(codes - UNSAID)]
+    if _mapping(_mapping(base_scene).get("scene_completion")).get("generated_geometry_rejected") \
+            == SCENE_COMPLETION_NOT_ADMITTED:
+        codes.add(SCENE_COMPLETION_NOT_ADMITTED)
+    words = {**ESTIMATE_SENTENCES, **(NOT_FILLED_IN_SENTENCES if SCENE_COMPLETION_NOT_ADMITTED in codes else {}),
+             **destination_guessed_words(prep)}
+    estimated += [line(words.get(code, "Another estimate the scene rests on, not yet described in words."))
+                  for code in sorted(codes - UNSAID)]
     return measured, estimated
+
+
+def destination_guessed_words(preparation: Mapping[str, Any]) -> dict[str, str]:
+    """The ``destination_guessed`` sentence for a goal chosen on a destination the site's sentence named
+    (``DESTINATION_NAMED_SENTENCES``), read from the preparation's own choice record; empty (the sentence that the
+    site named no place) where the harness chose a spot because it named none, or where no record says."""
+    choice = _mapping(preparation.get("destination_choice"))
+    reason = _mapping(preparation.get("destination_relocation")).get("reason")
+    if "scene_estimate:destination_guessed" not in (choice.get("flags") or []) or choice.get("basis") not in (
+            "grounded_centre", "start_surface_farthest_spot") or (
+            choice.get("basis") == "start_surface_farthest_spot" and reason in (None, NO_DESTINATION_NAMED)):
+        return {}
+    kind = "surface" if choice.get("surface_guess") else "spot"
+    return {"scene_estimate:destination_guessed": DESTINATION_NAMED_SENTENCES[kind]}
 
 
 def _inside(root: Path, value: Any) -> Path | None:
@@ -420,6 +476,17 @@ def read_packet_facts(*, capture_root: Path, task_context_digest: str) -> dict[s
         if (handoff.get("schema_version") != "website_scene_handoff.v1" or handoff.get("capture_id") != root.name
                 or handoff.get("scene_id") != root.parent.parent.name):
             return None
+        if handoff.get("status") == "room_package_written" and "preparation_path" not in handoff:
+            # A room package shipped for compile's own stops names the preparation compile wrote beside it, by
+            # digest, in its sealed record (``website_scene_handoff.write_room_package``): the object's estimates.
+            reference = _mapping(handoff.get("room_package"))
+            room_path = Path(str(reference.get("path")))
+            room = _load(room_path, root, "inputs_digest")
+            # Both are written in the preparation's workspace (``website_preparation_revision.workspace``: a
+            # correction's ``revisions/<digest>/``), ``<workspace>/room_package/half/<record>``; the handoff is not.
+            handoff = {**handoff, "preparation_path": str(room_path.parents[2] / "preparation.json"),
+                       "preparation_digest": room.get("preparation_digest")
+                       if room["inputs_digest"] == reference.get("inputs_digest") else None}
         preparation = _load(Path(handoff["preparation_path"]), root, "digest")
         if (handoff.get("preparation_digest") != preparation["digest"]
                 or _mapping(preparation.get("binding")).get("task_context_digest") != task_context_digest
@@ -437,4 +504,4 @@ def read_packet_facts(*, capture_root: Path, task_context_digest: str) -> dict[s
         return None
 
 
-__all__ = ["ESTIMATE_SENTENCES", "SCHEMA_VERSION", "UNSAID", "measured_and_estimated", "object_lines", "read_packet_facts"]
+__all__ = ["ESTIMATE_SENTENCES", "NOT_FILLED_IN_SENTENCES", "SCHEMA_VERSION", "UNSAID", "measured_and_estimated", "object_lines", "read_packet_facts"]

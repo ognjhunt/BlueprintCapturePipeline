@@ -6,6 +6,8 @@ may contribute; known surfaces and observed free space always take precedence.
 """
 from __future__ import annotations
 
+from contextvars import ContextVar
+import functools
 import hashlib
 from pathlib import Path
 
@@ -69,6 +71,13 @@ def supported_projection_frames(frames, masks=None):
 # One completion pass prepares several camera sets from identical approved
 # frames, and the cross-view support check is quadratic in the frame count.
 _SUPPORT_MASKS = {}
+# Frame sets whose masks stay cached, the least recently used let go first. A
+# preserved completion whose selection holds time-spread views alternates two:
+# the gap survey's photographs (its reference views), every view
+# (``atlas_completion_cameras.context_samples``), then the reference views again
+# for the aimed cameras' survey. With one set kept, the references' masks were
+# computed twice in one pass. Masks are packed bits: about 115 KB a 1280x720 view.
+SUPPORT_MASK_SETS = 2
 # Retained views a source is compared against are decoded once per block of
 # views whose depth, validity and colour fit in this many bytes (8 bytes a
 # pixel, about 7 MB a 1280x720 view), so every source is lifted once per block.
@@ -92,9 +101,12 @@ def _frames_digest(frames):
 
 def _reused_support_masks(frames):
     key = _frames_digest(frames)
-    if key not in _SUPPORT_MASKS:
-        _SUPPORT_MASKS.clear()
-        _SUPPORT_MASKS[key] = _support_masks(frames)
+    if key in _SUPPORT_MASKS:
+        _SUPPORT_MASKS[key] = _SUPPORT_MASKS.pop(key)  # now the most recently used
+        return _SUPPORT_MASKS[key]
+    while len(_SUPPORT_MASKS) >= SUPPORT_MASK_SETS:
+        _SUPPORT_MASKS.pop(next(iter(_SUPPORT_MASKS)))  # let go before the new set is computed
+    _SUPPORT_MASKS[key] = _support_masks(frames)
     return _SUPPORT_MASKS[key]
 
 
@@ -154,12 +166,74 @@ def _support_source(view):
     return points, y, x, view['rgb'][y, x].astype(np.int16), valid.shape
 
 
+#: A source's pixels are boxed in world space by tiles of this many pixels a side; a reference camera no
+#: tile's box can reach skips that tile's points (``_tiles_outside``). On Austin (itest-cce2beee, 204 views,
+#: 2026-11-25) 63% of the point projections the check made were of such tiles.
+SUPPORT_CULL_TILE_PIXELS = 64
+#: How far outside the image (pixels) a box must lie, and, relative to the box's distance from the camera,
+#: how far from the camera's plane, before it is skipped: far beyond the rounding of ``_project``.
+SUPPORT_CULL_MARGIN_PIXELS = 4
+SUPPORT_CULL_PLANE_RELATIVE = 1e-6
+
+
+def _tile_boxes(points, y, x):
+    """The world box of each ``SUPPORT_CULL_TILE_PIXELS`` tile's points, and each point's box."""
+    size = SUPPORT_CULL_TILE_PIXELS
+    tile = (y // size) * (int(x.max()) // size + 1) + x // size
+    order = np.argsort(tile, kind='stable')
+    ordered = tile[order]
+    starts = np.flatnonzero(np.concatenate(([True], ordered[1:] != ordered[:-1])))
+    low = np.minimum.reduceat(points[order], starts, axis=0)
+    high = np.maximum.reduceat(points[order], starts, axis=0)
+    box = np.empty(len(points), np.intp)
+    box[order] = np.repeat(np.arange(len(starts)), np.diff(np.append(starts, len(order))))
+    return low, high, box
+
+
+def _tiles_outside(low, high, camera):
+    """Boxes no point of which ``_project`` can place inside ``camera``: a conservative cull.
+
+    Each test is linear in the point (in front of or behind the camera's plane, and each image edge as
+    ``x * fx + c * z`` against zero), so a box whose eight corners all pass one holds only points that pass
+    it. A box is skipped when its corners lie behind the plane, or in front of it and all past one edge by
+    ``SUPPORT_CULL_MARGIN_PIXELS``, both by far more than the projection's rounding: a box that meets the
+    camera's plane within ``SUPPORT_CULL_PLANE_RELATIVE`` of its distance is never skipped.
+    """
+    k, e = camera['intrinsics'], camera['extrinsics']
+    corners = np.stack([np.where(np.array(bits, bool), high, low) for bits in np.ndindex(2, 2, 2)], axis=1)
+    offset = corners - np.asarray(e['position'])
+    local = offset @ _rotation_matrix(e['quaternion'])
+    side, up, z = local[..., 0], -local[..., 1], -local[..., 2]
+    plane = SUPPORT_CULL_PLANE_RELATIVE * (1 + np.abs(offset).max(axis=(1, 2)))
+    m = SUPPORT_CULL_MARGIN_PIXELS
+    past_edge = ((side * k['fx'] + (k['cx'] + m) * z < 0).all(axis=1)
+                 | (side * k['fx'] + (k['cx'] - k['width'] - m) * z > 0).all(axis=1)
+                 | (up * k['fy'] + (k['cy'] + m) * z < 0).all(axis=1)
+                 | (up * k['fy'] + (k['cy'] - k['height'] - m) * z > 0).all(axis=1))
+    return (z < -plane[:, None]).all(axis=1) | ((z > plane[:, None]).all(axis=1) & past_edge)
+
+
+def nearest_per_pixel(pixels, depth):
+    """Each pixel's nearest depth, as ``np.minimum.at`` into a float32 buffer leaves it: one sort of packed keys.
+
+    A positive float32's bits order as the number does, and rounding to float32 is monotonic, so the first key of
+    each pixel's run holds the rounded minimum, the depth the unbuffered scatter would have stored.
+    """
+    rounded = np.asarray(depth).astype(np.float32)
+    keys = np.sort((pixels.astype(np.uint64) << np.uint64(32)) | rounded.view(np.uint32).astype(np.uint64))
+    at = keys >> np.uint64(32)
+    first = np.flatnonzero(np.concatenate(([True], at[1:] != at[:-1]))) if len(at) else np.empty(0, np.intp)
+    return at[first].astype(np.intp), (keys[first] & np.uint64(0xFFFFFFFF)).astype(np.uint32).view(np.float32)
+
+
 def _support_masks(frames):
     """Per source frame, the non-edge pixels another frame sees at the same depth and colour (packed bits).
 
     Each source meets the other frames in frame order, as before; the frames
     it meets are decoded one block at a time (``_reference_blocks``) and the
     source is lifted again for each block, its support so far kept as bits.
+    A reference projects only the source tiles that can reach its image
+    (``_tiles_outside``); a skipped point is one it would have found outside.
     """
     from .atlas_depth_splat import EDGE_RELATIVE_JUMP
 
@@ -177,6 +251,7 @@ def _support_masks(frames):
             del source
             supported = (np.zeros(len(points), bool) if support[index] is None
                          else _unpacked(support[index])[y, x])
+            low, high, box = _tile_boxes(points, y, x) if len(points) else (None, None, None)
             for other_index in others:
                 other = references[other_index]
                 # Support is an OR across references. Once another view agrees,
@@ -186,6 +261,7 @@ def _support_masks(frames):
                     finished[index] = True
                     break
                 camera = {'intrinsics': other['intrinsics'], 'extrinsics': other['extrinsics']}
+                pending = pending[~_tiles_outside(low, high, camera)[box[pending]]]
                 z, u, v, inside = _project(points[pending], camera)
                 ids = pending[inside]
                 rows, cols = np.floor(v[inside]).astype(int), np.floor(u[inside]).astype(int)
@@ -204,6 +280,36 @@ def _support_masks(frames):
     return support
 
 
+#: The completion root being prepared (``follows_today_until_sent``).
+_PREPARING: ContextVar[Path | None] = ContextVar('atlas_completion_root_being_prepared', default=None)
+
+
+def completion_sent(root) -> bool:
+    """Whether any batch of a completion root was submitted: its record is written before its first upload."""
+    return any((Path(root) / 'generated').rglob('atlas_pose/submission.json'))
+
+
+def follows_today_until_sent(function):
+    """A completion (``generate_*_completion``) whose batches sent nothing yet prepares its inputs and plan with
+    today's code: a file an earlier run wrote under its root is written again instead of refused (``rewritable``).
+    Once any batch is submitted, they refuse as before, as a provider may hold them. (2026-11-24 sweep: a completion
+    plan rebuilt from views, depth, extent and batches refused mid-completion though nothing was bought.)"""
+    @functools.wraps(function)
+    def prepared(*args, root, **kwargs):
+        token = _PREPARING.set(Path(root).resolve())
+        try:
+            return function(*args, root=root, **kwargs)
+        finally:
+            _PREPARING.reset(token)
+    return prepared
+
+
+def rewritable(path) -> bool:
+    """Whether ``path`` lies under the completion root being prepared and no batch of it was sent."""
+    root = _PREPARING.get()
+    return root is not None and Path(path).resolve().is_relative_to(root) and not completion_sent(root)
+
+
 def _save_image(path, pixels):
     from PIL import Image
 
@@ -211,7 +317,9 @@ def _save_image(path, pixels):
         raise ValueError('atlas_completion_preservation_inputs_changed')
     if path.exists():
         if not np.array_equal(np.asarray(Image.open(path)), pixels):
-            raise ValueError('atlas_completion_preservation_inputs_changed')
+            if not rewritable(path):
+                raise ValueError('atlas_completion_preservation_inputs_changed')
+            Image.fromarray(pixels).save(path)
     else:
         Image.fromarray(pixels).save(path)
 
@@ -383,8 +491,15 @@ def _rejection_summary(grid, gap, references):
 CONTEXT_BATCH_CAMERAS = 8
 
 
-def prepare_completion_views(*, frames, selected, root):
-    """Prepare camera-paired grayscale keep masks without a provider call."""
+def prepare_completion_views(*, frames, selected, root, names=None):
+    """Prepare camera-paired grayscale keep masks without a provider call.
+
+    ``names`` numbers each view's files (by default its place in ``selected``), so a
+    gap survey continuing a step that ended prepares only the cameras it has not
+    finished, under the names they always had. Each view's context is its own:
+    which other views share its batch, or whether any of them is away from every
+    photograph's centre, changes none of its pixels.
+    """
     import cv2
 
     root.mkdir(parents=True, exist_ok=True)
@@ -404,7 +519,8 @@ def prepare_completion_views(*, frames, selected, root):
             keep = cv2.erode(keep.astype(np.uint8), np.ones((3, 3), np.uint8),
                              borderType=cv2.BORDER_CONSTANT, borderValue=0).astype(bool)
             rgb[~keep] = 127
-        image, mask = root / f'{index:04d}-context.png', root / f'{index:04d}-keep.png'
+        name = index if names is None else names[index]
+        image, mask = root / f'{name:04d}-context.png', root / f'{name:04d}-keep.png'
         _save_image(image, rgb)
         _save_image(mask, keep.astype(np.uint8) * 255)
         rows.append({'frame_id': view['camera_id'], 'source_frame_id': view['source_frame_id'],
@@ -500,6 +616,7 @@ def preserve_generated_view(*, generated, prepared, references, output_root, nat
                    'novel_view': True}, report, paths
 
 
+@follows_today_until_sent
 def generate_masked_completion(*, frames, selected, candidates, root, pose, context, configuration,
                                task_runner, max_polls, removed_objects=(), checkpoint=None):
     """Use the existing inpainting/batching adapter; preserve every native result."""
@@ -551,7 +668,7 @@ def generate_masked_completion(*, frames, selected, candidates, root, pose, cont
                             'maximum_cost_usd': quote['maximum_cost_usd']} for group, request, _, _, quote in specs]}
     binding['digest'] = canonical_digest(binding, digest_field='digest')
     plan_path = root / 'masked-completion-plan.json'
-    if plan_path.exists() and json.loads(plan_path.read_text()) != binding:
+    if plan_path.exists() and json.loads(plan_path.read_text()) != binding and not rewritable(plan_path):
         raise ValueError('atlas_completion_masked_plan_changed')
     write_json(plan_path, binding)
     assets = [plan_path, *[Path(row[key]) for row in rows for key in ('image_path', 'keep_mask_path')]]

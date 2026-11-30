@@ -36,6 +36,8 @@ def retained(tmp_path, monkeypatch, request):
     options = getattr(request, "param", {})
     targets = [{"target_id": identifier, "semantic_label": identifier, "segmentation_prompt": identifier,
                 "task_effect": effect, "disposition": disposition,
+                **({"target_role": "destination", "placement_relation": "on"}
+                   if identifier == "desk" and options.get("desk_destination") else {}),
                 "spatial_evidence": [{"timestamp_seconds": 2.0, "box_xywh_normalized": box}]}
                for identifier, effect, disposition, box in [
                    ("object", "manipulated", "remove", [0, 0, .5, .5]),
@@ -175,6 +177,137 @@ def test_recovery_uses_calibrated_source_views_and_preserves_completed_evidence(
     assert _snapshot(paid_root) == original_paid
 
 
+@pytest.mark.parametrize("crop", ["real", "tuple_stub"])
+def test_a_single_frame_surface_mask_is_kept_once_and_every_retry_reuses_it(retained, monkeypatch, tmp_path, crop):
+    """Job move-the-lamp-2, 24 Nov: the shelf's one-frame mask held its crop box as a tuple, so the manifest
+    just written never equalled itself read back and every retry refused the job. ``tuple_stub`` keeps a
+    tuple in this run's value: the kept file is compared as the JSON both are written as."""
+    from PIL import Image
+
+    kwargs, paid_root = retained
+    original_paid = _snapshot(paid_root)
+    image = tmp_path / "grounded.png"
+    Image.new("RGB", (4, 4), "white").save(image)
+    crops = []
+
+    def ground(**kw):
+        frame = kw["registry"][-1]
+        return {**kw["target"], "segmentation_prompt": "wooden desktop",
+                "spatial_evidence": [{"timestamp_seconds": 2.0, "box_xywh_normalized": [.5, 0, .5, .5]}],
+                "grounding": {"source_frame_id": frame["source_frame_id"], "source_image_path": str(image),
+                              "image_digest": _sha256_file(image)}}
+
+    real = masks.run_meta_sam31
+
+    def hosted(**kw):
+        if kw.get("video_artifact") is not None:
+            return real(**kw)  # the retained full clip, as before
+        crop_row = kw["frame_registry"][0]
+        crops.append(crop_row["source_crop_box_pixels"])
+        left, top, right, bottom = crop_row["source_crop_box_pixels"]
+        width = right - left
+        # The desk's top-right quarter, (2..3, 0..1) on the 4 x 4 frame, in crop pixels.
+        return {"binding_digest": "sha256:crop", "tracks": [{"track_id": "desk-crop", "label": "desk",
+                "observations": [{"source_frame_id": crop_row["source_frame_id"], "width": width,
+                                  "height": bottom - top, "runs": [{"start": 2 - left, "length": 2},
+                                                                   {"start": width + 2 - left, "length": 2}]}]}]}
+
+    def stub(**kw):
+        frame_id = kw["target"]["grounding"]["source_frame_id"]
+        return {"track_id": "desk-image", "label": "desk", "coverage": "single_observed_frame",
+                "observations": [{"source_frame_id": frame_id, "width": 4, "height": 4,
+                                  "source_crop_box_pixels": (1, 0, 4, 3),
+                                  "runs": [{"start": 2, "length": 2}, {"start": 6, "length": 2}]}]}
+
+    monkeypatch.setattr(grounding, "ground_task_target", ground)
+    monkeypatch.setattr(masks, "run_meta_sam31", hosted)
+    if crop == "tuple_stub":
+        monkeypatch.setattr(masks, "segment_grounded_static_target", stub)
+    first = masks.complete_retained_static_task_masks(**kwargs)
+    observation = first["targets"][-1]["source_track"]["observations"][0]
+    assert list(observation["source_crop_box_pixels"]) == [1, 0, 4, 3]
+    if crop == "real":
+        assert crops == [[1, 0, 4, 3]] and json.loads(json.dumps(first)) == first
+    completed_path = paid_root.parent / "task_masks.json"
+    kept = completed_path.read_bytes()
+    # Every retry selects the same mask again, finds it kept, and goes on with it; nothing is rewritten.
+    assert masks.complete_retained_static_task_masks(**kwargs) == first
+    assert completed_path.read_bytes() == kept
+    assert _snapshot(paid_root) == original_paid
+    # A kept mask that is not this one is still refused, and left as found.
+    changed = json.loads(kept)
+    changed["targets"][-1]["source_track"]["observations"][0]["runs"][0]["length"] = 1
+    write_json(completed_path, changed)
+    tampered = completed_path.read_bytes()
+    with pytest.raises(ValueError, match="retained_static_masks_manifest_changed"):
+        masks.complete_retained_static_task_masks(**kwargs)
+    assert completed_path.read_bytes() == tampered
+    assert _snapshot(paid_root) == original_paid
+
+
+@pytest.mark.parametrize("retained", [{"desk_destination": True}], indirect=True)
+@pytest.mark.parametrize("one_frame,named", [("desk-b", "desk-b"), ("elsewhere", None), ("taken", None)])
+def test_a_destination_kept_as_one_frame_keeps_beside_it_the_video_track_its_mask_matches(retained, monkeypatch,
+                                                                                          one_frame, named):
+    """Job move-the-lamp-2 (24 Nov): the retained video answer tracked the glass shelf through the video, but its
+    boxes missed the anchors, so the shelf was kept as one frame's image mask, which matched that track (0.91); the
+    estimate of a surface the scan missed then had one frame and refused. The kept selection is unchanged; the
+    video track the one-frame mask matches is named beside it and lifted onto the geometry, read only."""
+    kwargs, paid_root = retained
+    original_paid = _snapshot(paid_root)
+    # The one-frame mask: desk-b's own pixels on that frame, or pixels no desk track holds. ``taken``: desk-b's
+    # pixels, but another target's selection holds desk-b (two targets asked with one prompt): never this surface's.
+    start = {"desk-b": 10, "elsewhere": 2, "taken": 10}[one_frame]
+
+    def ground(**kw):
+        frame = kw["registry"][-1]
+        return {**kw["target"], "segmentation_prompt": "wooden desktop",
+                "spatial_evidence": [{"timestamp_seconds": 2.0, "box_xywh_normalized": [.5, 0, .5, .5]}],
+                "grounding": {"source_frame_id": frame["source_frame_id"], "confidence": .95}}
+
+    def segment(**kw):
+        frame_id = kw["target"]["grounding"]["source_frame_id"]
+        return {"track_id": "desk-image", "label": "desk", "coverage": "single_observed_frame",
+                "observations": [{"source_frame_id": frame_id, "width": 4, "height": 4,
+                                  "runs": [{"start": start, "length": 2}, {"start": start + 4, "length": 2}]}]}
+
+    monkeypatch.setattr(grounding, "ground_task_target", ground)
+    monkeypatch.setattr(masks, "segment_grounded_static_target", segment)
+    completed = masks.complete_retained_static_task_masks(**kwargs)
+    assert completed["targets"][-1]["source_track"]["track_id"] == "desk-image"
+    kept = (paid_root.parent / "task_masks.json").read_bytes()
+    retained_inputs = {key: kwargs[key] for key in ("plan", "source_geometry", "task_masks", "output_root",
+                                                    "view_plan_root")}
+    if one_frame == "taken":
+        floor = completed["targets"][1]
+        completed = {**completed, "targets": [completed["targets"][0], {
+            **floor, "source_track": {**floor["source_track"], "track_id": "desk-b"}}, completed["targets"][2]]}
+        completed["digest"] = masks.canonical_track_digest(completed, digest_field="digest")
+    views = masks.surface_views(**retained_inputs, completed=completed)
+    bound = masks.bind_task_masks_to_geometry(task_masks=completed, source_geometry=kwargs["recovery_geometry"],
+                                              surface_views=views)
+    plain = masks.bind_task_masks_to_geometry(task_masks=completed, source_geometry=kwargs["recovery_geometry"])
+    desk = bound["targets"][-1]
+    # The kept selection, its file and the paid answer are as they were; the desk's own track and bounds too.
+    assert (paid_root.parent / "task_masks.json").read_bytes() == kept
+    assert _snapshot(paid_root) == original_paid
+    assert {key: value for key, value in desk.items() if key != "surface_views"} == plain["targets"][-1]
+    assert completed["targets"][-1]["target_id"] == "desk"
+    assert [row["source_frame_id"] for row in desk["track"]["observations"]] == ["decoded-000000002"]
+    if named is None:
+        assert views == {} and "surface_views" not in desk
+        return
+    assert set(views) == {"desk"}
+    assert {key: value for key, value in views["desk"].items() if key != "track"} == {
+        "basis": masks.SURFACE_VIEWS_BASIS, "track_id": named,
+        "provider_binding_digest": "sha256:" + paid_root.name, "matched_frame_id": "decoded-000000002",
+        "matched_iou": 1.0, "minimum_iou": masks.SURFACE_VIEWS_MIN_IOU}
+    assert desk["surface_views"]["track_id"] == named and desk["surface_views"]["track"]["label"] == "desk"
+    assert [row["source_frame_id"] for row in desk["surface_views"]["track"]["observations"]] == [
+        "decoded-000000000", "decoded-000000002"]
+    assert bound["digest"] == masks.canonical_track_digest(bound, digest_field="digest")
+
+
 @pytest.mark.parametrize("change,error", [
     ("context", "recovery_context_changed"), ("calibration", "recovery_geometry_invalid"),
     ("video", "source_video_changed"),
@@ -223,9 +356,9 @@ def test_direct_recovery_entry_also_binds_the_current_task_context(retained):
     (None, None), ("missing", "retained_video_required"), ("binding", "retained_video_required"),
     ("parsed", "retained_tracks_changed"), ("result", "retained_tracks_changed"),
     ("missing_parsed", "retained_video_required"), ("profile", "retained_video_required"),
-    ("symlink", "retained_video_required"),
+    ("symlink", "retained_video_required"), ("tuple", None),
 ])
-def test_cache_only_video_mode_never_creates_an_implicit_paid_attempt(retained, change, error):
+def test_cache_only_video_mode_never_creates_an_implicit_paid_attempt(retained, monkeypatch, change, error):
     kwargs, paid_root = retained
     binding = json.loads((paid_root / "binding.json").read_text())
     video = json.loads((paid_root.parent / "continuous-video.json").read_text())["video"]
@@ -247,6 +380,10 @@ def test_cache_only_video_mode_never_creates_an_implicit_paid_attempt(retained, 
         path.symlink_to(target)
     elif change == "profile":
         binding["prompts"][0]["text"] = "changed concept"
+    elif change == "tuple":
+        # A binding made in this run that reads back as the same JSON is the retained one.
+        made = sam.request_binding
+        monkeypatch.setattr(sam, "request_binding", lambda **kw: {**made(**kw), "prompts": tuple(made(**kw)["prompts"])})
     before = _snapshot(paid_root)
     args = dict(frame_registry=binding["frame_registry"], frame_artifacts=[], prompts=binding["prompts"],
                 output_root=paid_root.parent, admission={}, video_artifact=video,

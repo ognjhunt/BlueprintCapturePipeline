@@ -37,8 +37,14 @@ never to skip a check.
 
 Since 2026-11-17 the step that guards a wall also raises it as a type
 (`hard_stops.py`: `PrivacyRightsStop`, `MoneyStop`, with the code unchanged;
-`is_wall` also counts `PaidResourceAdmissionBlocked` and a withdrawal). No
-controller decides by the type yet, so this table is unchanged. Two catches in
+`is_wall` also counts `PaidResourceAdmissionBlocked` and a withdrawal). Since
+2026-11-24 the Atlas preview step reads a refusal's type first and its words
+second (`website_atlas_preview._failed_step`), and keeps a typed wall on the job
+(`wall`), so a wall whose code's words name none (such as
+`website_atlas_pose_disclosure_not_authorized`) ends or waits as the table says
+and is never reopened as a stop on no wall. A room-step result that names its
+wall keeps its own code the same way. Codes whose words read as a wall but
+guard none are listed in `job_retry_policy.NOT_WALL_CODES`. Two catches in
 the Atlas room step raise a wall instead of absorbing it: the windowed
 re-pose's selection, and the original views' pose when the windowed re-pose
 asks for it (it would otherwise go on to buy). The refined splat's form loop
@@ -50,7 +56,7 @@ path holds a wall as before.
 
 | Controller | Before | Now |
 |---|---|---|
-| Atlas reconstruction (`website_atlas_preview.py`; owned captures share it) | Any refusal off a short list was a permanent `failed`; an operator retry was the only way back. Eight transient failures (about three hours) ended the job. A step killed for memory re-ran every minute. | The explicit lists are unchanged. An outage retries until the job's 7-day deadline; since 2026-11-23 a provider SDK's own 429, 5xx, refusal of Blueprint's key or account, or answer that the account has no credit left is an outage here too, by the rule the preparation retry uses (`job_retry_policy.provider_error_waits`), and a refusal streak of the same code it was misread as is given back. A money refusal is `needs_input` with its code and is asked again every 30 minutes, like the other refusals an owner can lift. Any other refusal, a defect, or a step that never returned gets the six timed retries (twelve in a job's life), then `failed` with its own code. A privacy or rights refusal still fails at once. `retry_failed_job` reopens a job that has ended. |
+| Atlas reconstruction (`website_atlas_preview.py`; owned captures share it) | Any refusal off a short list was a permanent `failed`; an operator retry was the only way back. Eight transient failures (about three hours) ended the job. A step killed for memory re-ran every minute. | The explicit lists are unchanged. An outage retries until the job's 7-day deadline; since 2026-11-23 a provider SDK's own 429, 5xx, refusal of Blueprint's key or account, or answer that the account has no credit left is an outage here too, by the rule the preparation retry uses (`job_retry_policy.provider_error_waits`), and a refusal streak of the same code it was misread as is given back. A money refusal is `needs_input` with its code and is asked again every 30 minutes, like the other refusals an owner can lift. Any other refusal, a defect, or a step that never returned gets the six timed retries (twelve in a job's life), then `failed` with its own code. A privacy or rights refusal still fails at once. A step that stops for input on no wall (a room step's blocker) is reopened by the clock on the same six delays since 2026-11-24, a new release bringing the next reopen forward and counting as one, and a job ended `failed` by each new release, six automatic reopens in all; then the stop, with its own code, is the job's end and the preparation stops waiting on it (`_reopen_parked`; before, only deploys reopened it, and its preparation waited the job's seven days). Since 2026-11-24 a preparation whose own Atlas job has so ended (its reopens spent, or its window leaving no room for one: `atlas_preparation_job_control.ended_for_good`) is not run again by the host's retry, since no run can finish and a run could still buy work for a scene that cannot come: the retry records the attempt's ending once, bound to it (`website_preparation_terminal.atlas_job_ending`), and its status reads `failed_terminal` with `retry_exhausted` at that new revision (`website_reconstruction_resume.atlas_job_ended`; the Austin test job was retried for its whole window). `retry_failed_job` reopens a job that has ended, and its preparation runs again at the next tick, a new attempt past that ending. |
 | Beta screening (`beta_policy_screening_coordinator.py`) | A candidate refused before any allocation was planned again only after a deploy. One candidate's harness failure held every other candidate until a deploy. | #3550 on `main` added the self re-plans: a transient failure on the rented machine retries at the same commit, a policy-load failure holds only its candidate and other harness failures hold same-backend siblings, and a row out of GPU offers or with an expired quote is planned again by itself, three times each. This work adds the default beside them: any other refusal before allocation that no rule owns is planned again on the six timed retries, per site and candidate, only for its own reason. Privacy, rights and money refusals, and answers about the candidate, are never retried by the clock. |
 | Team scene packet (`team_scene_packet_worker.py`) | A refusal not on the transient list went back to pending once per deployed release. | It also goes back on the six timed retries. The count is on the status and nothing resets it. |
 | Rigid probe (`rigid_robot_free_probe_runner.py`) | A staging refusal was set aside once per deployed release. | It is also set aside on the six timed retries, through the same supersession markers, which are the count. |
@@ -236,6 +242,23 @@ retry: the same video and release give the same answer. Two changes answer it.
   (`atlas_insufficient_overlapping_distinct_views`,
   `atlas_coverage_anchor_quality_insufficient`), and a scale no reference supports
   (`atlas_scale_review_unresolved`), already end at once; the website now tells the site what to film.
+  Since 2026-11-24 a room mesh that lies on none of its splat ends the same way
+  (`atlas_mesh_not_registered_to_splat`, `atlas_mesh_frame_ambiguous`: after the closest-frame estimate
+  above, no face is near observed geometry). It is not a finding about the video: the provider makes
+  the mesh from the very splat it is compared with, and the one live case (capture-5b067498,
+  2026-11-07) was Blueprint's own limit, fixed in #3437. But it leaves the rebuild with no collider,
+  and the room's levelling, its base scene, the room package and the company README all need one, so
+  nothing can truthfully ship; it waited on its key, nothing shipped and nothing asked, until a release
+  or the job's deadline. A new video is a new rebuild, the one way on that needs no deploy. A job an
+  earlier release left waiting on that key ends at its next check, and the website is told again.
+  The website must word the ask without blaming the video (WebApp `RECAPTURE_SENTENCES`); until it
+  lists these codes it shows its generic "a step on our side stopped" card.
+  Since the second stress round (2026-11-24) two facts about the video file end the same way, where
+  each took the refusal schedule, ended failed and was reopened six times for nothing: a survey
+  with fewer than two sharp, well-exposed frames (`atlas_insufficient_sharp_static_views`, worded by
+  the website as frames it could not use) and a file whose display rotation is not a quarter turn
+  (`atlas_source_rotation_unsupported`; a phone's camera writes only quarter turns, so a video as
+  the phone recorded it moves on).
 
 This replaces item 4 of section 5 for the refusals named here.
 
@@ -312,3 +335,32 @@ life (`MAXIMUM_JOB_SECONDS`, which ends it `atlas_preview_expired`): a grant iss
 renewed or extended can end after it. An attempt that has sent anything is always resumed from its
 receipts; a new one is recorded only once every earlier operation is proven failed. A privacy or
 rights refusal stays a stop.
+
+## 10. A job that waits for its simulation to be asked for (2026-11-28)
+
+Owner decision, 2026-11-28: the simulation of the site is built only when an approved deployment company
+asks for it on that job. A job whose task context carries `simulation_on_request: true` and has no request
+yet ends its preparation stage as a **completed stage that waits** (`website_simulation_request`, handoff
+status `awaiting_simulation_request`). It has normalized the video, kept the task context, its evidence and
+the grant, and bought nothing: no Atlas job is created, so its seven days have not started.
+
+- Nothing retries it, pages on it or ends it on the Pipeline. The ledger is `completed`, so the host's retry
+  (`website_preparation_retry`), the overdue observation and both silence endings (section 4) leave it alone;
+  the preparation fault page reads only stopped ledgers; there is no Atlas job for the Atlas stall check.
+  The status reads `awaiting_inputs`, and, to a WebApp that lists the new reasons, the outcome reason
+  `awaiting_simulation_request`. The wait needs no rule here: it is not a failure.
+- The request is its fact. The WebApp's signed push writes `pipeline/simulation_request/request.json` once,
+  and the listener's held-handoff drain runs the stage again for it, once per request digest
+  (`website_held_handoff_replay`, kind `simulation_request`). The run is today's path, under every admission
+  and the job's cap. A failure of that run is retried by this policy like any preparation's
+  (`failure_retry`; a replay of the other held kinds stays the drain's own, as before).
+- The window is the grant's, as in section 4. The grant was issued at upload, so a request that comes late
+  would meet `consent_expired` at the replay's grant read, which ends the job. Nothing issues or extends a
+  grant for a request. The WebApp records and pushes a request only while the job's grant has at least three
+  days left to run (or the job has no grant yet), checks again before every push, and otherwise refuses the
+  company's press and tells both pages no simulation will be built
+  (`Blueprint-WebApp/server/utils/simulationRequest.ts`). So a company can ask in about the first four days
+  after a site's video arrives. Whether a request should start a window of its own is the owner's decision
+  and has not been made. The WebApp's window and no-grant sweeps leave a waiting job alone.
+- The workspace stays while a company can ask: a site's job while it is listed for companies, an internal
+  test job while its grant is live (`website_scene_workspace_retention.waiting_for_simulation_request`).

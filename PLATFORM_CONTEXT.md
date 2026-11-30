@@ -15,63 +15,105 @@ direction of 2026-11-11 about what the site's answer is. Where any other
 document disagrees with this block, this block is right and the other document
 is out of date.
 
-Owner direction, 2026-11-20. A video is required to post a job. The site can
-save its description in a private draft and film or upload through the same
-job link.
+Owner direction, 2026-11-29. A job is posted from its description: a
+sentence, the place, an email and a few taps. A video is optional: the site
+can add one any time, and an approved deployment company can ask for one. The
+simulation of a site is built when a company asks for it and the job has a
+video.
+
+Owner direction, 2026-11-28. The goal is more deployments. A deployment
+company publishes one standing deployment offer; a site sees the offers that
+fit its job on paper and asks for one with one press, or the company sends its
+offer on a job that fits and the site accepts with one press. Either way the
+second press is the introduction. The pages say "deployment", never "pilot",
+and "job" stays the main word.
 
 ### What Blueprint Does
 
-A site films one recurring job once. Blueprint turns the video into a **job
+A site describes one recurring job. Blueprint turns it into a **job
 packet** that any robot deployment company can evaluate without visiting,
 sends it to deployment companies Blueprint has approved, and tells the site
 who will take the job and on what evidence.
 
-Our edge is the site side: real jobs arriving as videos. The reconstruction
+Our edge is the site side: real jobs arriving from the sites. The reconstruction
 and simulation technology and the openly available robot software are not our
 edge; others have them. The simulation is how a job becomes testable without a
 visit. It is a means, not the product.
 
 Who it is for:
 
-- **The site** is the user and pays nothing. It sends one video and gets a
-  first look on paper, a simulation of its site with the job in it, and the
-  responses of deployment companies: who will take the job, who will not, and
-  why.
+- **The site** is the user and pays nothing. It describes its job, and may
+  add a video, and gets a first look on paper, the deployment offers that fit
+  its job on paper, and the responses of deployment companies: who will take
+  the job, who will not, and why.
 - **The deployment company** is the customer. It gets qualified jobs it would
-  not otherwise see, in one format, with a simulation attached, so it can
-  decide without a site visit. Deployment companies will pay; how is not
-  decided, and no price is stated anywhere. Each introduction is recorded as a
-  billable event. Nothing is charged and no price is stated until the owner
-  sets one.
+  not otherwise see, in one format, each with the site's description and
+  answers, the site's video when it has one, and a simulation when it asks for
+  one on a job with a video, so it can decide without a site visit. It
+  can publish one standing deployment offer, so that sites whose jobs fit can
+  ask for it, and send that offer on a job that fits. Deployment companies
+  will pay; how is not decided, and no price is stated anywhere. Each
+  introduction is recorded as a billable event. Nothing is charged and no
+  price is stated until the owner sets one.
 - Later, and only if they show they want it: large multi-site buyers (an
   independent comparison across deployment companies) and robot-software
   makers (real commercial jobs to test against, only with the sites' rights).
 
 The job packet has one format for every job:
 
-1. The site's own sentence for the job, and its constraints.
-2. The video, with the site's rights and permissions recorded.
+1. The site's own sentence for the job, its answers and its constraints.
+2. The video, when the site adds one, with the site's rights and permissions
+   recorded.
 3. The first look on paper: which kinds of robot most likely fit, from
-   published specifications and a cited track record.
-4. The simulation of the site, with the job's object in it.
+   published specifications and a cited track record. It is the site's:
+   deployment companies are not shown it.
+4. The simulation of the site, with the job's object in it, built when a
+   deployment company asks for it and the job has a video (owner, 2026-11-28).
 5. The success rule: what counts as the job done.
 
-Approved companies can review and respond once the job has a description and
-a playable, sound-free video with the site's permission. The first look and
-simulation appear in the same job as soon as they are ready.
+Approved companies can review and respond once the job has a description, the
+site agreed to share it and its poster is proven (signed in with a verified
+email, or opened the link we emailed). A video, when added, is shown sound-free with the site's
+permission; the simulation appears in the same job once a company has asked
+for it and it is ready.
 
 The site's answer is who will take the job, and on what evidence: the
 responses of deployment companies. Until responses exist the site sees the
-first look and the simulation, and is told plainly where the job stands: not
-yet sent, sent and waiting, or no response yet. Nothing promises a response
-that has not been given.
+first look and the deployment offers that fit, and is told plainly where the
+job stands: not yet sent, sent and waiting, or no response yet. Nothing
+promises a response that has not been given.
 
-The simulation is core. A deployment company cannot say it can do a job
-without testing on the site's twin, so once a job's simulation exists a company
-downloads it (the site's scene with the job's object in it, and what counts as
-done), tests in its own tools, and answers "Tested it: can do" or "Tested it:
-cannot yet". Before the simulation exists a company may still answer from the
-video: interested, not a fit, or would need something. Connecting a company's
+Deployment offers (owner, 2026-11-28). An approved deployment company can
+publish one standing deployment offer: the kinds of job it takes, its limits,
+and its own terms (how long the first stage runs, what the site pays for it if
+anything, what the site provides, when it can start, how it charges after
+that). A site's job page shows the offers that fit its job on paper, from what
+the site said and what each company says it takes; no estimate from the video
+is used for a limit, and an answer the site has not given never rules an offer
+out. An introduction needs two agreements: the site's press under the
+introduction sentence, and the company's application under its response line.
+The site asks for an offer with one press and the company confirms; or the
+company sends its offer on a job that fits, which is an ordinary application
+carrying those terms, and the site accepts. Whoever presses second, Blueprint
+then introduces them, as below. A company's terms are its own, given before a
+site visit: they are not a quote, and Blueprint does not check or guarantee
+them. After the introduction both sides see a deployment sheet, a summary of
+what each said; the site and the company agree the deployment between them. A
+site is emailed once per job when an offer first fits it, with no company's
+name and no figure.
+
+A simulation is built when an approved deployment company asks for it on a job
+that has a video (owner, 2026-11-28); one request builds it for every company.
+Until then nothing is spent on a simulation. A job without a video buys no
+simulation; the one thing it spends on is the check that takes names out of
+people's words before the other side reads them (owner, 2026-11-29), held
+against the job's cap as for any job. The
+simulation lets a company see and measure the site without a visit: once
+a job's simulation exists a company can view it in the browser or download it
+(the site's scene with the job's object in it, and what counts as done) and
+test in its own tools. A company answers Apply, Not a fit or Need more
+details, with or without the simulation (owner, 2026-11-25; an earlier
+"Tested it: can do" answer still counts as applying). Connecting a company's
 own software to Blueprint's simulation, so that Blueprint scores it, comes
 later. The reconstruction and its estimates are treated as accurate enough for
 this; a site is not asked to confirm measurements. When several companies are
@@ -83,12 +125,16 @@ Blueprint runs no robot software in the simulation: the owner dropped the
 early trial on 2026-11-14, and the packet has no trial section. A scripted run
 only checks Blueprint's own simulation.
 
-Sharing is the service. A site that sends a job agrees once, in the statement
-it accepts (recording statement `2026-11-12.v4` or later), that Blueprint
-shares the job with the deployment companies it has approved: the site's
-description, its video without its sound, the simulation built from it, the
-success rule and the first look. There is no share button, no
-share setting and no pause. A job under an older statement is not shown to any
+Sharing is the service. A site that posts a job agrees once, in the statement
+it accepts (description statement `2026-11-29.v7` for a job posted from its
+description, or recording statement `2026-11-12.v4` or later with a video),
+that Blueprint shares the job with the deployment companies it has approved:
+the site's description and answers, the city and state, any video without its
+sound, the simulation built from it when one is built, and the success rule.
+Adding a video keeps its own recording agreement at that moment. The
+statement also covers the first look,
+which since 2026-11-25 stays with the site. There is no share button, no share
+setting and no pause. A job under an older statement is not shown to any
 company until its site accepts the current one.
 
 A site's name, street address and contact details are never shared without
@@ -101,12 +147,14 @@ company already saved cannot be taken back; the company is asked to delete it.
 
 Nobody but the owner changes the wording of anything a site agrees to.
 
-One video becomes a packet; the Pipeline is the packet factory. No person at
-Blueprint stands between a site's video and an introduction. When a job is
+One description becomes a packet; the Pipeline is the packet factory for any
+video. No person at Blueprint stands between a site's job and an introduction.
+When a job is
 ready it is shown to every approved deployment company, and each is emailed
 about it unless it turned job emails off. People act only where their own decision is the
 point: a site sends, confirms, asks for an introduction and can withdraw; a
-company applies and answers; Blueprint approves a company once.
+company publishes and sends its deployment offer, applies and answers;
+Blueprint approves a company once.
 
 Paused (keep the code, start no new work): hardening the automatic test for
 any kind of job, for several objects and for unattended scale; standing
@@ -117,7 +165,7 @@ runs its own software on the site's job in Blueprint's simulation; each new
 robot release is re-run against the open jobs; simulated results are compared
 with real outcomes across companies.
 
-If sites are hard to reach, the fallback is to offer the video intake to
+If sites are hard to reach, the fallback is to offer the job intake to
 deployment companies for their own leads and, with the site's consent, pass on
 the jobs they decline.
 
@@ -130,8 +178,9 @@ a fleet, paid tools and demand data for large buyers, paid testing for robot
 makers) is in `VISION.md` under "Long-term business model". It is for later
 and changes nothing that is charged or said today.
 
-Words to use: "deployment company" (not vendor, integrator or OEM), "job
-packet", "first look", "simulation of your site", "responses".
+Words to use: "deployment company" (not vendor, integrator or OEM), "job" as
+the main word, "job packet", "first look", "simulation of your site",
+"responses", "deployment offer" (not pilot).
 
 The beta is free for sites. Blueprint pays for preparing each job, inside one
 fixed spending cap per job; at the cap the job ships what it has, flagged. No
@@ -141,9 +190,10 @@ records.
 
 ### How Capture Works
 
-One capture path is in use (owner, 2026-11-11): a person who works at the site
-films the job with their own smartphone camera and uploads it in the browser,
-through the WebApp's onboarding and site-task flow. No capture app is in use.
+One capture path is in use (owner, 2026-11-11), when a site adds a video: a
+person who works at the site films the job with their own smartphone camera
+and uploads it in the browser, through the WebApp's job page. No capture app
+is in use.
 Nobody else films for a site: there are no outside capturers, no Blueprint
 filming visits, no capturer marketplace and no capturer payouts.
 

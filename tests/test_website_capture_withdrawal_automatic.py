@@ -231,11 +231,113 @@ def test_the_shipped_example_approval_does_not_validate_until_the_owner_fills_it
     filled = {**example, "approved_by": "Owner Name", "approved_at": _iso(now - 60), "expires_at": None}
     path.write_text(json.dumps(filled))
     assert automatic.load_approval(path, now=now, owner_uid=os.getuid())["status"] == "valid"
-    # The deploy installs nothing from that directory.
+    # The deploy installs nothing from that directory, and nothing at the host's own path: the owner's
+    # approval reaches a host with the release's config (below), and the host path is the owner's override.
     deploy_tool = (ROOT / "scripts/deploy_control_plane_commit.py").read_text()
     installer = (ROOT / "scripts/install_live_pipeline_control_plane.sh").read_text()
     assert "website-withdrawal-deletion/" not in deploy_tool and "website-withdrawal-deletion/" not in installer
     assert "website-withdrawal-deletion-approval.json" not in deploy_tool + installer
+
+
+def test_the_release_ships_the_owners_recorded_approval_and_it_validates():
+    path = automatic.RELEASE_APPROVAL_PATH
+    assert path == ROOT / "config" / automatic.RELEASE_APPROVAL_FILENAME
+    recorded = json.loads(path.read_text())
+    # A release is unpacked group-writable and its owner is the deploy's: neither is checked for this file.
+    loaded = automatic.load_approval(path, now=time.time(), owner_uid=None)
+    assert loaded["status"] == "valid", loaded["reason"]
+    assert loaded["approval"]["approved_by"] == "owner" and loaded["approval"]["cool_off_hours"] == 72
+    assert loaded["approval"]["expires_at"] is None
+    # The owner approved deleting a withdrawn site's copies, not the separate clean-up of unreferenced blobs.
+    assert loaded["approval"]["garbage_collection_approved"] is False
+    assert "garbage_collection_policy_class" not in recorded
+    # The repository is public: the record names the decision, never a person's name or address.
+    assert "@" not in path.read_text()
+
+
+def test_the_release_file_is_held_to_every_rule_but_owner_and_mode(tmp_path):
+    path = tmp_path / "release.json"
+    now = time.time()
+    good = {"schema_version": automatic.APPROVAL_SCHEMA, "approved_by": "owner", "approved_at": _iso(now - 60),
+            "policy_class": automatic.POLICY_CLASS, "cool_off_hours": 72}
+    path.write_text(json.dumps(good))
+    path.chmod(0o664)
+    assert automatic.load_approval(path, now=now, owner_uid=os.getuid())["reason"] == "approval_writable_by_others"
+    assert automatic.load_approval(path, now=now, owner_uid=None)["status"] == "valid"
+    for bad, reason in (({**good, "policy_class": "website_withdrawal_deletion.everything.v1"},
+                         "approval_policy_class_mismatch"),
+                        ({**good, "approved_at": _iso(now + 3600)}, "approval_approved_at_in_future"),
+                        ({**good, "surprise": True}, "approval_unknown_field"),
+                        ({**good, "expires_at": _iso(now - 30)}, "approval_expired")):
+        path.write_text(json.dumps(bad))
+        assert automatic.load_approval(path, now=now, owner_uid=None)["reason"] == reason, reason
+    link = tmp_path / "link.json"
+    link.symlink_to(path)
+    assert automatic.load_approval(link, now=now, owner_uid=None)["reason"] == "approval_symlink"
+
+
+def test_the_hosts_own_file_is_read_instead_of_the_releases_whenever_it_exists(tmp_path):
+    now = time.time()
+    release, host = tmp_path / "release.json", tmp_path / "etc/approval.json"
+    base = {"schema_version": automatic.APPROVAL_SCHEMA, "approved_by": "owner", "approved_at": _iso(now - 60),
+            "policy_class": automatic.POLICY_CLASS}
+    release.write_text(json.dumps({**base, "cool_off_hours": 72}))
+
+    def read(release_path=release):
+        return automatic.standing_approval(host, release_path, now=now, owner_uid=os.getuid())
+
+    # No file on the host: the release's approval is in force, and the result says where it was read.
+    loaded = read()
+    assert (loaded["status"], loaded["source"], loaded["path"]) == ("valid", "release", str(release))
+    assert loaded["approval"]["cool_off_hours"] == 72
+    # No release file either (and a caller that names none): absent, as before.
+    assert read(tmp_path / "missing.json")["status"] == "absent"
+    assert read(None) == {**automatic.load_approval(host, now=now, owner_uid=os.getuid()),
+                          "source": "host_file", "path": str(host)}
+    # The owner's own file on the host wins when valid ...
+    host.parent.mkdir()
+    host.write_text(json.dumps({**base, "cool_off_hours": 0}))
+    host.chmod(0o644)
+    loaded = read()
+    assert (loaded["status"], loaded["source"], loaded["approval"]["cool_off_hours"]) == ("valid", "host_file", 0)
+    # ... and when it is not: an expired or broken file there stops deletion; the release's is not read.
+    host.write_text(json.dumps({**base, "cool_off_hours": 0, "expires_at": _iso(now - 30)}))
+    assert (read()["status"], read()["source"]) == ("expired", "host_file")
+    host.write_text("{")
+    assert (read()["status"], read()["source"]) == ("invalid", "host_file")
+
+
+def test_a_pass_applies_under_the_releases_approval_and_the_receipt_says_where_it_was_read(harness, tmp_path):
+    release = tmp_path / "release/config/approval.json"
+    release.parent.mkdir(parents=True)
+    release.write_text(json.dumps({
+        "schema_version": automatic.APPROVAL_SCHEMA, "approved_by": "owner", "approved_at": _iso(harness.now - HOUR),
+        "policy_class": automatic.POLICY_CLASS, "cool_off_hours": 0}))
+    release.chmod(0o664)
+    summary = harness.run(release_approval_path=release)
+    state = harness.state()
+    assert state["status"] == "applied", state.get("last_error")
+    assert summary["approval"]["status"] == "valid" and summary["approval"]["source"] == "release"
+    receipt = json.loads((harness.site() / "website_withdrawal/deletion_receipts"
+                          / f"{state['plan_digest'][7:]}.json").read_text())
+    authorization = receipt["authorization"]
+    assert authorization["approval_source"] == "release" and authorization["approval_path"] == str(release)
+    assert authorization["approval_digest"] == summary["approval"]["digest"]
+    assert receipt["covered_copies_deleted"] is True and harness.site_files() == 0
+    assert automatic.capacity_projection(summary)["approval_source"] == "release"
+
+
+def test_an_expired_file_on_the_host_stops_deletion_although_the_release_approves(harness, tmp_path):
+    release = tmp_path / "release.json"
+    release.write_text(json.dumps({
+        "schema_version": automatic.APPROVAL_SCHEMA, "approved_by": "owner", "approved_at": _iso(harness.now - HOUR),
+        "policy_class": automatic.POLICY_CLASS, "cool_off_hours": 0}))
+    harness.approve(expires_at=_iso(harness.now - 60))
+    files = harness.site_files()
+    summary = harness.run(release_approval_path=release)
+    assert harness.applies == [] and harness.site_files() == files
+    assert harness.state()["waiting_on"] == ["standing_approval_expired"]
+    assert summary["approval"]["source"] == "host_file"
 
 
 def test_a_legal_hold_refuses_even_with_a_valid_approval(harness):
@@ -408,6 +510,56 @@ def test_a_failing_plan_backs_off_and_is_retried_and_alerts_when_it_keeps_failin
     assert harness.state()["status"] == "planned" and harness.state()["failure_count"] == 0
 
 
+def test_an_apply_that_fails_counts_as_a_failure_in_a_row_and_an_apply_that_then_succeeds_clears_it(
+        harness, monkeypatch):
+    harness.approve()
+    real_apply = deletion.apply_withdrawal_deletion
+
+    def refused(**_arguments):
+        raise deletion.WithdrawalDeletionError("website_withdrawal_deletion_object_delete_refused")
+
+    monkeypatch.setattr(deletion, "apply_withdrawal_deletion", refused)
+    harness.run()
+    assert (harness.state()["status"], harness.state()["failure_count"]) == ("failed", 1)
+    # Each pass plans cleanly and then fails to apply: the clean plan does not start the count again.
+    harness.run(offset=HOUR + 1)
+    assert (harness.state()["status"], harness.state()["failure_count"]) == ("failed", 2)
+    harness.run(offset=6 * HOUR)
+    assert (harness.state()["status"], harness.state()["failure_count"]) == ("failed", 3)
+    assert "website_withdrawal_deletion_failing" in harness.posted_codes()
+    assert harness.site_files() > 0
+    # The cause goes away: the next due pass applies, and the count is cleared.
+    monkeypatch.setattr(deletion, "apply_withdrawal_deletion", real_apply)
+    harness.run(offset=31 * HOUR)
+    state = harness.state()
+    assert state["status"] == "applied" and state["failure_count"] == 0 and state["last_error"] is None, state
+    assert state["blocked_since_epoch"] is None
+
+
+def test_an_apply_that_fails_keeps_the_time_the_withdrawal_has_been_blocked(harness, monkeypatch):
+    harness.approve()
+    # A run offloaded as the site came cannot be judged without its archive: the plan is unresolved.
+    launches = harness.world["other_run"].parent
+    uri = drill._uri("control-plane-evidence", "9", "evidence.tar")
+    harness.world["store"].put(uri, b"a run archived as the site came")
+    pointer = drill._write(launches / "website-offloaded-as-the-site-came.offloaded.v1.json", drill._sealed({
+        "schema_version": "control_plane_evidence_offload_pointer.v1", "status": "offloaded",
+        "directory": "website-offloaded-as-the-site-came", "uri": uri, "members": [],
+        "retained_receipt_bytes": {}, "offloaded_at_epoch": harness.now}, "pointer_digest"))
+    harness.run()
+    assert harness.state()["status"] == "unresolved" and harness.state()["blocked_since_epoch"] == harness.now
+    # The owner settles that run by hand; the next plan is clean, and the apply then fails.
+    pointer.unlink()
+    monkeypatch.setattr(deletion, "apply_withdrawal_deletion", lambda **_: (_ for _ in ()).throw(
+        deletion.WithdrawalDeletionError("website_withdrawal_deletion_object_delete_refused")))
+    harness.run(offset=automatic.REPLAN_SECONDS + 1)
+    state = harness.state()
+    assert state["status"] == "failed" and state["blocked_since_epoch"] == harness.now, state
+    assert harness.applies == ["walkthrough-req1"]
+    harness.run(offset=automatic.BLOCKED_ALERT_SECONDS + 1)
+    assert "website_withdrawal_deletion_unresolved" in harness.posted_codes()
+
+
 def test_a_pass_killed_inside_a_step_is_recorded_as_a_failure_with_backoff(harness):
     harness.run()
     state = harness.state()
@@ -455,8 +607,9 @@ def test_capacity_summary_carries_the_counts_for_door_status(harness, tmp_path, 
     section = summary["website_withdrawal_deletion"]
     assert section == report["website_withdrawal_deletion"]
     assert section["withdrawals"]["awaiting_owner_approval"] == 1 and section["approval_status"] == "absent"
-    assert set(section) == {"status", "observed_at_epoch", "approval_status", "host_quiet", "scan_complete",
-                            "unreferenced_content_blobs",
+    assert section["approval_source"] == "host_file"
+    assert set(section) == {"status", "observed_at_epoch", "approval_status", "approval_source", "host_quiet",
+                            "scan_complete", "unreferenced_content_blobs",
                             "withdrawals", "alert_codes"}
 
 
@@ -1020,3 +1173,114 @@ def test_a_withdrawal_is_incomplete_until_its_backup_purge_receipt_exists(harnes
     assert summary["withdrawals"]["completed"] == 1 and summary["withdrawals"]["incomplete"] == 0
     assert summary["sites"][0]["backup_copies"] == "purged"
     assert summary["sites"][0]["status"] == "complete_provider_retention_remains"
+
+
+def _older_than_the_site(harness: Harness) -> tuple[list[Path], list[str]]:
+    """The host's shape: the site's first record days ago, and offloaded runs that left 14 hours before it."""
+
+    first = float(int(harness.now) - 5 * 86400)
+    capture = harness.captures["req1"]
+    drill._write(capture / "pipeline_job_ledger.json", {
+        "schema_version": "pipeline_job_ledger.v1", "revision": 9, "status": "completed",
+        "started_at": _iso(first).replace("+00:00", "Z"), "attempt_history": []})
+    launches = harness.world["other_run"].parent
+    canaries = harness.world["site_runs"][1].parent
+    pointers, uris = [], []
+    for root, name, digit in ((launches, "launch-website-legacy-trial-0101", "1"),
+                              (canaries, "team-scored-run-legacy-0103", "2")):
+        uri = drill._uri("control-plane-evidence", digit, "evidence.tar")
+        harness.world["store"].put(uri, b"an older run's archive")
+        pointers.append(drill._write(root / f"{name}.offloaded.v1.json", drill._sealed({
+            "schema_version": "control_plane_evidence_offload_pointer.v1", "status": "offloaded",
+            "directory": name, "uri": uri, "members": [], "retained_receipt_bytes": {},
+            "offloaded_at_epoch": first - 14 * HOUR}, "pointer_digest")))
+        uris.append(uri)
+    pointers.append(harness.world["unrelated_older_pointer"]["path"])
+    uris.append(harness.world["unrelated_older_pointer"]["uri"])
+    return pointers, uris
+
+
+def test_offloaded_runs_older_than_the_site_wait_out_the_cool_off_and_the_apply_keeps_them(harness):
+    pointers, uris = _older_than_the_site(harness)
+    harness.approve(cool_off_hours=72)
+    harness.run()
+    state = harness.state()
+    # Before the fix: unresolved, website_withdrawal_deletion_offloaded_run_binding_undetermined, for ever.
+    assert state["status"] == "planned" and state["waiting_on"] == ["cool_off"], state
+    assert state["unresolved_count"] == 0 and harness.applies == []
+    plan = json.loads((harness.site() / "website_withdrawal" / automatic.PLAN_FILENAME).read_text())
+    assert sorted(Path(row["path"]).name for row in plan["offloaded_runs_older_than_site"]["runs"]) == sorted(
+        path.name[: -len(".offloaded.v1.json")] for path in pointers)
+    harness.run(offset=71 * HOUR)
+    assert harness.applies == []
+    harness.run(offset=72 * HOUR + 60)
+    state = harness.state()
+    assert state["status"] == "applied", state
+    receipt = _receipt(harness)
+    # What was deleted: the site's runs, pointer, objects and files. What remains: the older runs, untouched.
+    assert {Path(path).name for path in receipt["deleted"]["runs"]} >= {
+        "launch-req1-construction-0001", "team-scored-run-drill-0001"}
+    assert harness.site_files() == 0
+    assert all(path.is_file() for path in pointers)
+    assert all(harness.world["store"].versions_of(uri) == 1 for uri in uris)
+    kept = next(row for row in receipt["remaining"] if row["holder"] == "offloaded_runs_older_than_site")
+    assert kept["count"] == len(pointers)
+    for row in receipt["offloaded_runs_older_than_site"]["runs"]:
+        assert row["reason"] == "website_withdrawal_deletion_offloaded_run_predates_site"
+        assert row["offloaded_at_epoch"] + deletion.PREDATES_SITE_MARGIN_SECONDS < row["site_earliest_record_epoch"]
+    # Nothing is due once it is finished.
+    assert harness.run(offset=73 * HOUR)["action"] is None
+
+
+def test_without_a_source_bucket_one_receipt_names_it_and_the_pass_waits_until_one_is_set(harness):
+    harness.resolution["cloud_storage"] = None
+    harness.approve()
+    unset = {"source_bucket_configured": lambda: False}
+    harness.run(**unset)
+    state = harness.state()
+    assert state["status"] == "incomplete" and state["waiting_on"] == ["capture_source_bucket"]
+    assert automatic.SOURCE_BUCKET_ENV in state["owner_action"]
+    def receipts() -> list[Path]:
+        return sorted((harness.site() / "website_withdrawal" / "deletion_receipts").glob("*.json"))
+
+    assert len(receipts()) == 1
+    first = json.loads(receipts()[0].read_text())
+    assert first["deletion_status"] == deletion.INCOMPLETE
+    assert "capture_source_bucket" in {row["holder"] for row in first["incomplete_reasons"]}
+    assert "capture_source_bucket" in {row["holder"] for row in first["remaining"]}
+    # Before: applied again every 6 hours, a second receipt, then a write-once conflict every hour after.
+    for offset in (6 * HOUR + 60, 12 * HOUR + 60, 30 * HOUR):
+        summary = harness.run(offset=offset, **unset)
+        assert summary["action"] is None
+    assert len(receipts()) == 1 and harness.state()["status"] == "incomplete"
+    assert summary["sites"][0]["owner_action"] == state["owner_action"]
+    # Blocked for 72 hours: it pages, naming the source bucket.
+    harness.run(offset=73 * HOUR, **unset)
+    alert = next(alert for report in harness.posts for alert in report["alerts"]
+                 if alert["code"] == "website_withdrawal_deletion_unresolved")
+    assert alert["blockers"] == ["capture_source_bucket"]
+    # The owner names the bucket: the next pass applies and finishes.
+    harness.resolution["cloud_storage"] = harness.world["gcs"]
+    harness.run(offset=74 * HOUR, source_bucket_configured=lambda: True)
+    assert harness.state()["status"] == "applied" and len(receipts()) == 2
+    assert harness.world["gcs"].objects(f"scenes/{harness.site().name}/") == []
+
+
+def test_the_production_resolution_gives_the_bucket_client_the_units_own_key(monkeypatch, tmp_path):
+    """2026-11-27: the unit's shared key (the handoff listener's) may only list and read the capture bucket. The
+    delete right sits on a key of the withdrawal unit's own, so no other unit holds it."""
+    from blueprint_pipeline import website_capture_withdrawal_provider_copies as provider_copies
+
+    monkeypatch.setenv(automatic.REPORT_ROOT_ENV, str(tmp_path / "report"))
+    monkeypatch.setenv(automatic.SOURCE_BUCKET_ENV, "capture-bucket")
+    monkeypatch.setenv(automatic.SOURCE_CREDENTIALS_ENV, "/etc/blueprint/credentials/website-withdrawal-deletion.json")
+    monkeypatch.setattr(deletion.B2ObjectVersions, "configured", classmethod(lambda cls: None))
+    monkeypatch.setattr(provider_copies, "production_deleters", dict)
+    made = []
+    monkeypatch.setattr(withdrawal, "GoogleWebsiteCleanupStorage",
+                        lambda bucket, credentials_file=None: made.append((bucket, credentials_file)) or "client")
+    assert automatic._production_resolution()["cloud_storage"] == "client"
+    assert made == [("capture-bucket", "/etc/blueprint/credentials/website-withdrawal-deletion.json")]
+    monkeypatch.delenv(automatic.SOURCE_CREDENTIALS_ENV)
+    automatic._production_resolution()
+    assert made[-1] == ("capture-bucket", None)

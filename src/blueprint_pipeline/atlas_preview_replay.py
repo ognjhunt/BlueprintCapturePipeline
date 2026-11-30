@@ -176,6 +176,9 @@ def _raised_at(error: BaseException) -> str | None:
 class _Harness:
     """Every stub of one replay, and what each saw."""
 
+    #: Modules whose frames are the replay's own, never a call site (a subclass adds its own).
+    stub_modules = _STUB_MODULES
+
     def __init__(self, *, capture_root: Path, workspace: Path, prefix: str | None, configuration: Any,
                  task_context: Any, commit: str) -> None:
         self.capture_root, self.workspace, self.prefix, self.commit = capture_root, workspace, prefix, commit
@@ -235,7 +238,7 @@ class _Harness:
         frame = sys._getframe(1)
         while frame is not None:
             module = frame.f_globals.get("__name__", "")
-            if module.startswith("blueprint_pipeline.") and module not in _STUB_MODULES:
+            if module.startswith("blueprint_pipeline.") and module not in self.stub_modules:
                 site = site or f"{module.removeprefix('blueprint_pipeline.')}.{frame.f_code.co_name}:{frame.f_lineno}"
                 value = frame.f_locals.get("task")
                 task = task or (value if isinstance(value, str) and value.isidentifier() else None)
@@ -400,6 +403,7 @@ class _Harness:
     def _guard(self, stack: ExitStack) -> None:
         connect, connect_ex, resolve = socket.socket.connect, socket.socket.connect_ex, socket.getaddrinfo
         popen, exists, is_file, opener = subprocess.Popen.__init__, pathlib.Path.exists, pathlib.Path.is_file, io.open
+        resolve_path, stat_path = pathlib.Path.resolve, pathlib.Path.stat
 
         def refuse(target: Any) -> None:
             self.network.append({"target": str(target), "call_site": self.origin()["call_site"]})
@@ -436,6 +440,31 @@ class _Harness:
                 return found
             return probe
 
+        # A strict resolve or a stat that finds nothing looked for the path as a false ``exists`` does (stress test,
+        # 2026-11-27: the package compile checks each scene asset with ``resolve(strict=True)``, so an asset never
+        # pulled read as not shipped on a job the host had delivered).
+        # A plain resolve stats its result only to find a link loop (``pathlib``): that looks for nothing.
+        resolving = [0]
+
+        def resolved(path: Any, strict: bool = False) -> Any:
+            resolving[0] += 1
+            try:
+                return resolve_path(path, strict=strict)
+            except FileNotFoundError:
+                if strict:
+                    self.note(self.absent, path)
+                raise
+            finally:
+                resolving[0] -= 1
+
+        def stated(path: Any, *args: Any, **kwargs: Any) -> Any:
+            try:
+                return stat_path(path, *args, **kwargs)
+            except FileNotFoundError:
+                if not resolving[0]:
+                    self.note(self.absent, path)
+                raise
+
         def opened(file: Any, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
             stream = opener(file, mode, *args, **kwargs)
             if isinstance(file, (str, bytes, os.PathLike)) and not set(mode) & set("wax+"):
@@ -449,6 +478,8 @@ class _Harness:
         _set(stack, subprocess.Popen, "__init__", spawn)
         _set(stack, pathlib.Path, "exists", probed(exists))
         _set(stack, pathlib.Path, "is_file", probed(is_file))
+        _set(stack, pathlib.Path, "resolve", resolved)
+        _set(stack, pathlib.Path, "stat", stated)
         _set(stack, io, "open", opened)
         _set(stack, builtins, "open", opened)
 
@@ -546,7 +577,8 @@ def run_steps(*, job_path: Path, capture_root: Path, workspace: Path, prefix: st
     return {**report, "steps_run": len(report["steps"]), "stages_reached": harness.stages, "first_stop": first,
             "would_buy": harness.would_buy, "refused_spend": harness.refused_spend,
             "adopted": [{"path": key, "record": value} for key, value in harness.adopted.items()],
-            "absent_paths_probed": unpulled[:200], "skipped_effects": sorted(set(harness.skipped)),
+            "absent_paths_probed": unpulled[:200], "read_paths": list(harness.reads)[:2000],
+            "skipped_effects": sorted(set(harness.skipped)),
             "network_attempts": harness.network,
             "final_job": {key: final.get(key) for key in ("state", "stage", "reason", "revision")}}
 
