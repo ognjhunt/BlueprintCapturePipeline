@@ -54,7 +54,7 @@ def test_the_internal_test_basis_needs_both_the_version_and_the_marker(version, 
 
 
 def test_internal_test_is_never_a_sharing_version():
-    assert statement.SHARING_STATEMENT_VERSIONS == ("2026-11-12.v4", "2026-11-23.v6") and not statement.covers_sharing(TEST)
+    assert statement.SHARING_STATEMENT_VERSIONS == ("2026-11-12.v4", "2026-11-23.v6", "2026-11-30.v8") and not statement.covers_sharing(TEST)
 
 
 def _test_context(capture: Path, *, marker=MARKER, version=TEST) -> None:
