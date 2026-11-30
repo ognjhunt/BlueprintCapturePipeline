@@ -22,7 +22,7 @@ from . import website_destination_unheld as unheld
 from . import website_half_preparation as half_preparation
 from . import website_library_notes as library_notes
 from . import website_object_variations as variations
-from .atlas_unscaled_room import SCALE_NOT_MEASURED_NOTE, UNITS_LINE
+from .atlas_unscaled_room import MADE_LINES, SCALE_NOT_MEASURED_NOTE, UNITS_LINE
 from .website_company_simulation import (
     APPEARANCE_QUALITY_NOT_PASSED, DESTINATION_CONTACT_CODE, DESTINATION_OVERHANG_NOTE, FIELDS_LEFT_OUT_LINES,
     FURNITURE_REMOVED, FURNITURE_REMOVED_NO_LOOK, FURNITURE_REMOVED_NO_LOOK_ONE, FURNITURE_REMOVED_ONE,
@@ -193,10 +193,10 @@ def readme(source: Mapping[str, Any], placed: Mapping[str, str], names: list[str
     if source.get("appearance_representation") == "particlefield_3d_gaussian_splat" and not source.get("look_left_out"):
         lines += ["- The look file is a 3D Gaussian splat stored as USD particle fields. Some tools cannot show",
                   "  it; the hidden collision part holds the room's geometry."]
-    lines += ["", "How it was made", "",
+    lines += ["", "How it was made", "", *(MADE_LINES if unscaled else (
               "Built from one phone video of the site. Sizes, distances and positions are estimates from that",
               "video, not measurements. A result in this simulation is not a promise of what a robot does at the",
-              "site, and says nothing about safety. No robot is included: bring your own."]
+              "site, and says nothing about safety. No robot is included: bring your own."))]
     notes = [*(source.get("plan_notes") or []), *([LOOK_LEFT_OUT] if source.get("look_left_out") else []),
              *([PLY_LEFT_OUT] if source.get("ply_left_out") and not source.get("look_left_out") else []),
              *([LOOK_AS_FIRST_WRITTEN, *([ROTATIONS_STORED_WRONG] if any(row["first_rotations_scrambled"]
