@@ -595,3 +595,164 @@ def test_a_verification_change_rebuilds_the_record_from_the_retained_receipt():
     # The purchased research binding is unchanged, so no second run is bought.
     assert "verification_revision" not in research.research_binding(
         identity={}, articulation_kind="revolute", frames=[], task_context={"context_digest": "sha256:" + "a" * 64})
+
+
+def _provider_error(status, *, code, message):
+    """The OpenAI SDK's own error for one HTTP answer, as its client raises it."""
+    import httpx
+    import openai
+    kind = {402: openai.APIStatusError, 429: openai.RateLimitError, 500: openai.InternalServerError}[status]
+    response = httpx.Response(status, request=httpx.Request("POST", "https://api.openai.com/v1/responses"))
+    return kind(f"Error code: {status}", response=response,
+                body={"message": message, "type": code, "param": None, "code": code})
+
+
+NO_CREDIT = dict(code="insufficient_quota",
+                 message="You have no credits remaining. Add credits to continue using the API.")
+
+
+class _ProviderRefusingThenWorking(_Invoker):
+    """The provider answers the first ``refusals`` calls with ``error`` after the harness reserved them."""
+
+    def __init__(self, findings, root, error, refusals=1):
+        super().__init__(findings)
+        self.root, self.error, self.refusals = root, error, refusals
+
+    def configure_reservation_audit(self, *, record_reservation, **_kwargs):
+        self.record_reservation = record_reservation
+
+    def invoke(self, spec, input_value):
+        # What the SDK invoker writes durably before its provider request: one reservation for this run.
+        from blueprint_pipeline.task_evaluation_supervisor.inference_reservations import (
+            INFERENCE_RESERVATION_SCHEMA_VERSION)
+        identity = {"run_id": spec.run_id, "capability": spec.capability, "model": spec.model,
+                    "input_digest": "sha256:" + "1" * 64, "max_turns": spec.max_turns,
+                    "max_output_tokens": spec.max_output_tokens}
+        value = {"schema_version": INFERENCE_RESERVATION_SCHEMA_VERSION, **identity,
+                 "reservation_id": canonical_digest(identity), "projected_max_cost_usd": .2}
+        value["inference_reservation_digest"] = canonical_digest(value, digest_field="inference_reservation_digest")
+        self.record_reservation(value)
+        self.answered_calls = 0  # As the SDK invoker counts them: the refusal below is this run's first turn.
+        if self.refusals:
+            self.refusals -= 1
+            self.calls.append((spec, input_value))
+            raise self.error
+        return super().invoke(spec, input_value)
+
+
+@pytest.mark.parametrize("error", [_provider_error(429, **NO_CREDIT), _provider_error(402, code=None, message="unpaid")],
+                         ids=["429_insufficient_quota", "402"])
+def test_a_provider_refusal_that_bills_nothing_is_settled_at_nothing_and_asked_again(tmp_path, website, error):
+    root = tmp_path / "spec" / "dishwasher-1"
+    invoker = _ProviderRefusingThenWorking(_findings(), root, error, refusals=3)
+    records = [_research(tmp_path, website, invoker) for _ in range(3)]
+    # Each refusal holds the research for this run only; it never asks for reconciliation by a person.
+    assert [row["status"] for row in records] == ["held"] * 3
+    assert all("requires_reconciliation" not in row["research"]["reason"]
+               and "refusals_exhausted" not in row["research"]["reason"] for row in records)
+    # Each refused call's hold is settled at $0 on the job's ledger, under its own allocation.
+    allocations = [row["binding_digest"] for row in website["reserve"]]
+    assert len(set(allocations)) == 3
+    assert [(row["allocation_binding_digest"], row["provider_charge_amount_usd"]) for row in website["settle"]] == [
+        (allocation, 0) for allocation in allocations]
+    retired = sorted(root.glob("research-*.unbilled-*.json"))
+    assert [json.loads(path.read_text())["status"] for path in retired if "settlement" not in path.name] == [
+        "refused_unbilled"] * 3
+    # The job's own next run asks again, under a fresh allocation, and the made call settles at its cost.
+    record = _research(tmp_path, website, invoker)
+    assert record["status"] == "researched" and len(invoker.calls) == 4 and len(website["reserve"]) == 4
+    assert website["settle"][-1]["provider_charge_amount_usd"] == 0.21
+    assert website["settle"][-1]["allocation_binding_digest"] not in allocations
+    # A restart buys nothing again.
+    assert _research(tmp_path, website, invoker) == record and len(invoker.calls) == 4 and len(website["settle"]) == 4
+
+
+@pytest.mark.parametrize("error", [_provider_error(429, code="rate_limit_exceeded", message="Rate limit reached"),
+                                   _provider_error(500, code=None, message="server error"), TimeoutError("wall clock")],
+                         ids=["429_rate_limit", "500", "timeout"])
+def test_a_provider_failure_not_known_to_bill_nothing_keeps_its_hold(tmp_path, website, error):
+    root = tmp_path / "spec" / "dishwasher-1"
+    invoker = _ProviderRefusingThenWorking(_findings(), root, error)
+    assert _research(tmp_path, website, invoker)["research"]["reason"].startswith("website_object_spec_agent_failed:")
+    assert _research(tmp_path, website, invoker)["research"]["reason"] == "website_object_spec_agent_requires_reconciliation"
+    assert len(invoker.calls) == len(website["reserve"]) == 1 and website["settle"] == []
+
+
+def test_a_stop_before_an_unbilled_refusal_is_settled_settles_it_on_the_next_run(tmp_path, website, monkeypatch):
+    root = tmp_path / "spec" / "dishwasher-1"
+    invoker = _ProviderRefusingThenWorking(_findings(), root, _provider_error(429, **NO_CREDIT))
+    settle = control.website_webapp_request
+
+    def unreachable(**_kwargs):
+        raise ValueError("website_control_unreachable")
+
+    monkeypatch.setattr(control, "website_webapp_request", unreachable)
+    assert _research(tmp_path, website, invoker)["status"] == "held"
+    (recorded,) = root.glob("research-*[0-9a-f].json")
+    assert json.loads(recorded.read_text())["status"] == "refused_unbilled"
+    monkeypatch.setattr(control, "website_webapp_request", settle)
+    assert _research(tmp_path, website, invoker)["status"] == "researched"
+    assert [row["provider_charge_amount_usd"] for row in website["settle"]] == [0, 0.21]
+    assert len(invoker.calls) == len(website["reserve"]) == 2
+
+
+def _sdk_research_invoker(error, *, answered_turns):
+    """The harness's own SDK invoker, whose run answers ``answered_turns`` turns (each a billed response with a
+    web search) and then gets ``error`` from the provider on its next turn."""
+    import asyncio
+
+    from agents.items import ModelResponse
+    from agents.usage import Usage
+    from openai.types.responses import ResponseFunctionWebSearch
+    from openai.types.responses.response_function_web_search import ActionSearch
+
+    from blueprint_pipeline.task_evaluation_supervisor.agents_sdk import (
+        OpenAIAgentsSDKConfig, OpenAIAgentsSDKInvoker)
+
+    context = SimpleNamespace(usage=Usage(requests=answered_turns, input_tokens=9000 * answered_turns,
+                                          output_tokens=500 * answered_turns, total_tokens=9500 * answered_turns))
+
+    def run(agent, inputs, *, hooks, **_kwargs):
+        async def turns():
+            for turn in range(answered_turns):
+                await hooks.on_llm_start(context, agent, "", [])
+                await hooks.on_llm_end(context, agent, ModelResponse(
+                    output=[ResponseFunctionWebSearch(id=f"ws-{turn}", status="completed", type="web_search_call",
+                                                      action=ActionSearch(type="search", query="dishwasher spec"))],
+                    usage=Usage(requests=1, input_tokens=9000, output_tokens=500, total_tokens=9500),
+                    response_id=f"resp-{turn}", request_id=f"req-{turn}"))
+            await hooks.on_llm_start(context, agent, "", [])
+            raise error
+        return asyncio.run(turns())
+
+    return OpenAIAgentsSDKInvoker(OpenAIAgentsSDKConfig(
+        model=research.MODEL, max_turns=research.MAX_TURNS, max_output_tokens=research.MAX_OUTPUT_TOKENS,
+        max_input_tokens=research.MAX_INPUT_TOKENS, max_tool_output_bytes=research.MAX_TOOL_OUTPUT_BYTES,
+        allow_live_invocation=True, tracing_disabled=True, max_inference_cost_usd=research.MAX_COST_USD),
+        run_agent=run)
+
+
+def test_a_refusal_after_a_billed_research_turn_keeps_its_hold(tmp_path, website, monkeypatch):
+    # The first turn answered (a billed response and a web search); a later turn is refused for no credit.
+    # Nothing tells what the answered turn cost, so the run is never settled at $0: it keeps its hold.
+    monkeypatch.setenv("BLUEPRINT_ALLOW_LIVE_AGENTS_SDK_OPERATORS", "true")
+    invoker = _sdk_research_invoker(_provider_error(429, **NO_CREDIT), answered_turns=1)
+    first = _research(tmp_path, website, invoker)
+    assert first["status"] == "held"
+    assert first["research"]["reason"] == "website_object_spec_agent_failed:RateLimitError"
+    assert website["settle"] == [] and len(website["reserve"]) == 1
+    (receipt,) = (tmp_path / "spec" / "dishwasher-1").glob("research-*[0-9a-f].json")
+    assert json.loads(receipt.read_text())["status"] == "submitting"
+    # The job's next run buys nothing: the held run waits for reconciliation, as any call of unknown cost.
+    again = _research(tmp_path, website, invoker)
+    assert again["research"]["reason"] == "website_object_spec_agent_requires_reconciliation"
+    assert website["settle"] == [] and len(website["reserve"]) == 1
+
+
+def test_a_refusal_on_the_first_research_turn_is_settled_at_nothing(tmp_path, website, monkeypatch):
+    monkeypatch.setenv("BLUEPRINT_ALLOW_LIVE_AGENTS_SDK_OPERATORS", "true")
+    invoker = _sdk_research_invoker(_provider_error(429, **NO_CREDIT), answered_turns=0)
+    record = _research(tmp_path, website, invoker)
+    assert record["research"]["reason"] == "website_object_spec_agent_provider_refused_unbilled:RateLimitError"
+    assert [row["provider_charge_amount_usd"] for row in website["settle"]] == [0]
+    assert len(website["reserve"]) == 1

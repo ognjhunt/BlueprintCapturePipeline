@@ -358,6 +358,9 @@ class OpenAIAgentsSDKInvoker:
         self._model_provider = model_provider
         self._run_agent = run_agent
         self._strict_context_accounting = strict_context_accounting
+        #: How many provider responses the last ``invoke`` received, counted as each arrives, so a run that fails
+        #: on a later turn still says whether an earlier turn was answered (billed). ``None``: no run was sent.
+        self.answered_calls: int | None = None
 
     def configure_reservation_audit(
         self,
@@ -382,6 +385,7 @@ class OpenAIAgentsSDKInvoker:
         spec: AgentsSDKAgentSpec,
         input_value: str | list[dict[str, Any]],
     ) -> AgentsSDKInvocationResult:
+        self.answered_calls = None
         if not self.config.allow_live_invocation:
             raise AgentsSDKInvocationBlocked("live_agents_sdk_invocation_not_authorized")
         if not env_truthy(LIVE_AGENTS_SDK_ENV):
@@ -651,6 +655,8 @@ class OpenAIAgentsSDKInvoker:
         )
         from agents.exceptions import ModelBehaviorError
 
+        invoker = self
+
         class ResponseCapture(RunHooks):
             # The SDK calls this hook before parsing structured output. Its
             # error.run_data can omit the response whose parse just failed.
@@ -666,8 +672,10 @@ class OpenAIAgentsSDKInvoker:
             async def on_llm_end(self, context, agent, response) -> None:
                 self.context_wrapper = context
                 self.raw_responses.append(response)
+                invoker.answered_calls = len(self.raw_responses)
 
         capture = ResponseCapture()
+        self.answered_calls = 0
         result = None
         try:
             result = (self._run_agent or Runner.run_sync)(
