@@ -171,7 +171,10 @@ Once the measured room is the job's final result, the handoff built on the
 unscaled one runs again by itself, once, on the listener's drain
 (`website_held_handoff_replay.measured_room`), from the delivery kept beside the
 job ledger and after the same status read as any replay (a withdrawal, a
-refilmed or closed run: nothing runs). A paid step it reaches (the job's object,
+refilmed or closed run: nothing runs), and only while the job's retained grant
+is live. A job that waits for a deployment company's request
+(`website_simulation_request`) has no room, so it never runs this way; its
+request starts it. A paid step it reaches (the job's object,
 now that the room has a scale) goes through the job's admissions and its $40
 cap as on any run; the company package is built again from the new source on its
 own pass, and the copy it replaces is retired. Any other republished result is
