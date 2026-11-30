@@ -385,13 +385,16 @@ def unscaled_room(pipeline_root: Path) -> bool:
 def measured_room(pipeline_root: Path) -> dict[str, Any] | None:
     """The fact that an unscaled room's Atlas result was replaced by one whose source pose completed; else None.
 
-    ``superseded_atlas_result``'s fact, only while the retained base scene is unscaled and the job's final result
-    holds a completed source pose: a result asked again that is still unscaled is no better room. Read-only.
+    ``superseded_atlas_result``'s fact, only while the retained base scene is unscaled, the job's final result
+    holds a completed source pose (a result asked again that is still unscaled is no better room) and the job's
+    retained grant is live (``_grant_live``: a job past its grant starts no build, as a registration recapture
+    does not). A job waiting for a company's request (``website_simulation_request``) never has one: its handoff
+    names no base scene. Read-only.
     """
     import json
 
     root = Path(pipeline_root)
-    fact = superseded_atlas_result(root) if unscaled_room(root) else None
+    fact = superseded_atlas_result(root) if unscaled_room(root) and _grant_live(root) else None
     if fact is None:
         return None
     try:
