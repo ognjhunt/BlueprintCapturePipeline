@@ -173,13 +173,43 @@ def reopenable(job, capture_root: Path) -> bool:
 
     The same reasons ``retry_failed_job`` reopens, within the job's seven days, on a capture not
     withdrawn. Past that, or for a reason only a new video clears, it is final, as before 2026-11-16.
+    So is one whose automatic reopens are spent (``atlas_preparation_job_control.reopens_spent``,
+    2026-11-24): before, a stop that repeated on the same retained inputs kept this wait for the
+    job's seven days, reopened only by deploys (move-the-lamp-2).
     """
-    from .atlas_preparation_job_control import _NEEDS_NEW_CAPTURE, _NOT_RETRYABLE
+    from .atlas_preparation_job_control import _NEEDS_NEW_CAPTURE, _NOT_RETRYABLE, reopens_spent
     from .website_atlas_preview_store import MAXIMUM_JOB_SECONDS, capture_withdrawn
     enqueued = job.get("enqueued_at_epoch")
     return (job.get("state") == "needs_input" and job.get("reason") not in _NEEDS_NEW_CAPTURE | _NOT_RETRYABLE
+            and not reopens_spent(job)
             and type(enqueued) in (int, float) and time.time() - enqueued <= MAXIMUM_JOB_SECONDS
             and not capture_withdrawn(capture_root))
+
+
+def atlas_job_ended(capture_root: Path, *, now: float | None = None) -> dict | None:
+    """The capture's own Atlas job's stop when that job ended for good, else None.
+
+    The Atlas job is the capture's one reconstruction: its scene preparation reads that job's scene and no
+    other (``website_atlas_scene_source``). A job parked on no wall that nothing reopens by itself any more
+    (``atlas_preparation_job_control.ended_for_good``: its reopens for that stop spent, or its window leaving no
+    room for one) gives no scene, so no run of the preparation can finish: each run would fail on
+    the same stop, and could buy work for a scene that cannot come (the Austin test job, 2026-11-24, was retried
+    for its whole window). The returned stop is the evidence for that ending. An operator's reopen of the Atlas
+    job (``retry_failed_job``) makes this None again, and the preparation goes on.
+    """
+    from .atlas_preparation_job_control import automatic_reopens, ended_for_good
+    from .website_atlas_preview_store import JOB_FILE, read_job
+    path = Path(capture_root) / "pipeline" / "atlas" / JOB_FILE
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        job = read_job(path)
+    except (OSError, ValueError):
+        return None
+    if not ended_for_good(job, now=time.time() if now is None else now):
+        return None
+    return {"state": job["state"], "reason": job["reason"], "revision": job.get("revision"),
+            "automatic_reopens": automatic_reopens(job)}
 
 
 def _final(job, capture_root: Path, *, waited_on_processing: bool = False) -> bool:

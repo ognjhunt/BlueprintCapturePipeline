@@ -19,14 +19,19 @@ Codes, each ``scene_estimate:<kind>``:
 - ``review_citations_dropped``: the scene review cited frames that could not be inputs; those
   citations were left out.
 - ``surrounding_views_dropped``: surrounding views were left out to keep the frame budget.
-- ``task_views_left_out``: views of the task area too blurred or not connected were left out.
+- ``task_views_left_out``: views of the task area too blurred, not connected, or past the frame budget
+  were left out.
 - ``surroundings_not_connected``: no surrounding view connected; only the task area's views were used.
+- ``surroundings_past_frame_budget``: surrounding views connected, but none fitted the frame budget; only
+  the task area's views were used.
 - ``task_object_guessed``: the analysis of the video could not tell which object the robot moves;
   the job went on with its best supported candidate, which the site may correct.
 - ``target_role_kept``: the analysis could not decide a target's part in the task; it kept the
   role the analysis gave it.
-- ``destination_guessed``: the job's sentence named no place to put the object; the destination
-  is the harness's choice on the support (``website_destination_area``).
+- ``destination_guessed``: where the goal is set is Blueprint's choice, not a place the site's sentence
+  named: on the destination the sentence names (and, where that surface was a best guess among several,
+  which one), or, where it named none, on the surface the object starts on (``website_destination_area``;
+  the company's page says which, ``website_packet_facts.destination_guessed_words``).
 - ``destination_near_start``: the support left no spot at least the object's longest side away
   from its start; the destination is nearer than that.
 - ``registration_ambiguous``: the object's observed shape fitted the scene almost as well in a second
@@ -45,6 +50,15 @@ Codes, each ``scene_estimate:<kind>``:
 - ``destination_overhang``: no surface holds the object's whole footprint at its destination; it is
   set down with its centre and at least half its footprint over the surface, the rest over the
   edge (``website_destination_overhang``).
+- ``destination_box_meets_room``: wherever the object would rest on its destination with its centre and
+  half its footprint over the surface, its estimated box, which takes in all of it, reached into other
+  geometry of the room; it is placed at the nearest such spot all the same (``website_destination_overhang``).
+- ``further_object_left_in_scan``: a further object of a several-object job was kept in the scan and not composed
+  (it needs the paid generated model, or it could not be placed, authored or checked); it stays in the scan as
+  filmed, and its reason is on the preparation's ``further_objects`` record (``website_further_objects``).
+- ``further_object_removed_not_built``: a further object was taken out of the scan before it was made, to be
+  built as its own object, and then could not be built: it is in neither the scan nor the simulation; its reason
+  is on the same record (``removed_not_built``).
 
 Pure apart from reading the retained JSON records named. Records written before these estimates
 existed carry none of their fields and give no code.
@@ -68,12 +82,15 @@ TASK_OBJECT_GUESSED, TARGET_ROLE_KEPT = "scene_estimate:task_object_guessed", "s
 TASK_REVIEW_ESTIMATED = "scene_estimate:task_review_estimated"
 DESTINATION_GUESSED, DESTINATION_NEAR_START = "scene_estimate:destination_guessed", "scene_estimate:destination_near_start"
 REGISTRATION_AMBIGUOUS = "scene_estimate:registration_ambiguous"
-#: A view of the task area that was too blurred or that no overlap path reached was left out
-#: (``atlas_video_inputs``).
+#: A view of the task area that was too blurred, that no overlap path reached, or whose path did not fit
+#: the frame budget was left out (``atlas_video_inputs``).
 TASK_VIEWS_DROPPED = "scene_estimate:task_views_left_out"
 #: No surrounding view connected: only the task area was filmed connectedly; the room around it is
 #: generated from that footage.
 SURROUNDINGS_GENERATED = "scene_estimate:surroundings_not_connected"
+#: Surrounding views connected, but none fitted the frame budget beside the task area's (2026-11-24): the room
+#: around it is generated from the task area's footage, as when none connected.
+SURROUNDINGS_PAST_BUDGET = "scene_estimate:surroundings_past_frame_budget"
 #: The registration's own residual near the task, above ``PLACEMENT_UNCERTAINTY_FLOOR_M``: where the
 #: object sits in the room is known only to within that (7.2 cm on capture-447ae4f4).
 PLACEMENT_UNCERTAINTY = "scene_estimate:placement_uncertainty"
@@ -98,6 +115,13 @@ OBJECT_SIZE_DISAGREES_WITH_PUBLISHED = "scene_estimate:object_size_disagrees_wit
 #: The object's footprint is larger than the supported part of its destination surface: set down with its centre
 #: over it, part of its footprint over the edge (``website_destination_overhang``).
 DESTINATION_OVERHANG = "scene_estimate:destination_overhang"
+#: Wherever the object would rest on its destination surface, its estimated box reached into other geometry of the
+#: room (job move-the-lamp-2: the wall behind a glass shelf); it is placed at the nearest such spot, flagged.
+DESTINATION_BOX_MEETS_ROOM = "scene_estimate:destination_box_meets_room"
+#: A further object of the job stays in the scan as filmed (``website_further_objects.LEFT_IN_SCAN``).
+FURTHER_OBJECT_LEFT_IN_SCAN = "scene_estimate:further_object_left_in_scan"
+#: A further object taken out of the scan to be built, then not built (``website_further_objects.REMOVED_NOT_BUILT``).
+FURTHER_OBJECT_REMOVED_NOT_BUILT = "scene_estimate:further_object_removed_not_built"
 #: No catalog robot fits the job on paper (``website_robot_fit_precheck``): a note on the job, never a stop.
 #: Carried as ``scene_estimate:robot_fit_none:<cause>``, the cause that refused the most candidates.
 ROBOT_FIT_NONE = "scene_estimate:robot_fit_none"
@@ -110,8 +134,10 @@ PLACEMENT_UNCERTAINTY_FLOOR_M = 0.05
 CODES = frozenset({LEVEL, APPEARANCE, FLOOR, COLLIDER, CITATIONS, SURROUNDING, TASK_OBJECT_GUESSED,
                    TARGET_ROLE_KEPT, TASK_REVIEW_ESTIMATED, DESTINATION_GUESSED, DESTINATION_NEAR_START,
                    REGISTRATION_AMBIGUOUS, PLACEMENT_UNCERTAINTY, SUPPORT_HEIGHT, SUPPORT_GUESSED,
-                   TASK_VIEWS_DROPPED, SURROUNDINGS_GENERATED, DESTINATION_SURFACE_ESTIMATED,
-                   OBJECT_SIZE_FROM_ITS_POINTS, OBJECT_SIZE_DISAGREES_WITH_PUBLISHED, DESTINATION_OVERHANG})
+                   TASK_VIEWS_DROPPED, SURROUNDINGS_GENERATED, SURROUNDINGS_PAST_BUDGET,
+                   DESTINATION_SURFACE_ESTIMATED,
+                   OBJECT_SIZE_FROM_ITS_POINTS, OBJECT_SIZE_DISAGREES_WITH_PUBLISHED, DESTINATION_OVERHANG,
+                   DESTINATION_BOX_MEETS_ROOM, FURTHER_OBJECT_LEFT_IN_SCAN, FURTHER_OBJECT_REMOVED_NOT_BUILT})
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:
@@ -130,7 +156,7 @@ def scene_estimates(*, levelling: Mapping[str, Any], registration: Mapping[str, 
               if isinstance(levelling.get(key), Mapping)}
     if floors:
         rows.append({"code": FLOOR, "source": "levelling", "evidence": floors})
-    for key in ("registration_estimate", "support_estimate"):
+    for key in ("registration_estimate", "support_estimate", "depth_filter_estimate"):
         if isinstance(registration.get(key), Mapping):
             rows.append({"code": COLLIDER, "source": "mesh_registration", "evidence": dict(registration[key])})
     estimated = _mapping(review).get("estimated_aspects")
@@ -140,17 +166,20 @@ def scene_estimates(*, levelling: Mapping[str, Any], registration: Mapping[str, 
     dropped = _mapping(review).get("automation_citations_dropped")
     if isinstance(dropped, list) and dropped:
         rows.append({"code": CITATIONS, "source": "scene_review", "evidence": {"frame_ids": list(dropped)}})
-    from .atlas_video_inputs import (OVER_FRAME_BUDGET, SURROUNDINGS_NOT_CONNECTED, TASK_AREA_BELOW_QUALITY,
-                                     TASK_AREA_UNCONNECTED)
+    from .atlas_video_inputs import (OVER_FRAME_BUDGET, SURROUNDINGS_NOT_CONNECTED, SURROUNDINGS_PAST_FRAME_BUDGET,
+                                     TASK_AREA_BELOW_QUALITY, TASK_AREA_OVER_FRAME_BUDGET, TASK_AREA_UNCONNECTED)
     diagnostics = [row for row in _mapping(selection).get("diagnostics") or [] if isinstance(row, Mapping)]
     for code, decisions in ((SURROUNDING, {OVER_FRAME_BUDGET}),
-                            (TASK_VIEWS_DROPPED, {TASK_AREA_UNCONNECTED, TASK_AREA_BELOW_QUALITY})):
+                            (TASK_VIEWS_DROPPED, {TASK_AREA_UNCONNECTED, TASK_AREA_BELOW_QUALITY,
+                                                  TASK_AREA_OVER_FRAME_BUDGET})):
         left_out = [row.get("frame_id") for row in diagnostics if row.get("decision") in decisions]
         if left_out:
             rows.append({"code": code, "source": "view_selection", "evidence": {"frame_ids": left_out}})
     for row in diagnostics:
-        if row.get("decision") == SURROUNDINGS_NOT_CONNECTED:
-            rows.append({"code": SURROUNDINGS_GENERATED, "source": "view_selection",
+        generated = {SURROUNDINGS_NOT_CONNECTED: SURROUNDINGS_GENERATED,
+                     SURROUNDINGS_PAST_FRAME_BUDGET: SURROUNDINGS_PAST_BUDGET}.get(row.get("decision"))
+        if generated is not None:
+            rows.append({"code": generated, "source": "view_selection",
                          "evidence": {"frame_ids": list(row.get("frame_ids") or [])}})
     return rows
 
@@ -227,8 +256,12 @@ def preparation_record_flags(value: Mapping[str, Any]) -> set[str]:
         flags.append(DESTINATION_SURFACE_ESTIMATED)
     extent = _mapping(value.get("subject_extent"))
     flags += [code for code in (extent.get("flag"), _mapping(extent.get("published_cross_check")).get("flag"),
-                                _mapping(value.get("destination_overhang")).get("flag"))
-              if code in (OBJECT_SIZE_FROM_ITS_POINTS, OBJECT_SIZE_DISAGREES_WITH_PUBLISHED, DESTINATION_OVERHANG)]
+                                _mapping(value.get("destination_overhang")).get("flag"),
+                                _mapping(value.get("destination_box_meets_room")).get("flag"))
+              if code in (OBJECT_SIZE_FROM_ITS_POINTS, OBJECT_SIZE_DISAGREES_WITH_PUBLISHED, DESTINATION_OVERHANG,
+                          DESTINATION_BOX_MEETS_ROOM)]
+    flags += [code for code in _mapping(value.get("further_objects")).get("flags") or []
+              if code in (FURTHER_OBJECT_LEFT_IN_SCAN, FURTHER_OBJECT_REMOVED_NOT_BUILT)]
     return {code for code in flags if code in CODES} | (box_fit & TASK_OBJECT_BOX_FIT_FLAGS)
 
 

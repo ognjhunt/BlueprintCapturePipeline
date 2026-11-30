@@ -671,13 +671,12 @@ def _reference_reasons(
 # --- captures -------------------------------------------------------------------------------------
 
 
-def _terminal_proven(capture_root: Path, *, status: str, ledger: Mapping[str, Any], scene_id: str,
-                     capture_id: str) -> bool:
+def _terminal_documents(status: str, *, ledger: Mapping[str, Any], commit: Any, receipt: Any, scene_id: str,
+                        capture_id: str) -> bool:
+    """The output commit (``completed``) or terminal receipt (an authority ending) that proves a ledger final."""
     if status == "completed":
-        state, commit, _ = _load_json(capture_root / LISTENER_FILES["output_commit"])
         return (
-            state == "ok"
-            and commit is not None
+            isinstance(commit, Mapping)
             and commit.get("schema_version") == LISTENER_SCHEMAS["output_commit"]
             and commit.get("status") == "committed"
             and commit.get("scene_id") == scene_id
@@ -685,11 +684,10 @@ def _terminal_proven(capture_root: Path, *, status: str, ledger: Mapping[str, An
             and isinstance(commit.get("result_sha256"), str)
             and bool(commit["result_sha256"].strip())
         )
-    state, receipt, _ = _load_json(capture_root / LISTENER_FILES["terminal_receipt"])
     ended_by = ledger.get("terminal_payload_sha256")
     return (
-        state == "ok"
-        and receipt is not None
+        status == TERMINAL_AUTHORITY_STATUS
+        and isinstance(receipt, Mapping)
         and receipt.get("schema_version") == LISTENER_SCHEMAS["terminal_receipt"]
         and receipt.get("status") == "authority_ended"
         and receipt.get("receipt_digest") == canonical_digest(receipt, digest_field="receipt_digest")
@@ -699,6 +697,14 @@ def _terminal_proven(capture_root: Path, *, status: str, ledger: Mapping[str, An
         and bool(ended_by)
         and receipt.get("payload_sha256") == ended_by
     )
+
+
+def _terminal_proven(capture_root: Path, *, status: str, ledger: Mapping[str, Any], scene_id: str,
+                     capture_id: str) -> bool:
+    name = LISTENER_FILES["output_commit" if status == "completed" else "terminal_receipt"]
+    state, document, _ = _load_json(capture_root / name)
+    return state == "ok" and _terminal_documents(status, ledger=ledger, commit=document, receipt=document,
+                                                 scene_id=scene_id, capture_id=capture_id)
 
 
 def _acknowledgement(capture_root: Path, *, status: str, ledger: Mapping[str, Any], now: float,
@@ -846,6 +852,37 @@ def internal_test_job(capture_root: Path) -> bool:
     return True
 
 
+#: A capture whose preparation waits for a company to ask for its simulation (``website_simulation_request``).
+AWAITING_SIMULATION_REQUEST_REASON = "awaiting_simulation_request"
+
+
+def waiting_for_simulation_request(capture_root: Path, *, test_job: bool, now: float) -> bool:
+    """Keep a capture that waits for a request for its simulation: the request can start the build only while
+    its folder exists (the replay reads the kept handoff and its bytes there).
+
+    A site's job is kept while it is listed for companies (``shared_with_companies``): only a company that sees
+    it can ask. Blueprint's own internal test job is kept while its scene grant is live (at most seven days from
+    upload), the window an operator has to ask; after it the test job retires as any finished one does. Kept
+    regardless of ``keep_shared_workspaces``, so an operator's own retirement plan never removes one either.
+    """
+
+    from .website_simulation_request import awaiting
+
+    root = Path(capture_root)
+    if not awaiting(root):
+        return False
+    if not test_job:
+        return shared_with_companies(root)
+    state, grant, _ = _load_json(root / "pipeline" / "website_scene_sponsorship.json")
+    if state == "absent":
+        return False
+    if state != "ok" or grant is None:
+        return True  # nothing is retired on doubt
+    ends = [value for value in (grant.get("expires_at_epoch"), grant.get("valid_until"))
+            if isinstance(value, (int, float)) and not isinstance(value, bool)]
+    return bool(ends) and max(ends) > now
+
+
 def _is_website_capture(capture_root: Path) -> bool:
     """The lane the listener gave this capture: ``is_website_capture_manifest`` on its raw manifest."""
 
@@ -868,6 +905,22 @@ class _Evaluation:
     allocated_bytes: int
 
 
+#: A workspace that holds a withdrawal tombstone is never retired: the withdrawal pass finds a withdrawal only
+#: by ``<site>/website_withdrawal/tombstone.json`` (``website_capture_withdrawal_automatic.discover_withdrawals``),
+#: and retiring the workspace would archive the withdrawn site's data with its tombstone and hide it from the pass.
+WITHDRAWAL_TOMBSTONE_REASON = "withdrawal_tombstone_present"
+
+
+def _withdrawal_tombstone_present(scene: Path) -> bool:
+    """True when anything stands at the tombstone's path (valid or not, file or link), or it cannot be checked."""
+
+    journal = scene / "website_withdrawal"
+    try:
+        return journal.is_symlink() or os.path.lexists(journal / "tombstone.json")
+    except OSError:
+        return True
+
+
 def _evaluate(*, context: RetentionContext, bucket: str, scene_id: str, scene: Path, now: float,
               index: ReferenceIndex | None, process_checker: Callable[[Path], bool]) -> _Evaluation:
     """Checks 1-8. They read local state only and never touch the workspace."""
@@ -877,6 +930,8 @@ def _evaluate(*, context: RetentionContext, bucket: str, scene_id: str, scene: P
     # A pin or queue message already forbids deletion. Avoid walking and statting
     # a multi-gigabyte tree on every GC tick while either cheap hold remains.
     early: list[str] = []
+    if _withdrawal_tombstone_present(scene):
+        early.append(WITHDRAWAL_TOMBSTONE_REASON)
     if _pinned_workspace(scene, live_pinned_paths(context.pins_root, now=lambda: now)):
         early.append("pinned")
     try:
@@ -916,6 +971,8 @@ def _evaluate(*, context: RetentionContext, bucket: str, scene_id: str, scene: P
         if (context.keep_shared_workspaces and not test_job
                 and shared_with_companies(scene / "captures" / capture_id)):
             reasons.append(f"shared_with_companies:{capture_id}")
+        if waiting_for_simulation_request(scene / "captures" / capture_id, test_job=test_job, now=now):
+            reasons.append(f"{AWAITING_SIMULATION_REQUEST_REASON}:{capture_id}")
     idle_seconds = now - walk.newest_mtime
     if idle_seconds < context.minimum_idle_seconds:
         reasons.append("recently_active")
@@ -1713,6 +1770,39 @@ def retired_capture_status(*, storage_root: Path, bucket: str, scene_id: str,
             "retired_at_epoch": receipt.get("retired_at_epoch")}
 
 
+def retired_capture_ended(*, storage_root: Path, bucket: str, scene_id: str, capture_id: str) -> bool:
+    """Whether the scene's retirement receipt, valid as ``apply_scene_workspace_retirement`` writes it, proves this
+    capture ended for good: its record's ledger names the capture and is terminal, with the output commit or
+    terminal receipt that proved it before the workspace was retired (``_capture``).
+
+    Retirement needs every capture of the scene ended and nothing referring to it (an open scene intent or
+    attempt, a queue, a pin, a process), so nothing of the capture runs again unless a new delivery stages it
+    anew or a restore brings it back, and a restore takes the receipt's name away. False for no receipt, one that
+    records another capture, and one that does not verify: a file found by its name alone proves nothing.
+    """
+
+    try:
+        retired = retired_capture_status(storage_root=storage_root, bucket=bucket, scene_id=scene_id,
+                                         capture_id=capture_id)
+    except WebsiteSceneWorkspaceRetentionError:
+        return False
+    if retired is None:
+        return False
+    state, receipt, _ = _load_json(Path(retired["receipt"]))
+    if (state != "ok" or receipt is None
+            or receipt.get("receipt_digest") != canonical_digest(receipt, digest_field="receipt_digest")
+            or not isinstance(receipt.get("captures"), list)):
+        return False
+    record = next((row for row in receipt["captures"]
+                   if isinstance(row, Mapping) and row.get("capture_id") == capture_id), None)
+    ledger = record.get("ledger") if isinstance(record, Mapping) else None
+    if (not isinstance(ledger, Mapping) or ledger.get("scene_id") != scene_id
+            or ledger.get("capture_id") != capture_id or ledger.get("status") not in TERMINAL_DISPOSITIONS):
+        return False
+    return _terminal_documents(ledger["status"], ledger=ledger, commit=record.get("output_commit"),
+                               receipt=record.get("terminal_receipt"), scene_id=scene_id, capture_id=capture_id)
+
+
 # --- command line ---------------------------------------------------------------------------------
 
 
@@ -1893,6 +1983,7 @@ __all__ = [
     "plan_scene_workspace_retirement",
     "receipt_path",
     "restore_scene_workspace",
+    "retired_capture_ended",
     "retired_capture_status",
     "scene_path",
     "scene_queue_roots",

@@ -7,6 +7,7 @@ small record the website renders; these are the export's checks, carried over.
 
 # Covers (for impacted-test selection):
 #   src/blueprint_pipeline/website_packet_facts.py
+#   src/blueprint_pipeline/atlas_automation_plan.py
 #   src/blueprint_pipeline/website_job_estimates.py
 #   src/blueprint_pipeline/website_preparation_status.py
 
@@ -35,6 +36,32 @@ def test_an_estimate_a_company_cannot_act_on_is_left_out_and_never_described_as_
     texts = " ".join(_texts(estimated))
     assert "citation" not in texts and "not yet described" not in texts and "scene review" not in texts
 
+
+
+def test_a_scene_whose_gap_views_were_not_admitted_says_they_were_not_filled_in_and_never_that_they_were_generated() -> None:
+    """Live test job move-the-lamp-2 (2026-11-24): its generated gap views were refused, so nothing fills the room
+    the video did not show. The company's page says what its package README says, and no line says generated."""
+    from blueprint_pipeline.atlas_automation_plan import SCENE_COMPLETION_NOT_ADMITTED
+    from blueprint_pipeline.website_company_simulation import NOT_FILLED_IN
+
+    rows = [{"code": "scene_estimate:surroundings_not_connected"},
+            {"code": "scene_estimate:surroundings_past_frame_budget"}]
+    floored = {"scene_estimates": rows, "scene_completion": {
+        "generated_geometry_rejected": SCENE_COMPLETION_NOT_ADMITTED,
+        "not_admitted_reason": "atlas_completion_visual_review_required"}}
+    estimated = _texts(facts.measured_and_estimated(LAMP, floored, None)[1])
+    assert facts.ESTIMATE_SENTENCES[SCENE_COMPLETION_NOT_ADMITTED] == NOT_FILLED_IN
+    assert NOT_FILLED_IN in estimated
+    for code, sentence in facts.NOT_FILLED_IN_SENTENCES.items():
+        assert sentence in estimated and facts.ESTIMATE_SENTENCES[code] not in estimated
+    assert not any("generated" in text for text in estimated)
+    # A scene whose completion was admitted keeps the generated wording and says nothing of gaps left unfilled.
+    plain = _texts(facts.measured_and_estimated(LAMP, {"scene_estimates": rows}, None)[1])
+    assert NOT_FILLED_IN not in plain
+    assert all(facts.ESTIMATE_SENTENCES[row["code"]] in plain for row in rows)
+    # Any other record under the same key says nothing.
+    other = _texts(facts.measured_and_estimated(LAMP, {"scene_completion": {"status": "completed"}}, None)[1])
+    assert NOT_FILLED_IN not in other
 
 #: A preparation as test job 4's was (a table lamp to a glass wall shelf, 2026-11-18): every estimate it records.
 LAMP = {"subject": {"description": "table lamp", "aabb_min_xyz": [0.078, -0.3697, 0.539],
@@ -205,3 +232,127 @@ def test_no_price_and_none_of_blueprints_spend_reaches_the_record(tmp_path) -> N
     root = _job(tmp_path, preparation={**LAMP, "reserved_cost_usd": 37.25, "budget_note": "Scene budget $40"})
     value = facts.read_packet_facts(capture_root=root, task_context_digest=CONTEXT)
     assert value is not None and not price_findings(json.dumps(value))
+
+
+def _room_package_job(tmp_path, *, bound=True, cause="other_geometry_in_its_box_wherever_it_would_rest"):
+    """A room package shipped on compile's own stop, as the scene handoff leaves it: its sealed record names the
+    preparation compile wrote beside it by digest, and its handoff names no preparation."""
+    from blueprint_pipeline.common import write_json
+    from blueprint_pipeline.decision_evidence_contracts import canonical_digest
+    root = _job(tmp_path, preparation={**LAMP, "blockers": ["task_destination_surface_contact_required"],
+                                       "destination_unheld": {"status": "no_spot_holds_it", "cause": cause}})
+    work = root / "pipeline" / "website_scene_preparation"
+    prepared = json.loads((work / "preparation.json").read_text())
+    record = {"schema_version": "blueprint.room_package_inputs.v1", "task_context_digest": CONTEXT,
+              "not_prepared": [{"piece": "destination", "code": "task_destination_surface_contact_required"}],
+              **({"preparation_digest": prepared["digest"]} if bound else {})}
+    record["inputs_digest"] = canonical_digest(record, digest_field="inputs_digest")
+    write_json(work / "room_package" / "half" / "room_package_inputs.v1.json", record)
+    handoff = {key: value for key, value in json.loads((work / "handoff.json").read_text()).items()
+               if key not in {"preparation_path", "preparation_digest", "robot_fit_table", "digest"}}
+    handoff.update(status="room_package_written", room_package={
+        "path": str(work / "room_package" / "half" / "room_package_inputs.v1.json"), "inputs_digest": record["inputs_digest"]})
+    handoff["digest"] = canonical_digest(handoff, digest_field="digest")
+    write_json(work / "handoff.json", handoff)
+    return root
+
+
+def test_a_room_package_in_a_corrections_workspace_reads_the_preparation_beside_it(tmp_path):
+    """Codex, #3735: after a site's correction, compile writes the preparation and the room package under
+    ``website_scene_preparation/revisions/<digest>/`` while ``handoff.json`` stays at the top. The preparation the
+    room package names is read from the room package's own workspace, not from beside the handoff."""
+    import shutil
+
+    from blueprint_pipeline.common import write_json
+    from blueprint_pipeline.decision_evidence_contracts import canonical_digest
+    root = _room_package_job(tmp_path)
+    work = root / "pipeline" / "website_scene_preparation"
+    revision = work / "revisions" / ("e" * 64)
+    revision.mkdir(parents=True)
+    shutil.move(str(work / "preparation.json"), revision / "preparation.json")
+    shutil.move(str(work / "room_package"), revision / "room_package")
+    # An older preparation left beside the handoff must not be the one read.
+    stale = json.loads((revision / "preparation.json").read_text())
+    stale["subject"]["description"] = "an older lamp"
+    stale["digest"] = canonical_digest(stale, digest_field="digest")
+    write_json(work / "preparation.json", stale)
+    handoff = json.loads((work / "handoff.json").read_text())
+    handoff["room_package"]["path"] = str(revision / "room_package" / "half" / "room_package_inputs.v1.json")
+    handoff["digest"] = canonical_digest(handoff, digest_field="digest")
+    write_json(work / "handoff.json", handoff)
+    value = facts.read_packet_facts(capture_root=root, task_context_digest=CONTEXT)
+    assert value is not None and {"text": "Object: table lamp.", "answers": None} in value["object"]
+
+
+def test_a_room_package_shipped_on_compiles_stop_shows_the_objects_estimates_and_why_it_was_not_placed(tmp_path):
+    """Job move-the-lamp-2 (24 Nov): the room package's handoff names no preparation, so the company's page read
+    "Nothing about the object is measured or estimated yet." under "add a stand-in of your own, sized from the facts
+    about the object below", though compile had estimated the lamp. The preparation the room package's record names
+    by digest is read instead, and says why the lamp was not placed."""
+    from blueprint_pipeline import website_destination_unheld as unheld
+    root = _room_package_job(tmp_path)
+    value = facts.read_packet_facts(capture_root=root, task_context_digest=CONTEXT)
+    assert value is not None and {"text": "Object: table lamp.", "answers": None} in value["object"]
+    assert any(row["text"].startswith("Sizes that matter for holding it") for row in value["object"])
+    assert unheld.sentence(unheld.IN_THE_WAY, "the surface it goes to") in _texts(value["estimated"])
+    assert ("Blueprint could not place the job's object on the surface it goes to: at every spot it tried with the "
+            "object's centre at least 5 cm inside the surface's edges and at least half of the object over the surface, "
+            "the object's estimated box, which takes in the whole object and not only its base, reached into another "
+            "surface of the room.") in _texts(value["estimated"])
+    assert facts.read_packet_facts(capture_root=root, task_context_digest="sha256:" + "d" * 64) is None
+    # A record that names no preparation, or another one: nothing is shown, as before.
+    assert facts.read_packet_facts(capture_root=_room_package_job(tmp_path / "unbound", bound=False),
+                                   task_context_digest=CONTEXT) is None
+    work = root / "pipeline" / "website_scene_preparation"
+    prepared = json.loads((work / "preparation.json").read_text())
+    from blueprint_pipeline.decision_evidence_contracts import canonical_digest
+    prepared["subject"]["description"] = "another lamp"
+    prepared["digest"] = canonical_digest(prepared, digest_field="digest")
+    (work / "preparation.json").write_text(json.dumps(prepared))
+    assert facts.read_packet_facts(capture_root=root, task_context_digest=CONTEXT) is None
+
+
+def test_an_unknown_cause_says_nothing_about_why_and_the_words_keep_the_scorers_radius():
+    from blueprint_pipeline import website_destination_unheld as unheld
+    from blueprint_pipeline.website_surface_target_admission import WEBSITE_TARGET_TOLERANCE_M
+    assert unheld.CENTRE_INSIDE_M == WEBSITE_TARGET_TOLERANCE_M
+    assert all(unheld.sentence(cause, "x") for cause in unheld.CAUSES)
+    assert unheld.sentence("a builder's own words", "x") is None and unheld.sentence(None, "x") is None
+    texts = _texts(facts.measured_and_estimated({**LAMP, "destination_unheld": {"cause": "free text"}}, None, None)[1])
+    assert not any("could not place" in text for text in texts)
+
+
+def _choice(basis: str, **extra):
+    return {"schema_version": "website_destination_choice.v1", "basis": basis,
+            "flags": ["scene_estimate:destination_guessed"], **extra}
+
+
+def test_a_goal_set_on_the_destination_the_site_named_never_says_it_named_no_place() -> None:
+    """Job move-the-lamp-2 names the glass shelf on the wall; only the spot on it where the goal is set was
+    Blueprint's (``grounded_centre``, its replayed preparation on 25 Nov). The page said "The site's sentence named
+    no place to put the object", which was false there; it says that only where the sentence named nowhere (the
+    harness's farthest spot on the surface the object starts on, ``no_destination_beyond_start_support``)."""
+    named_none = facts.ESTIMATE_SENTENCES["scene_estimate:destination_guessed"]
+    spot, surface = facts.DESTINATION_NAMED_SENTENCES["spot"], facts.DESTINATION_NAMED_SENTENCES["surface"]
+    cases = [
+        # The lamp: the destination it names, the goal at the grounded centre of the estimated shelf.
+        ({"destination_choice": _choice("grounded_centre")}, spot),
+        # The surface itself a best guess among several in the video: which one, and where on it.
+        ({"destination_choice": _choice("grounded_centre", surface_guess="best_supported_guess")}, surface),
+        # Named, but the grounded place lay under the object's start: moved to the farthest spot, still named.
+        ({"destination_choice": _choice("start_surface_farthest_spot"),
+          "destination_relocation": {"reason": "grounded_destination_centre_overlapped_start"}}, spot),
+        # Named nowhere: the harness's spot on the surface it starts on, as the page always said.
+        ({"destination_choice": _choice("start_surface_farthest_spot"),
+          "destination_relocation": {"reason": "no_destination_beyond_start_support"}}, named_none),
+        # No record says which: the sentence as before.
+        ({"destination_choice": _choice("start_surface_farthest_spot")}, named_none),
+    ]
+    for record, said in cases:
+        texts = _texts(facts.measured_and_estimated({**LAMP, **record}, None, None)[1])
+        assert said in texts, record
+        assert not ({named_none, spot, surface} - {said}) & set(texts), record
+    # A site's picked place, or the place its sentence named, is no guess and says none of these.
+    texts = _texts(facts.measured_and_estimated({**LAMP, "destination_choice": {"basis": "named_region", "flags": []}},
+                                                None, None)[1])
+    assert not {named_none, spot, surface} & set(texts)

@@ -504,8 +504,10 @@ def shipped_code(code: str) -> str:
 
 
 def blocker_code(error: BaseException) -> str:
-    """The code a raised failure is recorded under: its own, or ``DEFECT`` with its type."""
-    return f"{DEFECT}:{type(error).__name__}" if defect(error) else str(error)
+    """The code a raised failure is recorded under: its own, or ``DEFECT`` with its type. A wall by its type (a
+    refused paid admission: the account's month, a budget) is recorded under its own words, never as a defect."""
+    from .hard_stops import wall_kind
+    return f"{DEFECT}:{type(error).__name__}" if defect(error) and wall_kind(error) is None else str(error)
 
 
 def first_retry_cycle_spent(capture_root: Path, now: float) -> bool:
@@ -657,7 +659,8 @@ def write_room_package(*, task_context: Mapping[str, Any], base_scene: Mapping[s
                        source_geometry: Mapping[str, Any], removal: Mapping[str, Any], output_root: Path,
                        task_profile: str | None, task_masks: Mapping[str, Any] | None = None,
                        objects_in_scan: bool = False, flags: Sequence[str] = (), taken_out: int = 0,
-                       not_prepared: Sequence[Mapping[str, str]] = ()) -> dict[str, Any]:
+                       not_prepared: Sequence[Mapping[str, str]] = (),
+                       preparation_digest: str | None = None) -> dict[str, Any]:
     """The room package's half (``scene-package/``: the room's collision and look, the plan) and its sealed record.
 
     CPU only, buys nothing. A navigation job (``task_masks`` given) whose reading names exactly one goal mask gets
@@ -666,7 +669,9 @@ def write_room_package(*, task_context: Mapping[str, Any], base_scene: Mapping[s
     ``GOAL_DWELL_SECONDS``", both numbers assumed. Any other job ships no rule of Blueprint's: the record says so,
     and the site's words stay on the job's page, the one place they are shown redacted. The job's objects are counted, never placed: taken out of the scan by the
     clean plate, or part of it on a geometry-only route; ``taken_out`` counts those the Atlas job's planner took out
-    when the clean plate removed none (``planner_removals_applied``).
+    when the clean plate removed none (``planner_removals_applied``). ``preparation_digest``: the preparation compile
+    wrote beside it when the room ships for compile's own stops; the company's job page reads the object's estimates
+    from it (``website_packet_facts``), as it does from the one a prepared scene's handoff names.
     """
     import shutil
 
@@ -730,7 +735,8 @@ def write_room_package(*, task_context: Mapping[str, Any], base_scene: Mapping[s
     plan["plan_digest"] = canonical_digest(plan, digest_field="plan_digest")
     placements(plan)
     write_json(packet / PLAN_FILENAME, plan)
-    removed = [row for row in removal.get("entries") or [] if row.get("task_effect") == "manipulated"]
+    from .website_build_plan import BUILT_EXTRA  # a further object taken out with the job's, to be built on its own
+    removed = [row for row in removal.get("entries") or [] if row.get("task_effect") in ("manipulated", BUILT_EXTRA)]
     count, objects_in_scan = (len(removed), objects_in_scan) if removed else (taken_out, False)
     record = {"schema_version": "blueprint.room_package_inputs.v1",
               "task_context_digest": task_context["context_digest"], "task_kind": task_kind,
@@ -740,6 +746,7 @@ def write_room_package(*, task_context: Mapping[str, Any], base_scene: Mapping[s
                               else "taken_out_of_room_scan"} if count else None,
               **({"flags": list(flags)} if flags else {}),
               **({"not_prepared": [dict(row) for row in not_prepared]} if not_prepared else {}),
+              **({"preparation_digest": preparation_digest} if preparation_digest else {}),
               PROBE_FIELD: PROBE_NOT_QUEUED,
               "robot_included": False, "simulator_run": False, "plan_digest": plan["plan_digest"],
               "inputs_digest": ""}
@@ -829,17 +836,23 @@ def _prepare_website_scene_handoff(*, descriptor: Mapping[str, Any], clean_plate
 
     def room_package(profile: str | None, masks: Mapping[str, Any] | None = None,
                      flags: Sequence[str] = (), taken_out: int = 0,
-                     not_prepared: Sequence[str] = ()) -> dict[str, Any]:
+                     not_prepared: Sequence[str] = (), causes: Mapping[str, str] | None = None,
+                     preparation_digest: str | None = None) -> dict[str, Any]:
         # Not held: the room package goes to the company builder (``write_room_package``); no object is built.
-        # ``not_prepared``: the blockers it ships for, each with the piece of the job it leaves out (``piece_of``).
+        # ``not_prepared``: the blockers it ships for, each with the piece of the job it leaves out (``piece_of``),
+        # and ``causes``' typed cause for its code where compile recorded one.
         result.pop("rule_withheld", None)
+        # A paid further object's reservation (stage 6) is settled: no further object ships in a room package.
+        from .website_further_artisan import close_all
+        close_all(capture_root, task_context=context)
         flags = package_flags(flags)
         geometry = atlas.get("source_geometry") or {}  # none for a room whose scale was not measured
         record = write_room_package(task_context=context, base_scene=base, source_geometry=atlas["source_geometry"],
                                     removal=removal, output_root=root / "room_package", task_profile=profile,
                                     task_masks=masks, objects_in_scan=geometry_only or in_scan, flags=flags,
-                                    taken_out=taken_out, not_prepared=[
-                                        {"piece": piece_of(code), "code": code}
+                                    taken_out=taken_out, preparation_digest=preparation_digest, not_prepared=[
+                                        {"piece": piece_of(code), "code": code,
+                                         **({"cause": causes[code]} if code in (causes or {}) else {})}
                                         # The code alone, never its detail (a builder's or an exception's words).
                                         for code in dict.fromkeys(code.split(":", 1)[0] for code in not_prepared)])
         result.update(status=ROOM_PACKAGE, blockers=[], job_disposition="accepted",
@@ -879,8 +892,10 @@ def _prepare_website_scene_handoff(*, descriptor: Mapping[str, Any], clean_plate
                 and floor_ships(result["blockers"], task_context=metadata.get("site_task_context") or {},
                                 error=failure)):
             room_floor([str(code) for code in result["blockers"]])
-        result["digest"] = canonical_digest(result, digest_field="digest")
-        write_json(handoff_path, result)
+        # A family route's inputs carry its targets' source tracks compact: the codec gives the plain lists' bytes.
+        from .website_track_mask_codec import canonical_track_digest
+        result["digest"] = canonical_track_digest(result, digest_field="digest")
+        write_track_json(handoff_path, result)
         return result
 
     def room_for(gap: Mapping[str, Any]) -> dict[str, Any]:
@@ -964,17 +979,30 @@ def _prepare_website_scene_handoff(*, descriptor: Mapping[str, Any], clean_plate
         removal_path = Path(clean_plate["removal_manifest_path"])
         if not removal_path.resolve().is_relative_to(capture_root.resolve() / "pipeline"):
             raise ValueError("website_scene_removal_manifest_outside_capture")
-        removal = json.loads(removal_path.read_text())
-        # The build plan took one object out of the scan: the job's other objects stay in it as filmed (owner, 2026-11-23).
-        from .website_build_plan import apply_to_removal, sealed_decision
-        removal, planned = apply_to_removal(removal, capture_root), sealed_decision(capture_root)
+        filmed = json.loads(removal_path.read_text())
+        # The build plan took the job's object out of the scan: its other objects stay in it as filmed (owner,
+        # 2026-11-23), but each further object a decision sealed under v3 took out with it, to be built on its own.
+        from . import website_further_objects as further
+        from .website_build_plan import apply_to_removal, further_rows, sealed_decision
+        removal, planned = apply_to_removal(filmed, capture_root), sealed_decision(capture_root)
+        # Compile's further objects, read as the decision read the plan; none for a decision sealed earlier.
+        from .website_build_plan_notes import budget_root  # where a paid further object's reservation is (stage 6)
+        further_objects = further.sealed_inputs(planned, entries=filmed.get("entries") or [], task_context=context,
+                                                library_root=root / "object_library",
+                                                budget_root=budget_root(capture_root))
         if planned is not None:
             # An object the plan would build that a limit on the job's paid work kept as filmed, named, with the
             # website's refusal code as received; it covers the dollar cap and the paid-request count alike (2026-11-23).
             from .website_build_plan_notes import kept_disclosure, sealed_budget
+            rows = further_rows(planned)  # each further object of a v3 decision, after any alone erase
+            taken = sum(1 for row in rows if row.get("removed") is True)
+            kept = [*(planned.get("kept_in_scan_target_ids") or []), *(
+                row["target_id"] for row in rows if row.get("removed") is not True
+                and row["target_id"] not in (planned.get("kept_in_scan_target_ids") or []))]
             result["build_plan"] = {"digest": planned["build_plan"]["digest"],
                                     "built": (planned.get("built") or {}).get("target_id"),
-                                    "kept_in_scan": len(planned.get("kept_in_scan_target_ids") or []),
+                                    "kept_in_scan": len(kept),
+                                    **({"built_extra": taken} if taken else {}),
                                     **kept_disclosure(sealed_budget(capture_root), planned)}
         # Capture truth applies to held families too. Reading this retained
         # manifest performs no mask, authoring or provider work.
@@ -1101,11 +1129,13 @@ def _prepare_website_scene_handoff(*, descriptor: Mapping[str, Any], clean_plate
             # Atlas job had already sealed its planner's removals, the job's objects are out of the scan too.
             return room_package(resolved.profile_id if resolved is not None else None,
                                 {"targets": []} if navigation else None, taken_out=scan_taken_out())
-        from .website_task_masks import bind_task_masks_to_geometry, complete_retained_static_task_masks
+        from .website_task_masks import (bind_task_masks_to_geometry, complete_retained_static_task_masks,
+                                         surface_views)
         from .task_family_scoring import canonical_task_family
         from .website_task_semantics import effective_task_profile
         family = canonical_task_family(effective_task_profile(task_context=context, **semantics_options))
         result.pop("provider_mutation_performed", None)
+        views: dict[str, Any] = {}
         if family is None and (clean_plate.get("task_masks") or {}).get("deferred_target_ids"):
             result["deferred_masks_controller_invoked"] = True
             plan_path = Path(clean_plate["removal_plan_path"])
@@ -1123,16 +1153,20 @@ def _prepare_website_scene_handoff(*, descriptor: Mapping[str, Any], clean_plate
             # Kept surfaces' full-video source tracks stay compact (``RunLengths``) through
             # binding, coverage, compile and the native inputs; each writes and hashes them
             # with the codec, to the bytes and digests the plain lists give.
-            masks = complete_retained_static_task_masks(plan=json.loads(plan_path.read_text()),
-                source_geometry=clean_plate["source_frames"], task_masks=clean_plate["task_masks"],
-                output_root=plan_path.parent / "task_masks",
-                view_plan_root=plan_path.parent / "mask_view_plan", compact_runs=True, **recovery_options)
+            retained = {"plan": json.loads(plan_path.read_text()), "source_geometry": clean_plate["source_frames"],
+                        "task_masks": clean_plate["task_masks"], "output_root": plan_path.parent / "task_masks",
+                        "view_plan_root": plan_path.parent / "mask_view_plan"}
+            masks = complete_retained_static_task_masks(**retained, compact_runs=True, **recovery_options)
+            # A destination kept as one frame's mask keeps, beside it, the retained video track that mask matches:
+            # the frames an estimate of a surface the scan missed (a glass shelf) needs. Read only.
+            views = surface_views(**retained, completed=masks)
             clean_plate = {**clean_plate, "task_masks": masks}
         geometry = atlas["source_geometry"]
         result.update(geometry_backend=geometry["geometry_backend"],
                       atlas_scene_source={key: atlas[key] for key in (
                           "status", "source_pose_digest", "background_pose_digest", "alignment")})
-        masks = bind_task_masks_to_geometry(task_masks=clean_plate["task_masks"], source_geometry=geometry)
+        masks = bind_task_masks_to_geometry(task_masks=clean_plate["task_masks"], source_geometry=geometry,
+                                            **({"surface_views": views} if views else {}))
         write_track_json(root / "task_masks.geometry.json", masks)
         clean_plate = {**clean_plate, "source_geometry": geometry, "task_masks": masks}
         from .website_target_background_worker import queue_correction
@@ -1193,7 +1227,8 @@ def _prepare_website_scene_handoff(*, descriptor: Mapping[str, Any], clean_plate
                     result["website_intake_outbox"] = send(preparation["intake_request"])
             return finish()
         targets = {row["target_id"]: row for row in masks.get("targets", [])}
-        subjects = [row for row in removal.get("entries", []) if row.get("task_effect") == "manipulated"]
+        # The job's own object: a further object composition may take is never held as a second one, as in compile.
+        subjects = further.scored_entries(removal.get("entries", []), further_objects)
         synthetic = removal.get("synthetic_subject")
         inferred = None
         if synthetic is not None:
@@ -1274,6 +1309,7 @@ def _prepare_website_scene_handoff(*, descriptor: Mapping[str, Any], clean_plate
                 **({"rule_withheld": result["rule_withheld"]} if "rule_withheld" in result else {}),
                 **({"build_choice": override} if override is not None else {}),
                 **({"success_rule": stated_success} if stated_success is not None else {}),
+                **({"further_objects": further_objects} if further_objects else {}),
             )
         except ValueError as exc:
             from .website_build_choice import BINDING_INVALID
@@ -1302,7 +1338,12 @@ def _prepare_website_scene_handoff(*, descriptor: Mapping[str, Any], clean_plate
             # whose blockers are no wall ships the same room package (``goes_on``); a geometry-only job ends at its
             # fit check instead.
             shipped = [shipped_code(str(code)) for code in preparation["blockers"]]
-            return room_package(None, flags=shipped, not_prepared=shipped)
+            # Why no spot on the destination held the object, as compile's search found it: one of its typed causes,
+            # never free text, which the README words (``website_company_simulation._not_prepared``).
+            from .website_destination_unheld import CAUSES
+            cause = (preparation.get("destination_unheld") or {}).get("cause")
+            return room_package(None, flags=shipped, not_prepared=shipped, preparation_digest=preparation.get("digest"),
+                                causes={"task_destination_surface_contact_required": cause} if cause in CAUSES else None)
         preparation = bind_preparation(preparation, output_root=root, capture_root=capture_root, authority=authority)
         if ((preparation.get("collider_conditioning") or {}).get("status") == "conditioned"
                 or (preparation.get("subject_excision") or {}).get("status") == "excised"):

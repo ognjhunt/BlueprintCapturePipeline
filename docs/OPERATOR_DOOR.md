@@ -92,6 +92,13 @@ only `*.json` files can be read at all. Compressed files (gzip, zip, xz,
 bzip2) are scanned after decompression, with the verdict cached per file
 version; zip members are also judged by name, nested archives are refused, and
 formats the standard library cannot decompress (zstd, 7z, rar) are refused.
+A gzip stream that is a Gaussian splat in SPZ v2 form (by its header, and
+exactly as long as that header declares) holds only quantized numbers, and a
+dark colour run in one can read `hf_` and thirty letters. There a bare token
+shape (Hugging Face, OpenAI, GitHub, AWS and the like) counts only where it
+stands as a string, with NUL, whitespace, a quote, `=`, `:` or `,` on both
+sides; every rule that needs a key or other text around it applies unchanged.
+A splat of any other length, and every other binary format, is scanned as text.
 Anything under a `.git` directory is refused, since packed objects hide content.
 Every pattern is bounded, so pathological input scans in linear time.
 
@@ -303,6 +310,14 @@ held-replay claim, which binds the reviewed ledger digest. Nothing is bought
 again. It runs once per fact; otherwise it refuses with
 `selected_handoff_atlas_held_handoff_resume_not_eligible` or
 `selected_handoff_atlas_held_handoff_resume_already_replayed`.
+
+Since 2026-11-25 (`website_rules_reopen.REVISION` `website_accept_every_job.2026-11-25`) it also re-runs, once,
+a `completed` job whose handoff shipped its room package for one cause alone, the destination
+(`task_destination_surface_contact_required`), recorded with no cause or with other geometry in the object's box,
+which this release gets past (job move-the-lamp-2). Its grant must be live, its prepared scene never sent, and
+nothing in its room package record a privacy, rights or money stop. The status shows
+`native_preparation.rules_reopen` when it qualifies. The run buys only what the job's preparation buys from there,
+through the same admissions: the object's authoring and its scene, inside the job's grant and caps.
 
 It also re-runs a `completed` preparation, held or handed off, whose Atlas
 result was published again after it (for example a splat rebuild). The status

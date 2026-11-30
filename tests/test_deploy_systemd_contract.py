@@ -177,13 +177,21 @@ def test_production_systemd_units_run_nonroot_with_strict_resource_isolation() -
             assert writable == ["/var/lib/blueprint/pipeline-control-plane/control-plane-backup",
                                 "/var/lib/blueprint/pubsub-handoffs"]
             for control in ("TasksMax=32", "MemoryMax=512M", "CPUQuota=50%", "Nice=19", "IOSchedulingPriority=7",
-                            "TimeoutStartSec=20min", "OnFailure=" + NOTIFIER_ON_FAILURE, "Slice=" + BATCH_SLICE):
+                            "TimeoutStartSec=30min", "OnFailure=" + NOTIFIER_ON_FAILURE, "Slice=" + BATCH_SLICE):
                 assert control in text, (unit.name, control)
             assert "-m blueprint_pipeline.control_plane_state_backup run'" in text
-            # An unconfigured host skips the run rather than failing it every 15 minutes.
-            for name in ("encryption_key", "b2_bucket"):
-                condition = f"ConditionPathExists=/etc/blueprint/control-plane-backup/{name}\n"
-                assert condition in text and f"_FILE=/etc/blueprint/control-plane-backup/{name}\n" in text
+            # Nothing is installed by hand for a backup: it runs once the release carries the owner's public
+            # key and the host has the artifact store's bucket files, and is skipped (not failed) otherwise.
+            assert ("ConditionPathExists=/opt/blueprint/task-evaluation-control-plane/config/"
+                    "control_plane_state_backup_recipient.v1.json\n") in text
+            assert "ConditionPathExists=/etc/blueprint/provider-secrets/backblaze_b2_bucket\n" in text
+            for variable, name in (("ACCESS_KEY_ID", "key_id"), ("SECRET_ACCESS_KEY", "application_key"),
+                                   ("BUCKET", "bucket"), ("ENDPOINT_URL", "s3_endpoint_url"), ("REGION", "region")):
+                assert (f"Environment=BLUEPRINT_CONTROL_PLANE_BACKUP_{variable}_FILE="
+                        f"/etc/blueprint/provider-secrets/backblaze_b2_{name}\n") in text
+            # The host holds no key that can read a backup.
+            assert "ENCRYPTION_KEY" not in text and "PRIVATE_KEY" not in text
+            assert "/etc/blueprint/control-plane-backup/" not in text
             continue
         if unit.name == WITHDRAWAL_DELETION_UNIT:
             # The withdrawal deletion pass: the service account (it writes beside files the intake and the workers
@@ -498,7 +506,7 @@ BATCH_SLICE_UNITS = (
     "blueprint-rigid-robot-free-probe-runner.service",
     "blueprint-scene-stage-maintenance.service",
     "blueprint-task-evaluation-episode-compilation.service",
-    # Not a job mover, but bulk reads and uploads every 15 minutes: bounded with them so it never starves the host.
+    # Not a job mover, but bulk reads and uploads every hour: bounded with them so it never starves the host.
     "blueprint-control-plane-state-backup.service",
 )
 #: Every other service stays outside the slice, for the reason given: it must keep running, or keep money
@@ -986,3 +994,13 @@ def test_launch_activation_unit_outlasts_its_preparation_command(tmp_path, monke
     timeouts = [line.split("=", 1)[1] for line in text.splitlines() if line.startswith("TimeoutStartSec=")]
     assert seen["timeout"] == 4 * 3600
     assert timeouts == ["255min"] and seen["timeout"] < 255 * 60
+
+
+def test_the_withdrawal_unit_names_the_capture_bucket_and_a_key_of_its_own():
+    """2026-11-27: without the bucket the first apply leaves the raw capture prefix behind, and the shared key
+    in the environment file (the handoff listener's) may only list and read it. The unit names both here."""
+    unit = _read(WITHDRAWAL_DELETION_UNIT)
+    assert "\nEnvironment=BLUEPRINT_WEBSITE_WITHDRAWAL_SOURCE_BUCKET=blueprint-8c1ca.appspot.com\n" in unit
+    assert ("\nEnvironment=BLUEPRINT_WEBSITE_WITHDRAWAL_SOURCE_CREDENTIALS_FILE="
+            "/etc/blueprint/credentials/website-withdrawal-deletion.json\n") in unit
+    assert "pipeline-handoff-listener" not in unit

@@ -24,8 +24,18 @@
    ]
   },
   "notes": {
+   "plan_needs_cup_and_carton": "What this simulation needs, as Blueprint's model read the job: cup and carton.",
+   "plan_needs_cup_and_mug_box": "What this simulation needs, as Blueprint's model read the job: cup and mug box.",
+   "plan_needs_cup_and_can": "What this simulation needs, as Blueprint's model read the job: cup and can.",
+   "plan_needs_cup_and_toy": "What this simulation needs, as Blueprint's model read the job: cup and toy.",
+   "plan_takes_out_cup": "The plan takes this out of the scan to build as its own object: cup.",
+   "plan_also_built_carton": "Also built as its own object, where the video shows it: carton.",
+   "plan_also_built_mug_box": "Also built as its own object, where the video shows it: mug box.",
+   "plan_left_in_scan_can_needs_generated_model": "Left in the scan as filmed, not built on its own: can, because it needs a model Blueprint would generate, and none was made for it.",
+   "plan_left_in_scan_toy_needs_generated_model": "Left in the scan as filmed, not built on its own: toy, because it needs a model Blueprint would generate, and none was made for it.",
    "furniture_removed": "movable items the site agreed to move are not in the collision file; they still appear in the look file.",
    "appearance_quality_not_passed": "The look file did not pass Blueprint's image quality check; it is included as it is.",
+   "surface_estimated": "The destination shelf or surface the job's object is placed on did not show in the scan (glass and other see-through or shiny surfaces often do not); it was estimated from its visible edges in the video. That estimate is in the collision file, not in the look file.",
    "support_region_not_held": "At part of the destination area the surface in the collision file does not hold the object where the success rule counts it as placed: it would tip off an edge or rest higher or lower than the rule allows. Blueprint did not test this.",
    "support_not_held": "Where the object starts or is placed, the surface in the collision file does not hold it as the success rule expects. Blueprint did not test this.",
    "room_not_run": "The room is as reconstructed from the video; Blueprint ran no robot, policy or simulator in it.",
@@ -33,8 +43,37 @@
    "no_rule": "This package includes no success rule from Blueprint for this job; the job as the site described it is on the job's page.",
    "not_found": "Blueprint did not find what the job is about in the video.",
    "objects_taken_out": "objects the job involves were taken out of the room scan and are not in this package.",
+   "objects_taken_out_one": "object the job involves was taken out of the room scan and is not in this package.",
    "objects_in_scan": "The job's objects are part of the room scan; they are not separate files.",
-   "estimates_from_video": "The object's mass and friction in success_rule.json are ranges estimated from the video."
+   "nothing_taken_out": "Nothing was taken out of the room scan.",
+   "object_parametric_tote": "The job's object is a plain tote shape Blueprint made for it, sized from the video: it has none of the real object's detail, such as handles, labels or texture.",
+   "object_parametric_carton": "The job's object is a plain carton shape Blueprint made for it, sized from the video: it has none of the real object's detail, such as handles, labels or texture.",
+   "object_generated": "The job's object is a 3D model Blueprint generated from frames of the video: its shape and look are the generator's estimate, not a scan or a measurement.",
+   "object_designed": "The job's object was not filmed: it is a simple shape Blueprint designed for the job.",
+   "object_library": "The job's object is a model of the same kind of object from a public library, picked and sized from the video: it is not the site's own object.",
+   "scored_only_object_02": "success_rule.json scores only the job's object, /World/Object. /World/Object_02 is also one of the job's objects, placed where the video shows it; the rule does not score it.",
+   "further_held_object_02_carton_parametric": "The package also holds /World/Object_02 (carton): a plain carton shape Blueprint made for it, sized from the video, with none of the real object's detail. It stands where the video shows it; that position is an estimate from the video, not a measurement.",
+   "further_held_object_02_mug_box_library": "The package also holds /World/Object_02 (mug box): a model of the same kind of object from a public library, picked and sized from the video and credited under Library models; it is not the site's own object. It stands where the video shows it; that position is an estimate from the video, not a measurement.",
+   "estimates_from_video": "The object's mass range in success_rule.json comes from its size in the video and typical densities; its friction range is Blueprint's standard default.",
+   "thresholds_assumed": "The site has not confirmed the numbers in success_rule.json: where criteria_basis says assumed, the number is Blueprint's standard threshold, not the site's.",
+   "variations_heading": "Simulated variations",
+   "variations_layer": "variations.usda: scene.usda with one variant set, simulated_variation, on each object below: nominal (the object as in scene.usda) and sample_01 to sample_08. Open it instead of scene.usda and pick a variant to try the object at another size, mass, friction or look; scene.usda and the parts' files are unchanged.",
+   "variations_sidecar": "variations.json: each object's ranges, what each range rests on (basis) and every sample's values.",
+   "variations_not_measured": "These are simulated variations for testing in your own tools, not measurements of the site's objects.",
+   "variations_basis": "Each range rests on the site's own answer (site_answer), else Blueprint's estimate from the video (video_estimate), else a narrow band around the value in the object's file (default). Nothing reads friction, colour or roughness from the video, so theirs are default.",
+   "variations_size": "A size variant scales the object the same on every side about the bottom centre of its box, so it stays on the surface it starts on.",
+   "variations_rule": "success_rule.json is the same for every variant: it was set for the object as in scene.usda.",
+   "variations_object_size_and_mass_default": "/World/Object: size (default) and mass (default).",
+   "variations_object_friction_default": "/World/Object: friction (default).",
+   "variations_object_size_and_mass_video_estimate": "/World/Object: size (video_estimate) and mass (video_estimate).",
+   "variations_object_02_size_mass_video_estimate_friction_default": "/World/Object_02: size (video_estimate), mass (video_estimate) and friction (default).",
+   "variations_library": "The variants change the size and mass of the library model credited under Library models; its own file is unchanged.",
+   "variations_library_object_02": "The variants change the size, mass and friction of the library model credited under Library models; its own file is unchanged.",
+   "library_heading": "Library models",
+   "library_credit_model_file": "scene/files/library_model.usda and object.usda: Sterilite Storage Tote, Blue by Google (Copyright 2020 Google LLC.), from Google Scanned Objects (https://fuel.gazebosim.org/1.0/GoogleResearch/models/Sterilite_Storage_Tote_Blue/1/Sterilite_Storage_Tote_Blue.zip), under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Blueprint converted it from OBJ to fit this job.",
+   "library_credit_model_file_and_variations": "scene/files/library_model.usda, object.usda and variations.usda: Sterilite Storage Tote, Blue by Google (Copyright 2020 Google LLC.), from Google Scanned Objects (https://fuel.gazebosim.org/1.0/GoogleResearch/models/Sterilite_Storage_Tote_Blue/1/Sterilite_Storage_Tote_Blue.zip), under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Blueprint converted it from OBJ to fit this job.",
+   "library_credit_mug_box_object_02_and_variations": "scene/object_02.usda and variations.usda: Test Mug Box by Google, from Google Scanned Objects (https://fuel.gazebosim.org/1.0/GoogleResearch/models/Test_Mug_Box/1/Test_Mug_Box.zip), under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Blueprint converted it from OBJ to fit this job.",
+   "library_carve_out": "These files stay under their own license. Blueprint does not own them, and the terms Blueprint shares this package under do not restrict them."
   }
  },
  "notes": "Each row is one job variation from the repository's own synthetic fixtures. 'reading' is what the paid Atlas review's task_semantics would say. 'expected' is where the variation ends today: change it only with the change that moves it. 'readme_sentences' are the README's expected wording, kept here as literals: change them only on purpose.",
@@ -71,9 +110,17 @@
     "robot_station_absent": null,
     "physics_check": "not_run_static_check_passed",
     "readme_variant": [
-     "not_run_static_check_passed"
+     "not_run_static_check_passed",
+     "variations_heading",
+     "variations_layer",
+     "variations_sidecar",
+     "variations_not_measured",
+     "variations_basis",
+     "variations_size",
+     "variations_rule",
+     "variations_object_size_and_mass_default"
     ],
-    "readme_sha256": "sha256:e76c464ac4948d191b5a7ba9fc3b4cd7ad89fdde1621f85fe41ab10214080242"
+    "readme_sha256": "sha256:4ec2be75a3154d7b505104653f8db754be14dbafb18ecfa2b3d54fc5b9928335"
    }
   },
   {
@@ -107,9 +154,17 @@
     "robot_station_absent": null,
     "physics_check": "not_run",
     "readme_variant": [
-     "not_run"
+     "not_run",
+     "variations_heading",
+     "variations_layer",
+     "variations_sidecar",
+     "variations_not_measured",
+     "variations_basis",
+     "variations_size",
+     "variations_rule",
+     "variations_object_size_and_mass_default"
     ],
-    "readme_sha256": "sha256:5a4f8df8f4158b769bb10e163e0494c9614626e08f8a687652175fe604d9cbc3"
+    "readme_sha256": "sha256:41b0679b919239db282c78dbc7edbe013aa6aaf81ee4df966c09ab9896ba0133"
    }
   },
   {
@@ -140,9 +195,16 @@
     "robot_station_absent": null,
     "physics_check": "not_run_joint_as_authored",
     "readme_variant": [
-     "not_run_joint_as_authored"
+     "not_run_joint_as_authored",
+     "variations_heading",
+     "variations_layer",
+     "variations_sidecar",
+     "variations_not_measured",
+     "variations_basis",
+     "variations_rule",
+     "variations_object_friction_default"
     ],
-    "readme_sha256": "sha256:ecc85cc6edadf669e4fc0e42d899c32cb122b35f365cbbb9843a08222022a7a8"
+    "readme_sha256": "sha256:7bc27abf71018e2acca78ede225c2134a6b5820135bfe2b88ca6b5c42e56f48d"
    }
   },
   {
@@ -173,7 +235,7 @@
      "room_not_run",
      "goal_estimated"
     ],
-    "readme_sha256": "sha256:31635df18c64c22a3e2afffd22a6a64a8a92922fccdae8aac9dc8d91ec599b26"
+    "readme_sha256": "sha256:8ff0243fab38f1174b0c965b931c72852264e4b2e0a9aacf8b3f4748cf818df8"
    }
   },
   {
@@ -238,9 +300,17 @@
     "robot_station_absent": "team_embodiment_task_motion_no_clear_stance",
     "physics_check": "not_run",
     "readme_variant": [
-     "not_run"
+     "not_run",
+     "variations_heading",
+     "variations_layer",
+     "variations_sidecar",
+     "variations_not_measured",
+     "variations_basis",
+     "variations_size",
+     "variations_rule",
+     "variations_object_size_and_mass_default"
     ],
-    "readme_sha256": "sha256:7bd3b20541ae5f2681656e645328184927f41204c8805c5223ad0217283a000a"
+    "readme_sha256": "sha256:4b793f6387d452ce9ad77eb6881b41ab7b04764f9a02cca8250313cdb0f70985"
    }
   },
   {
@@ -269,7 +339,7 @@
     "zip_built": true,
     "assumed_thresholds": true,
     "robot_free_probe": "not_queued",
-    "readme_sha256": "sha256:b8708ae87f449a839ac7266174f51a4f0d4074ec79e028eefda58bf50170723b"
+    "readme_sha256": "sha256:6ce861efea9e7f40318e9df34c03a9f57cfbfb0f4f8c8aaa1797888c3eea4270"
    }
   },
   {
@@ -331,10 +401,18 @@
     "zip_built": true,
     "physics_check": "isaac_sim",
     "readme_variant": [
-     "isaac_sim"
+     "isaac_sim",
+     "variations_heading",
+     "variations_layer",
+     "variations_sidecar",
+     "variations_not_measured",
+     "variations_basis",
+     "variations_size",
+     "variations_rule",
+     "variations_object_size_and_mass_default"
     ],
     "robot_free_probe": "not_queued",
-    "readme_sha256": "sha256:b8708ae87f449a839ac7266174f51a4f0d4074ec79e028eefda58bf50170723b"
+    "readme_sha256": "sha256:b88b86a429a04190220ab9503bd3fbb3cde62edf665dff0784cef1daed8a6c35"
    }
   },
   {
@@ -390,9 +468,17 @@
     "robot_station_absent": "native_task_arena_particlefield_quality_missing_or_invalid",
     "readme_variant": [
      "not_run",
-     "appearance_quality_not_passed"
+     "appearance_quality_not_passed",
+     "variations_heading",
+     "variations_layer",
+     "variations_sidecar",
+     "variations_not_measured",
+     "variations_basis",
+     "variations_size",
+     "variations_rule",
+     "variations_object_size_and_mass_default"
     ],
-    "readme_sha256": "sha256:8f66be0d2d8e09e9fc78c2f3a729b5a7b33bf751b7f1e0ad4d2a375a293de268"
+    "readme_sha256": "sha256:3a71887055f45ad52e55262d9ec9b1875620298647bac9a253e4a6f6adda4858"
    }
   },
   {
@@ -426,9 +512,17 @@
     "robot_station_absent": null,
     "readme_variant": [
      "not_run",
-     "furniture_removed"
+     "furniture_removed",
+     "variations_heading",
+     "variations_layer",
+     "variations_sidecar",
+     "variations_not_measured",
+     "variations_basis",
+     "variations_size",
+     "variations_rule",
+     "variations_object_size_and_mass_default"
     ],
-    "readme_sha256": "sha256:907b135596c659faa4a63059474e7a976cf06141275fdd3552c62ca42e78d4ad"
+    "readme_sha256": "sha256:e0bba722cc596fb74b302113997cf567254fe6643fb16e5dc50fae85552c8715"
    }
   },
   {
@@ -464,9 +558,17 @@
     "robot_station_absent": null,
     "readme_variant": [
      "not_run",
-     "support_region_not_held"
+     "support_region_not_held",
+     "variations_heading",
+     "variations_layer",
+     "variations_sidecar",
+     "variations_not_measured",
+     "variations_basis",
+     "variations_size",
+     "variations_rule",
+     "variations_object_size_and_mass_default"
     ],
-    "readme_sha256": "sha256:84b0a1b4d81cbcdb5c85387be4aad1d8989f7af369a094db1ccb103d729c3ad0"
+    "readme_sha256": "sha256:e8c6c18d13aea316a7595049099b78b25d3366b01caf24e678480ff0c3e7cb14"
    }
   },
   {
@@ -498,9 +600,16 @@
     "robot_station_absent": null,
     "readme_variant": [
      "not_run",
-     "no_rule"
+     "no_rule",
+     "variations_heading",
+     "variations_layer",
+     "variations_sidecar",
+     "variations_not_measured",
+     "variations_basis",
+     "variations_size",
+     "variations_object_size_and_mass_default"
     ],
-    "readme_sha256": "sha256:dd7b2a9294a370b79401bceb9cf875aec3fc1b2ad00944373b14d4d0069bae0d"
+    "readme_sha256": "sha256:75110fc52d242106100686cd13a281b63ebcab8c2417950af32657a22700344b"
    }
   },
   {
@@ -583,6 +692,798 @@
     "last_stage": "front_half",
     "kind": "refusal",
     "code": "atlas_insufficient_overlapping_distinct_views"
+   }
+  },
+  {
+   "label": "room-mesh-on-none-of-its-splat-asks-new-video",
+   "kind": "rigid_pick_place",
+   "reading": {
+    "task_family": "rigid_pick_place",
+    "steps": [
+     {
+      "operation": "rigid_pick_place",
+      "description": "Move the bin",
+      "task_quote": "Move the bin"
+     }
+    ]
+   },
+   "front_half": [
+    "atlas-deterministic-refusal-waits"
+   ],
+   "scene": "host_chain",
+   "compile": {
+    "strategy": "pick_and_place",
+    "stage_5": "not_run"
+   },
+   "expected": {
+    "last_stage": "front_half",
+    "kind": "refusal",
+    "code": "atlas_mesh_not_registered_to_splat"
+   }
+  },
+  {
+   "kind": "rigid_pick_place",
+   "reading": {
+    "task_family": "rigid_pick_place",
+    "steps": [
+     {
+      "operation": "rigid_pick_place",
+      "description": "the job",
+      "task_quote": "Move the tote to the shelf"
+     }
+    ]
+   },
+   "front_half": [
+    "levelling-provider-up-estimate"
+   ],
+   "scene": "host_chain",
+   "compile": {
+    "strategy": "pick_and_place",
+    "stage_5": "not_run"
+   },
+   "label": "one-object-library-model",
+   "zip": {
+    "object_source": "library"
+   },
+   "expected": {
+    "last_stage": "company_zip",
+    "kind": "completed",
+    "code": "zip_published",
+    "zip_built": true,
+    "physics_authority": "static_candidate_no_simulator_run",
+    "robot_free_probe": "not_queued",
+    "robot_station_absent": null,
+    "physics_check": "not_run",
+    "readme_variant": [
+     "not_run",
+     "object_library",
+     "variations_heading",
+     "variations_layer",
+     "variations_sidecar",
+     "variations_not_measured",
+     "variations_basis",
+     "variations_size",
+     "variations_rule",
+     "variations_object_size_and_mass_default",
+     "variations_library",
+     "library_heading",
+     "library_credit_model_file_and_variations",
+     "library_carve_out"
+    ],
+    "readme_sha256": "sha256:dfce9e36b67776394ce6b3a2069381ba374976f88b67278c9ec07b4c9d325341"
+   }
+  },
+  {
+   "kind": "rigid_pick_place",
+   "reading": {
+    "task_family": "rigid_pick_place",
+    "steps": [
+     {
+      "operation": "rigid_pick_place",
+      "description": "the job",
+      "task_quote": "Move the tote to the shelf"
+     }
+    ]
+   },
+   "front_half": [
+    "levelling-provider-up-estimate"
+   ],
+   "scene": "host_chain",
+   "compile": {
+    "strategy": "pick_and_place",
+    "stage_5": "not_run"
+   },
+   "label": "one-object-parametric-tote",
+   "zip": {
+    "object_source": "parametric"
+   },
+   "expected": {
+    "last_stage": "company_zip",
+    "kind": "completed",
+    "code": "zip_published",
+    "zip_built": true,
+    "physics_authority": "static_candidate_no_simulator_run",
+    "robot_free_probe": "not_queued",
+    "robot_station_absent": null,
+    "physics_check": "not_run",
+    "readme_variant": [
+     "not_run",
+     "object_parametric_tote",
+     "variations_heading",
+     "variations_layer",
+     "variations_sidecar",
+     "variations_not_measured",
+     "variations_basis",
+     "variations_size",
+     "variations_rule",
+     "variations_object_size_and_mass_default"
+    ],
+    "readme_sha256": "sha256:fc318f1ab9d105327d24dcb3539b633eb0174cc68a63a3aa1539446d1d3aa2a4"
+   }
+  },
+  {
+   "kind": "rigid_pick_place",
+   "reading": {
+    "task_family": "rigid_pick_place",
+    "steps": [
+     {
+      "operation": "rigid_pick_place",
+      "description": "the job",
+      "task_quote": "Move the tote to the shelf"
+     }
+    ]
+   },
+   "front_half": [
+    "levelling-provider-up-estimate"
+   ],
+   "scene": "host_chain",
+   "compile": {
+    "strategy": "pick_and_place",
+    "stage_5": "not_run"
+   },
+   "label": "one-object-parametric-misfit-artisan",
+   "zip": {
+    "object_source": "parametric",
+    "shape": "cylinder",
+    "extents": [
+     0.8,
+     0.3,
+     0.3
+    ]
+   },
+   "expected": {
+    "last_stage": "company_zip",
+    "kind": "completed",
+    "code": "zip_published",
+    "zip_built": true,
+    "physics_authority": "static_candidate_no_simulator_run",
+    "robot_free_probe": "not_queued",
+    "robot_station_absent": null,
+    "physics_check": "not_run",
+    "readme_variant": [
+     "not_run",
+     "object_generated",
+     "variations_heading",
+     "variations_layer",
+     "variations_sidecar",
+     "variations_not_measured",
+     "variations_basis",
+     "variations_size",
+     "variations_rule",
+     "variations_object_size_and_mass_default"
+    ],
+    "readme_sha256": "sha256:02169f97b8f104ad0b3d815dbd7e7ecd51cd8e133fb72c1a5ab89ec9557ba839"
+   }
+  },
+  {
+   "kind": "rigid_pick_place",
+   "reading": {
+    "task_family": "rigid_pick_place",
+    "steps": [
+     {
+      "operation": "rigid_pick_place",
+      "description": "the job",
+      "task_quote": "Move the tote to the shelf"
+     }
+    ]
+   },
+   "front_half": [
+    "levelling-provider-up-estimate"
+   ],
+   "scene": "host_chain",
+   "compile": {
+    "strategy": "pick_and_place",
+    "stage_5": "not_run"
+   },
+   "label": "one-object-artisan-generated",
+   "zip": {
+    "object_source": "generated"
+   },
+   "expected": {
+    "last_stage": "company_zip",
+    "kind": "completed",
+    "code": "zip_published",
+    "zip_built": true,
+    "physics_authority": "static_candidate_no_simulator_run",
+    "robot_free_probe": "not_queued",
+    "robot_station_absent": null,
+    "physics_check": "not_run",
+    "readme_variant": [
+     "not_run",
+     "object_generated",
+     "variations_heading",
+     "variations_layer",
+     "variations_sidecar",
+     "variations_not_measured",
+     "variations_basis",
+     "variations_size",
+     "variations_rule",
+     "variations_object_size_and_mass_default"
+    ],
+    "readme_sha256": "sha256:02169f97b8f104ad0b3d815dbd7e7ecd51cd8e133fb72c1a5ab89ec9557ba839"
+   }
+  },
+  {
+   "label": "floor-wiping-kept-as-filmed",
+   "kind": "wiping",
+   "reading": {
+    "task_family": "wiping",
+    "steps": [
+     {
+      "operation": "wiping",
+      "description": "the job",
+      "task_quote": "Mop the floor"
+     }
+    ]
+   },
+   "scene": "none",
+   "compile": {
+    "handoff": "room_package",
+    "all_targets": true
+   },
+   "expected": {
+    "last_stage": "company_zip",
+    "kind": "completed",
+    "code": "zip_published",
+    "zip_built": true,
+    "robot_free_probe": "not_queued",
+    "readme_variant": [
+     "no_check_sentence",
+     "room_not_run",
+     "no_rule"
+    ],
+    "readme_sha256": "sha256:8626fa3f44cf83b5b7f71ecde88857b2142871e59ef82d47c4bcf5dbe2952461"
+   }
+  },
+  {
+   "label": "floor-wiping-planner-removals-not-applied",
+   "kind": "wiping",
+   "reading": {
+    "task_family": "wiping",
+    "steps": [
+     {
+      "operation": "wiping",
+      "description": "the job",
+      "task_quote": "Mop the floor"
+     }
+    ]
+   },
+   "scene": "none",
+   "compile": {
+    "handoff": "room_package",
+    "all_targets": true,
+    "planner_removals_not_applied": 2
+   },
+   "expected": {
+    "last_stage": "company_zip",
+    "kind": "completed",
+    "code": "zip_published",
+    "zip_built": true,
+    "robot_free_probe": "not_queued",
+    "readme_variant": [
+     "no_check_sentence",
+     "room_not_run",
+     "no_rule",
+     "nothing_taken_out"
+    ],
+    "readme_sha256": "sha256:c0f48dacfd93d8f25200d76f4c798520284cecd40f06a7b1dda9884b065b76f7"
+   }
+  },
+  {
+   "label": "several-objects-kept-in-scan",
+   "kind": "rigid_pick_place",
+   "reading": {
+    "task_family": "rigid_pick_place",
+    "steps": [
+     {
+      "operation": "rigid_pick_place",
+      "description": "the job",
+      "task_quote": "Unload the cartons onto the pallet"
+     }
+    ]
+   },
+   "scene": "none",
+   "compile": {
+    "handoff": "room_package",
+    "removal": "two_cups",
+    "all_targets": true,
+    "job_objects_kept": "several_job_objects"
+   },
+   "expected": {
+    "last_stage": "company_zip",
+    "kind": "completed",
+    "code": "zip_published",
+    "zip_built": true,
+    "robot_free_probe": "not_queued",
+    "readme_variant": [
+     "no_check_sentence",
+     "room_not_run",
+     "no_rule",
+     "objects_in_scan"
+    ],
+    "readme_sha256": "sha256:08fb59694f1413389b1a65368c85c38f6578b37f3f0590d8312afb1808416d6d"
+   }
+  },
+  {
+   "label": "several-objects-taken-out-of-the-scan",
+   "kind": "rigid_pick_place",
+   "reading": {
+    "task_family": "rigid_pick_place",
+    "steps": [
+     {
+      "operation": "rigid_pick_place",
+      "description": "the job",
+      "task_quote": "Unload the cartons onto the pallet"
+     }
+    ]
+   },
+   "scene": "none",
+   "compile": {
+    "handoff": "room_package",
+    "removal": "two_cups",
+    "all_targets": true
+   },
+   "expected": {
+    "last_stage": "company_zip",
+    "kind": "completed",
+    "code": "zip_published",
+    "zip_built": true,
+    "robot_free_probe": "not_queued",
+    "readme_variant": [
+     "no_check_sentence",
+     "room_not_run",
+     "no_rule",
+     "objects_taken_out"
+    ],
+    "readme_sha256": "sha256:a27946e816de0108369f0b57a306117997cc58d5ab052071646026395b1024c8"
+   }
+  },
+  {
+   "label": "rigid-reading-but-the-object-opens",
+   "kind": "rigid_pick_place",
+   "reading": {
+    "task_family": "rigid_pick_place",
+    "steps": [
+     {
+      "operation": "rigid_pick_place",
+      "description": "the job",
+      "task_quote": "Move the cup"
+     }
+    ]
+   },
+   "scene": "none",
+   "compile": {
+    "handoff": "room_package",
+    "removal": "one_cup",
+    "all_targets": true,
+    "object_opens": true
+   },
+   "expected": {
+    "last_stage": "company_zip",
+    "kind": "completed",
+    "code": "zip_published",
+    "zip_built": true,
+    "robot_free_probe": "not_queued",
+    "readme_variant": [
+     "no_check_sentence",
+     "room_not_run",
+     "no_rule",
+     "objects_taken_out_one"
+    ],
+    "readme_sha256": "sha256:4ea2054fa4823c969d69236504c612f94825ce09c255861e1180c474dc1de365"
+   }
+  },
+  {
+   "label": "navigation-two-goal-masks-no-rule",
+   "kind": "goal_region_navigation",
+   "reading": {
+    "task_family": "goal_region_navigation",
+    "steps": [
+     {
+      "operation": "navigation",
+      "description": "the job",
+      "task_quote": "the job"
+     }
+    ]
+   },
+   "scene": "none",
+   "compile": {
+    "handoff": "room_package",
+    "second_goal": true
+   },
+   "expected": {
+    "last_stage": "company_zip",
+    "kind": "completed",
+    "code": "zip_published",
+    "zip_built": true,
+    "robot_free_probe": "not_queued",
+    "readme_variant": [
+     "no_check_sentence",
+     "room_not_run",
+     "no_rule"
+    ],
+    "readme_sha256": "sha256:8626fa3f44cf83b5b7f71ecde88857b2142871e59ef82d47c4bcf5dbe2952461"
+   }
+  },
+  {
+   "label": "depalletize-one-carton-parametric",
+   "kind": "rigid_pick_place",
+   "reading": {
+    "task_family": "rigid_pick_place",
+    "steps": [
+     {
+      "operation": "rigid_pick_place",
+      "description": "the job",
+      "task_quote": "Unload the cartons onto the pallet"
+     }
+    ]
+   },
+   "scene": "host_chain",
+   "compile": {
+    "strategy": "pick_and_place",
+    "stage_5": "not_run"
+   },
+   "zip": {
+    "object_source": "parametric",
+    "shape": "carton",
+    "extents": [
+     0.5,
+     0.4,
+     0.3
+    ]
+   },
+   "expected": {
+    "last_stage": "company_zip",
+    "kind": "completed",
+    "code": "zip_published",
+    "zip_built": true,
+    "physics_authority": "static_candidate_no_simulator_run",
+    "robot_free_probe": "not_queued",
+    "robot_station_absent": null,
+    "physics_check": "not_run",
+    "readme_variant": [
+     "not_run",
+     "object_parametric_carton",
+     "variations_heading",
+     "variations_layer",
+     "variations_sidecar",
+     "variations_not_measured",
+     "variations_basis",
+     "variations_size",
+     "variations_rule",
+     "variations_object_size_and_mass_default"
+    ],
+    "readme_sha256": "sha256:b751b25e675673ed52be3cf3c641601e10e3e436ec9447bcfc5c13ddd50e9ac9"
+   }
+  },
+  {
+   "label": "designed-object-not-filmed",
+   "kind": "rigid_pick_place",
+   "reading": {
+    "task_family": "rigid_pick_place",
+    "steps": [
+     {
+      "operation": "rigid_pick_place",
+      "description": "the job",
+      "task_quote": "Put a ball on the shelf"
+     }
+    ]
+   },
+   "scene": "host_chain",
+   "compile": {
+    "strategy": "pick_and_place",
+    "stage_5": "not_run"
+   },
+   "zip": {
+    "object_source": "designed"
+   },
+   "expected": {
+    "last_stage": "company_zip",
+    "kind": "completed",
+    "code": "zip_published",
+    "zip_built": true,
+    "physics_authority": "static_candidate_no_simulator_run",
+    "robot_free_probe": "not_queued",
+    "robot_station_absent": null,
+    "physics_check": "not_run",
+    "readme_variant": [
+     "not_run",
+     "object_designed",
+     "variations_heading",
+     "variations_layer",
+     "variations_sidecar",
+     "variations_not_measured",
+     "variations_basis",
+     "variations_size",
+     "variations_rule",
+     "variations_object_size_and_mass_default"
+    ],
+    "readme_sha256": "sha256:47e48de498e0fa3d0ccc6ce7aed94c8d655932bd4ce38a127da4128d917a0643"
+   }
+  },
+  {
+   "label": "glass-destination-surface-estimated",
+   "kind": "rigid_pick_place",
+   "reading": {
+    "task_family": "rigid_pick_place",
+    "steps": [
+     {
+      "operation": "rigid_pick_place",
+      "description": "the job",
+      "task_quote": "Move the lamp to the glass shelf"
+     }
+    ]
+   },
+   "scene": "host_chain",
+   "compile": {
+    "strategy": "pick_and_place",
+    "stage_5": "not_run"
+   },
+   "zip": {
+    "object_source": "generated",
+    "surface_estimated": true
+   },
+   "expected": {
+    "last_stage": "company_zip",
+    "kind": "completed",
+    "code": "zip_published",
+    "zip_built": true,
+    "physics_authority": "static_candidate_no_simulator_run",
+    "robot_free_probe": "not_queued",
+    "robot_station_absent": null,
+    "physics_check": "not_run",
+    "readme_variant": [
+     "not_run",
+     "surface_estimated",
+     "object_generated",
+     "variations_heading",
+     "variations_layer",
+     "variations_sidecar",
+     "variations_not_measured",
+     "variations_basis",
+     "variations_size",
+     "variations_rule",
+     "variations_object_size_and_mass_default"
+    ],
+    "readme_sha256": "sha256:6640eb1df2ab634a70a1cf1fd27ed9580fcf982e77c3826a82f26e399995caa9"
+   }
+  },
+  {
+   "kind": "rigid_pick_place",
+   "reading": {
+    "task_family": "rigid_pick_place",
+    "steps": [
+     {
+      "operation": "rigid_pick_place",
+      "description": "the job",
+      "task_quote": "Move the cup onto the tray."
+     }
+    ]
+   },
+   "front_half": [
+    "levelling-provider-up-estimate"
+   ],
+   "scene": "host_chain",
+   "compile": {
+    "strategy": "pick_and_place",
+    "stage_5": "not_run",
+    "further_objects": [
+     "carton-1"
+    ]
+   },
+   "label": "several-objects-carton-built-free",
+   "expected": {
+    "last_stage": "company_zip",
+    "kind": "completed",
+    "code": "zip_published",
+    "zip_built": true,
+    "physics_authority": "static_candidate_no_simulator_run",
+    "robot_free_probe": "not_queued",
+    "robot_station_absent": null,
+    "physics_check": "not_run",
+    "readme_variant": [
+     "plan_needs_cup_and_carton",
+     "plan_takes_out_cup",
+     "plan_also_built_carton",
+     "not_run",
+     "object_generated",
+     "scored_only_object_02",
+     "further_held_object_02_carton_parametric",
+     "estimates_from_video",
+     "variations_heading",
+     "variations_layer",
+     "variations_sidecar",
+     "variations_not_measured",
+     "variations_basis",
+     "variations_size",
+     "variations_rule",
+     "variations_object_size_and_mass_video_estimate",
+     "variations_object_02_size_mass_video_estimate_friction_default"
+    ],
+    "readme_sha256": "sha256:0a485dd3060b005a8a74b03f1e6c79cd30b5d49092e98ea36a75ad2291983c70"
+   }
+  },
+  {
+   "kind": "rigid_pick_place",
+   "reading": {
+    "task_family": "rigid_pick_place",
+    "steps": [
+     {
+      "operation": "rigid_pick_place",
+      "description": "the job",
+      "task_quote": "Move the cup onto the tray."
+     }
+    ]
+   },
+   "front_half": [
+    "levelling-provider-up-estimate"
+   ],
+   "scene": "host_chain",
+   "compile": {
+    "strategy": "pick_and_place",
+    "stage_5": "not_run",
+    "further_objects": [
+     "mug-1"
+    ]
+   },
+   "label": "several-objects-library-model-built-free",
+   "expected": {
+    "last_stage": "company_zip",
+    "kind": "completed",
+    "code": "zip_published",
+    "zip_built": true,
+    "physics_authority": "static_candidate_no_simulator_run",
+    "robot_free_probe": "not_queued",
+    "robot_station_absent": null,
+    "physics_check": "not_run",
+    "readme_variant": [
+     "plan_needs_cup_and_mug_box",
+     "plan_takes_out_cup",
+     "plan_also_built_mug_box",
+     "not_run",
+     "object_generated",
+     "scored_only_object_02",
+     "further_held_object_02_mug_box_library",
+     "estimates_from_video",
+     "variations_heading",
+     "variations_layer",
+     "variations_sidecar",
+     "variations_not_measured",
+     "variations_basis",
+     "variations_size",
+     "variations_rule",
+     "variations_object_size_and_mass_video_estimate",
+     "variations_object_02_size_mass_video_estimate_friction_default",
+     "variations_library_object_02",
+     "library_heading",
+     "library_credit_mug_box_object_02_and_variations",
+     "library_carve_out"
+    ],
+    "readme_sha256": "sha256:915930dafa04fb6ad6ede4448e1c95af74a0d01f4d035fdb75c29342c194fe56"
+   }
+  },
+  {
+   "kind": "rigid_pick_place",
+   "reading": {
+    "task_family": "rigid_pick_place",
+    "steps": [
+     {
+      "operation": "rigid_pick_place",
+      "description": "the job",
+      "task_quote": "Move the cup onto the tray."
+     }
+    ]
+   },
+   "front_half": [
+    "levelling-provider-up-estimate"
+   ],
+   "scene": "host_chain",
+   "compile": {
+    "strategy": "pick_and_place",
+    "stage_5": "not_run",
+    "further_objects": [
+     "can-1"
+    ]
+   },
+   "label": "several-objects-can-stays-in-the-scan",
+   "expected": {
+    "last_stage": "company_zip",
+    "kind": "completed",
+    "code": "zip_published",
+    "zip_built": true,
+    "physics_authority": "static_candidate_no_simulator_run",
+    "robot_free_probe": "not_queued",
+    "robot_station_absent": null,
+    "physics_check": "not_run",
+    "readme_variant": [
+     "plan_needs_cup_and_can",
+     "plan_takes_out_cup",
+     "plan_left_in_scan_can_needs_generated_model",
+     "not_run",
+     "object_generated",
+     "estimates_from_video",
+     "variations_heading",
+     "variations_layer",
+     "variations_sidecar",
+     "variations_not_measured",
+     "variations_basis",
+     "variations_size",
+     "variations_rule",
+     "variations_object_size_and_mass_video_estimate"
+    ],
+    "readme_sha256": "sha256:08dfda2ebd763bddb12436b420c00de89a627cc49e5261d77bdb2530ccde7782"
+   }
+  },
+  {
+   "kind": "rigid_pick_place",
+   "reading": {
+    "task_family": "rigid_pick_place",
+    "steps": [
+     {
+      "operation": "rigid_pick_place",
+      "description": "the job",
+      "task_quote": "Move the cup onto the tray."
+     }
+    ]
+   },
+   "front_half": [
+    "levelling-provider-up-estimate"
+   ],
+   "scene": "host_chain",
+   "compile": {
+    "strategy": "pick_and_place",
+    "stage_5": "not_run",
+    "further_objects": [
+     "artisan-1"
+    ]
+   },
+   "label": "several-objects-generated-model-not-reserved-stays-in-the-scan",
+   "expected": {
+    "last_stage": "company_zip",
+    "kind": "completed",
+    "code": "zip_published",
+    "zip_built": true,
+    "physics_authority": "static_candidate_no_simulator_run",
+    "robot_free_probe": "not_queued",
+    "robot_station_absent": null,
+    "physics_check": "not_run",
+    "readme_variant": [
+     "plan_needs_cup_and_toy",
+     "plan_takes_out_cup",
+     "plan_left_in_scan_toy_needs_generated_model",
+     "not_run",
+     "object_generated",
+     "estimates_from_video",
+     "variations_heading",
+     "variations_layer",
+     "variations_sidecar",
+     "variations_not_measured",
+     "variations_basis",
+     "variations_size",
+     "variations_rule",
+     "variations_object_size_and_mass_video_estimate"
+    ],
+    "readme_sha256": "sha256:7d1c7e29b330bb740da9b7cd893cf730115a7eb79cf22bb1adb003aaf1b4f260"
    }
   }
  ]

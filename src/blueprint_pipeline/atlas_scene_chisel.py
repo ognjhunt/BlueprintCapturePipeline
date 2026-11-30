@@ -17,6 +17,7 @@ from .common import write_json
 from .atlas_pricing import render_cost, novel_view_headroom, require_headroom
 from .decision_evidence_contracts import canonical_digest
 from .local_reconstruction_adapters import _sha256_file
+from .atlas_scene_preservation import follows_today_until_sent, rewritable
 
 
 def oriented_camera(frame):
@@ -143,7 +144,8 @@ def project_source_depths(frames, cameras):
     source geometry, confidence, camera selection or unknown-pixel semantics.
     """
     import cv2
-    from .atlas_scene_preservation import _same_center, _valid, _world, _project
+    from .atlas_scene_preservation import (_same_center, _valid, _world, _project, _tile_boxes, _tiles_outside,
+                                           nearest_per_pixel)
     from .atlas_depth_splat import _rotation_matrix, decoded_frame
 
     if len(cameras) > DEPTH_PROJECTION_BATCH_CAMERAS:
@@ -167,10 +169,19 @@ def project_source_depths(frames, cameras):
             width, height = k['width'], k['height']
             if not _same_center(frame, camera):
                 if points is None:
-                    points, _, _ = _world(frame, valid_source)
-                z, u, v, inside = _project(points, camera)
+                    points, rows, cols = _world(frame, valid_source)
+                    boxes = _tile_boxes(points, rows, cols) if len(points) else None
+                # A tile no point of which can land in this camera is not projected (``_tiles_outside``).
+                seen = points
+                if boxes is not None:
+                    culled = _tiles_outside(boxes[0], boxes[1], camera)
+                    if culled.any():
+                        seen = points[~culled[boxes[2]]]
+                z, u, v, inside = _project(seen, camera)
                 pixels = np.floor(v[inside]).astype(int) * width + np.floor(u[inside]).astype(int)
-                np.minimum.at(zbuffer.reshape(-1), pixels, z[inside])
+                at, nearest = nearest_per_pixel(pixels, z[inside])
+                flat = zbuffer.reshape(-1)
+                flat[at] = np.minimum(flat[at], nearest)
                 continue
             if source_depth is None:
                 source = frame['intrinsics']
@@ -222,6 +233,7 @@ def prepare_depth_context(*, frames, selected, root):
     return rows
 
 
+@follows_today_until_sent
 def generate_chisel_completion(*, frames, selected, candidates, root, pose, context, configuration,
                                task_runner, max_polls, removed_objects=(), checkpoint=None,
                                scene_caption='', view_gap_reasons=None, geometry_frames=None):
@@ -301,7 +313,7 @@ def generate_chisel_completion(*, frames, selected, candidates, root, pose, cont
                             'maximum_cost_usd': quote['maximum_cost_usd']} for group, request, _, _, quote in specs]}
     binding['digest'] = canonical_digest(binding, digest_field='digest')
     plan_path = root / 'chisel-completion-plan.json'
-    if plan_path.exists() and json.loads(plan_path.read_text()) != binding:
+    if plan_path.exists() and json.loads(plan_path.read_text()) != binding and not rewritable(plan_path):
         raise ValueError('atlas_completion_chisel_plan_changed')
     write_json(plan_path, binding)
     assets = [plan_path, *[Path(row['image_path']) for row in sources],
