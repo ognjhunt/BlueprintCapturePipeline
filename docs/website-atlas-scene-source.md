@@ -168,6 +168,12 @@ repair plan (`website_image_repair_agent`) and an object research
 (`website_object_spec_research`) refused this way are settled at $0, ask for
 no reconciliation and are asked again by the job's next run under a new
 reservation; an object research refused this way counts no refused attempt.
+An object research runs several turns: only a refusal before any turn was
+answered is settled at $0 (the SDK invoker's `answered_calls` is 0). A refusal
+after an answered turn, whose response and web searches were billed, keeps the
+research's hold for reconciliation, as a 5xx does. An image edit refused after
+earlier edits of the same batch settles the batch at those edits' receipted
+cost, the refused edit at $0.
 
 Nothing here measures anything. Scale comes from named reference assumptions,
 `metric_measurement_proven` stays false, and qualification still needs the
