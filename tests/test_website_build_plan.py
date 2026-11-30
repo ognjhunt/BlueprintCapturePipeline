@@ -350,3 +350,14 @@ def test_a_designed_object_is_configured_exactly_as_before():
                     "geometry_support": "synthetic_primitive_design", "synthetic_design": synthetic,
                     "synthetic_authoring": {"backend": "b"}}
 
+
+
+def test_a_long_description_up_to_the_webapp_limit_reaches_the_plan():
+    """The WebApp takes a description of up to 5,000 characters (owner, 2026-11-30). One between the old 4,000 cap and
+    that limit was shown to the model as no description at all."""
+    long = ("Move the blue tote of parts from the bench to the shelf. " * 80)[:4500].strip()
+    shown = build_plan.plan_inputs(task_context={**CONTEXT, "description": long}, targets=ENTRIES, editor_objects=EDITOR)
+    assert shown["job"]["description"] == long
+    over = "x" * 5001
+    assert build_plan.plan_inputs(task_context={**CONTEXT, "description": over}, targets=ENTRIES,
+                                  editor_objects=EDITOR)["job"]["description"] is None

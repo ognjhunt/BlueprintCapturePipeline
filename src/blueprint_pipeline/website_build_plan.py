@@ -112,7 +112,9 @@ def _normalized(text: str) -> str:
 def plan_inputs(*, task_context: Mapping[str, Any], targets: Sequence[Mapping[str, Any]],
                 editor_objects: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """What the model is shown: the job's words, the analysis's targets and the editor's objects. Labels and ids only."""
-    job = {"description": _text(task_context.get("description"), 4000),
+    # The WebApp takes a description of up to 5,000 characters (owner, 2026-11-30: "as descriptive as possible"); a longer
+    # cap here would show the model no description at all for one between the two.
+    job = {"description": _text(task_context.get("description"), 5000),
            "success_criteria": task_context.get("success_criteria")}
     shown = [{"target_id": str(row.get("target_id")), "label": _text(row.get("semantic_label"), 200),
               "role": row.get("target_role"), "task_effect": row.get("task_effect"),
