@@ -726,7 +726,8 @@ def _refused_attempts(root: Path, digest: str) -> list[Path]:
 
 
 #: A research run the provider refused in a way known to bill nothing (``job_retry_policy.provider_refusal_unbilled``):
-#: no credit left, unpaid, past a spend limit, or Blueprint's own key refused. It is settled at $0 and counts no attempt.
+#: no credit left, unpaid, past a spend limit, or Blueprint's own key refused, before any turn of the run was answered.
+#: It is settled at $0 and counts no attempt.
 REFUSED_UNBILLED = "refused_unbilled"
 
 
@@ -937,7 +938,11 @@ def _run_agent(*, path: Path, root: Path, digest: str, binding: Mapping[str, Any
             _retire_refused(path=path, root=root, digest=digest, receipt=submitted, reason=reason)
             raise ValueError(f"website_object_spec_agent_refused_before_provider:{reason}") from exc
         from .job_retry_policy import provider_error_status, provider_refusal_unbilled
-        if not recorded and not _provider_completed(root, digest[7:23]) and provider_refusal_unbilled(exc):
+        # Research runs up to MAX_TURNS turns, each a billed response that may make web searches. A refusal bills
+        # nothing only when the invoker says no turn of this run was answered; a refusal after an answered turn
+        # (``answered_calls`` above 0) or from an invoker that cannot say (``None``) is not known to be unbilled.
+        if (not recorded and not _provider_completed(root, digest[7:23])
+                and getattr(invoker, "answered_calls", None) == 0 and provider_refusal_unbilled(exc)):
             # The provider refused before any work (no credit, unpaid, a spend limit, a refused key): it bills
             # nothing. Settled at $0, its hold released and no attempt counted; the research is held for this run
             # and the job's next run asks again under a new reservation (as the room planner does).
@@ -951,8 +956,8 @@ def _run_agent(*, path: Path, root: Path, digest: str, binding: Mapping[str, Any
             os.replace(temporary, path)
             _retire_unbilled_refusal(path=path, root=root, digest=digest, receipt=receipt, task_context=task_context)
             raise ValueError(f"website_object_spec_agent_provider_refused_unbilled:{type(exc).__name__}") from exc
-        # A 5xx, a plain rate limit, a timeout or any other failure is not known to have billed nothing: its
-        # receipt stays submitting and holds its reservation for reconciliation.
+        # A 5xx, a plain rate limit, a timeout, a refusal after an answered turn or any other failure is not known
+        # to have billed nothing: its receipt stays submitting and holds its reservation for reconciliation.
         raise ValueError(f"website_object_spec_agent_failed:{type(exc).__name__}") from exc
     audit.write_manifest()
     findings = ObjectSpecFindings.model_validate(invocation.output).model_dump(mode="json")

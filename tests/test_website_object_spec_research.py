@@ -632,6 +632,7 @@ class _ProviderRefusingThenWorking(_Invoker):
                  "reservation_id": canonical_digest(identity), "projected_max_cost_usd": .2}
         value["inference_reservation_digest"] = canonical_digest(value, digest_field="inference_reservation_digest")
         self.record_reservation(value)
+        self.answered_calls = 0  # As the SDK invoker counts them: the refusal below is this run's first turn.
         if self.refusals:
             self.refusals -= 1
             self.calls.append((spec, input_value))
