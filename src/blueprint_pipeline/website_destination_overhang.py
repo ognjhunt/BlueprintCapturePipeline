@@ -10,7 +10,11 @@ identity), and is judged only in that pose. A spot holds it when:
 
 - its centre and the scorer's disc about it (``website_target_radius``; the footprint where that is smaller) rest
   on one connected, near-level surface by ``support_under``'s own rules: compile's own lookup, window, level and
-  connectivity, its nine probes the disc's centre, corners and edge midpoints;
+  connectivity, its nine probes the centre, corners and edge midpoints of the square about the disc. That square's
+  corners lie 1.41 radii out, past the disc: where one falls off a narrow surface turned in plan while the disc
+  lies wholly on it (job move-the-lamp-2: a 16 cm glass shelf at 59 degrees, the disc 6.4 cm from its nearest
+  edge), the surface is looked up again with the nine probes inside the disc (its inscribed square), so the
+  search below still runs;
 - the disc the scorer will use there lies wholly on that surface's outline (``support_outline``), as the sealer's
   admission reads it;
 - at least ``RESTING_OUTLINE_MIN_SHARE`` of the footprint lies over that outline, read on the
@@ -36,8 +40,19 @@ A named area and the places offered to the site are only ever ones that hold it 
 sealer's admission). Wherever relocation, the named area or a site's stored choice finally puts it, it is read
 again there (``Placement.settle``): a spot that holds all of it drops the record; one that no longer holds it moves
 to the nearest spot near it that does, or back to the spot first placed, recorded. A job that had a spot that
-holds the object never stops for it. A footprint with no such spot returns None, and compile stops exactly as
-before. Every value is an estimate, never a measurement.
+holds the object never stops for it.
+
+Where every spot tested with the disc on the surface and half the footprint over it refused only for other geometry
+in its box (``IN_THE_WAY``), the object still goes to the nearest of them (``_through``): only privacy, rights and
+money stop a job, and the estimated box takes in the whole object, not only the base that rests (job move-the-lamp-2,
+25 Nov: the lamp's shade against the wall behind the glass shelf, the shelf's own estimate 8 cm uncertain, so the
+lamp and its rule were left out of the package). From there the spot judges it without that rule, so a named area,
+a site's choice and ``settle`` read it alike, and the placement carries the search's record, flagged
+``scene_estimate:destination_box_meets_room`` (``Placement.fields``); every reader words it
+(``website_destination_unheld.BOX_MEETS_ROOM_NOTE``). Any other footprint with no such spot returns None, and compile
+stops exactly as before; given ``why``, it is filled with what the search found (``unheld``), which compile keeps as
+``destination_unheld`` and every reader words (``website_destination_unheld``): no surface under its centre, or no
+spot with the disc on the surface and half the footprint over it. Every value is an estimate, never a measurement.
 """
 from __future__ import annotations
 
@@ -45,16 +60,22 @@ from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 
-from .atlas_scene_estimates import DESTINATION_OVERHANG
+from .atlas_scene_estimates import DESTINATION_BOX_MEETS_ROOM, DESTINATION_OVERHANG
 from .task_evaluation_surface_target import SUPPORT_HEIGHT_TOLERANCE_M
 from .website_support_geometry import (FITTED_MAX_FACE_TILT_DEGREES, REGION_EDGE_ROUNDING_M, RESTING_OUTLINE_GRID_STEPS,
                                        RESTING_OUTLINE_MIN_SHARE, destination_clear_of_start, same_support_surface,
                                        search_window_m, support_outline, support_under)
+from .website_destination_unheld import IN_THE_WAY, NO_SURFACE, TOO_SMALL
 from .website_surface_target_admission import WEBSITE_TARGET_TOLERANCE_M
 
 BASIS = "centre_and_disc_over_the_surface_box_clear"
 #: Spots one footprint apart tried outward from, nearest first, when nothing within one footprint holds the object.
 CLUTTER_SEEDS = 24
+#: Why a spot does not hold the object: the first rule it fails, in ``_Spot.holds``' order.
+NEAR_START, TOO_LITTLE_OVER, NEAR_AN_EDGE, IN_ITS_BOX = (
+    "near_its_start", "too_little_of_it_over_the_surface", "disc_past_an_edge", "other_geometry_in_its_box")
+#: The placement's record where other geometry stood in its box at every spot that otherwise held it (``_through``).
+PLACED_THROUGH = "placed_with_other_geometry_in_its_box"
 
 
 def _plan(up: int) -> list[int]:
@@ -188,6 +209,8 @@ class _Spot:
             self.obstacles = _Obstacles(mesh, surface, low, high, up=up, up_sign=up_sign, top=top,
                                         window=search_window_m(placement_residual_m) / meters_per_unit, itself=itself)
         self.lattice_points = 0
+        self.refused: dict[str, int] = {}  # each spot a search tested and did not hold, by the rule it failed
+        self.through = False  # other geometry in its box no longer refuses a spot (``_through``)
 
     def box(self, centre: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         low, high = np.zeros(3), np.zeros(3)
@@ -198,17 +221,23 @@ class _Spot:
     def share(self, centre: np.ndarray) -> float:
         return float(self.outline.covers(_points(centre, self.half)).mean())
 
-    def holds(self, centre: np.ndarray, share: float, radius: float) -> bool:
-        """The disc of ``radius`` on the surface, enough of the footprint over it, nothing else in its box there,
-        and clear of its start on the surface it starts on."""
+    def refusal(self, centre: np.ndarray, share: float, radius: float) -> str | None:
+        """The first rule ``centre`` fails, in ``holds``' order; None when it holds the object."""
         if self.start is not None:
             point = np.zeros(3)
             point[self.plan] = centre
             if not destination_clear_of_start(*self.start, point, up=self.up, clearance=self.clearance):
-                return False
-        return (share >= RESTING_OUTLINE_MIN_SHARE and self.outline is not None
-                and self.outline.holds(centre, radius, tolerance=REGION_EDGE_ROUNDING_M / self.mpu)
-                and not self.obstacles.meet(*self.box(centre)))
+                return NEAR_START
+        if share < RESTING_OUTLINE_MIN_SHARE or self.outline is None:
+            return TOO_LITTLE_OVER
+        if not self.outline.holds(centre, radius, tolerance=REGION_EDGE_ROUNDING_M / self.mpu):
+            return NEAR_AN_EDGE
+        return IN_ITS_BOX if not self.through and self.obstacles.meet(*self.box(centre)) else None
+
+    def holds(self, centre: np.ndarray, share: float, radius: float) -> bool:
+        """The disc of ``radius`` on the surface, enough of the footprint over it, nothing else in its box there,
+        and clear of its start on the surface it starts on."""
+        return self.refusal(centre, share, radius) is None
 
     def nearest(self, around: np.ndarray, radius: float) -> tuple[np.ndarray, float, int] | None:
         """The nearest spot within one footprint of ``around`` that holds the object: its centre, share and the
@@ -232,8 +261,10 @@ class _Spot:
         centres, shares = centres[held], shares[held]
         order = np.argsort(np.linalg.norm(centres - around, axis=1), kind="stable")
         for tested, index in enumerate(order, start=1):
-            if self.holds(centres[index], float(shares[index]), radius):
+            why = self.refusal(centres[index], float(shares[index]), radius)
+            if why is None:
                 return centres[index], float(shares[index]), tested
+            self.refused[why] = self.refused.get(why, 0) + 1
         return None
 
     def across(self, around: np.ndarray, radius: float) -> tuple[np.ndarray, float, int] | None:
@@ -268,13 +299,51 @@ class _Spot:
                 "lattice_points": self.lattice_points, "flag": DESTINATION_OVERHANG, "physical_measurement": False}
 
 
+def unheld(spot: _Spot | None, half: np.ndarray, meters_per_unit: float) -> dict[str, Any]:
+    """What a search that found no spot holding the object found (``spot`` None: no surface under its centre).
+
+    ``cause`` only where the counts settle it: no surface; no spot tested with the disc on the surface and half the
+    footprint over it (``TOO_SMALL``); or every spot tested that had both refused only for geometry in its box
+    (``IN_THE_WAY``). Spots are counted each time a search tested one; a spot searched from two seeds counts twice."""
+    refused = dict(sorted((spot.refused if spot is not None else {}).items()))
+    cause = (NO_SURFACE if spot is None else None if refused.get(NEAR_START) else
+             IN_THE_WAY if refused.get(IN_ITS_BOX) else TOO_SMALL)
+    return {"status": "no_spot_holds_it", "basis": BASIS, **({"cause": cause} if cause else {}),
+            "spots_tested": sum(refused.values()), "refused": refused,
+            "footprint_m": sorted(float(2 * value * meters_per_unit) for value in half), "orientation": "as_placed",
+            "physical_measurement": False}
+
+
+def _through(spot: _Spot, around: np.ndarray, radius: float, half: np.ndarray, meters_per_unit: float
+             ) -> tuple[tuple[np.ndarray, float, int] | None, dict[str, Any]]:
+    """The nearest spot to ``around`` that holds the object but for other geometry in its box, and the record of the
+    search that found none clear (``unheld``, flagged); (None, that record) unless other geometry was its only cause
+    (``IN_THE_WAY``). From then on ``spot`` judges every spot without that rule."""
+    found = unheld(spot, half, meters_per_unit)
+    if found.get("cause") != IN_THE_WAY:
+        return None, found
+    spot.through = True
+    near = spot.across(around, radius)
+    if near is None:  # a spot failed only that rule, so one holds now; were none found, it stops as before
+        spot.through = False
+        return None, found
+    return near, {**found, "status": PLACED_THROUGH, "flag": DESTINATION_BOX_MEETS_ROOM}
+
+
 class Placement:
-    """The overhang placement compile carries from its destination check to where the object finally lands."""
+    """The overhang placement compile carries from its destination check to where the object finally lands; ``met``,
+    the search's record where other geometry stood in its box at every spot that otherwise held it (``_through``)."""
 
     def __init__(self, spot: _Spot, centre: np.ndarray, grounded: np.ndarray, record: dict[str, Any] | None,
-                 runtime_to_sim: Any):
-        self.spot, self.centre, self.grounded, self.record = spot, centre, grounded, record
+                 runtime_to_sim: Any, met: dict[str, Any] | None = None):
+        self.spot, self.centre, self.grounded, self.record, self.met = spot, centre, grounded, record, met
         self.runtime_to_sim = np.asarray(runtime_to_sim, dtype=float)
+
+    def fields(self) -> dict[str, Any]:
+        """The preparation's records of where the object lands: what hangs over (``destination_overhang``) and the
+        other geometry in its box there (``destination_box_meets_room``), each only when there is one."""
+        return {**({"destination_overhang": self.record} if self.record else {}),
+                **({"destination_box_meets_room": self.met} if self.met else {})}
 
     def _at(self, sealed: Mapping[str, Any]) -> tuple[np.ndarray, float]:
         """A sealed destination's centre (runtime plan) and the radius the scorer uses there (runtime units)."""
@@ -324,21 +393,31 @@ def centre_supported(mesh: Any, lower: Sequence[float], upper: Sequence[float], 
                      radius: float, runtime_to_sim: Any, start: tuple[Sequence[float], Sequence[float]],
                      start_support: Mapping[str, Any] | None, clearance: float,
                      look: Callable[..., Any] = support_under,
-                     itself: tuple[Sequence[float], Sequence[float]] | None = None
+                     itself: tuple[Sequence[float], Sequence[float]] | None = None,
+                     why: dict[str, Any] | None = None
                      ) -> tuple[dict[str, Any] | None, Placement | None, list]:
     """The surface, the placement and the position to place on (``position`` with its plan centre slid where
-    needed); (None, None, ``position``) when no spot holds the object. ``lower``/``upper`` are its footprint at
-    ``position``, ``start`` its start box on ``start_support`` with compile's ``clearance``, ``radius`` the
-    scorer's disc, ``look`` compile's own ``support_under`` lookup."""
+    needed), the spot nearest it that holds the object but for other geometry in its box where only that refused
+    every spot (``_through``); else (None, None, ``position``), and then ``why``, when given, filled with ``unheld``'s
+    record. ``lower``/``upper`` are its footprint at ``position``, ``start`` its start box on
+    ``start_support`` with compile's ``clearance``, ``radius`` the scorer's disc, ``look`` compile's own
+    ``support_under`` lookup."""
     lower, upper = np.asarray(lower, dtype=float), np.asarray(upper, dtype=float)
     plan = _plan(up)
     start_centre, half = (lower + upper)[plan] / 2, (upper - lower)[plan] / 2
     core_low, core_high = lower.copy(), upper.copy()
-    core = np.minimum(half, radius)
-    core_low[plan], core_high[plan] = start_centre - core, start_centre + core
-    surface = look(mesh, core_low, core_high, up=up, meters_per_unit=meters_per_unit, up_sign=up_sign,
-                   placement_residual_m=placement_residual_m)
+    core, inside = np.minimum(half, radius), np.minimum(half, radius / np.sqrt(2))
+    surface = None
+    # The square about the disc first; where a corner of it is off the surface, the square inside the disc.
+    for reach in (core, inside) if np.any(inside < core) else (core,):
+        core_low[plan], core_high[plan] = start_centre - reach, start_centre + reach
+        surface = look(mesh, core_low, core_high, up=up, meters_per_unit=meters_per_unit, up_sign=up_sign,
+                       placement_residual_m=placement_residual_m)
+        if surface is not None:
+            break
     if surface is None:
+        if why is not None:
+            why.update(unheld(None, half, meters_per_unit))
         return None, None, list(position)
     same = start_support is not None and same_support_surface(surface, dict(start_support))
     spot = _Spot(mesh, surface, lower, upper, up=up, up_sign=up_sign, meters_per_unit=meters_per_unit,
@@ -348,19 +427,23 @@ def centre_supported(mesh: Any, lower: Sequence[float], upper: Sequence[float], 
         # No outline to test a spot on: no spot is proven, but the surface is reported (compile keeps a whole
         # footprint's own support then; an overhang has nothing to stand on).
         return surface, None, list(position)
-    share = spot.share(start_centre)
+    share, met = spot.share(start_centre), None
     if spot.holds(start_centre, share, radius):
         found = (start_centre, share, 1)
     else:
         found = spot.across(start_centre, radius)
         if found is None:
-            return None, None, list(position)
+            found, met = _through(spot, start_centre, radius, half, meters_per_unit)
+            if found is None:
+                if why is not None:
+                    why.update(met)
+                return None, None, list(position)
     centre = found[0]
     placed = list(position)
     for offset, axis in enumerate(plan):
         placed[axis] = float(centre[offset])
     record = spot.record(centre, found[1], start_centre, found[2])
-    return surface, Placement(spot, centre, start_centre, record, runtime_to_sim), placed
+    return surface, Placement(spot, centre, start_centre, record, runtime_to_sim, met), placed
 
 
 def destination_points(row: Mapping[str, Any], frames: Sequence[Mapping[str, Any]], matrix: Any) -> np.ndarray | None:
@@ -393,12 +476,15 @@ def placed_clear(mesh: Any, lower: Sequence[float], upper: Sequence[float], posi
     With no support under the whole footprint, the object may still hold with its centre over one, an overhang
     flagged (``centre_supported``). With one, it can still hold something else there (clutter on a table): only
     when other geometry (never the object's own scan where it starts, ``start``) stands in the object's box at
-    the grounded centre does it slide to the nearest spot that holds it; no such spot is the old stop. Otherwise,
+    the grounded centre does it slide to the nearest spot that holds it; with none, the nearest that holds it but
+    for that geometry (``_through``). Otherwise,
     and wherever no outline can be read to test it, it takes exactly the path it always took, and compile's own
-    relocation keeps it off its start."""
+    relocation keeps it off its start. ``why``, when given, is filled as ``centre_supported`` fills it wherever no
+    spot holds the object."""
     if whole is None:
         return centre_supported(mesh, lower, upper, position, start=start, start_support=start_support, itself=start,
                                 **options)
+    why = options.pop("why", None)
     lower, upper, grounded = np.asarray(lower, dtype=float), np.asarray(upper, dtype=float), list(position)
     plan = _plan(options["up"])
     spot = _Spot(mesh, whole, lower, upper, up=options["up"], up_sign=options.get("up_sign", 1),
@@ -407,11 +493,15 @@ def placed_clear(mesh: Any, lower: Sequence[float], upper: Sequence[float], posi
     centre = (lower + upper)[plan] / 2
     if spot.outline is None or spot.obstacles is None or not spot.obstacles.meet(*spot.box(centre)):
         return whole, None, grounded
-    found = spot.across(centre, options["radius"])
+    found, met = spot.across(centre, options["radius"]), None
     if found is None:
-        return None, None, grounded
+        found, met = _through(spot, centre, options["radius"], (upper - lower)[plan] / 2, options["meters_per_unit"])
+        if found is None:
+            if why is not None:
+                why.update(met)
+            return None, None, grounded
     placed = list(grounded)
     for offset, axis in enumerate(plan):
         placed[axis] = float(found[0][offset])
     record = spot.record(found[0], found[1], centre, found[2])
-    return whole, Placement(spot, found[0], centre, record, options["runtime_to_sim"]), placed
+    return whole, Placement(spot, found[0], centre, record, options["runtime_to_sim"], met), placed

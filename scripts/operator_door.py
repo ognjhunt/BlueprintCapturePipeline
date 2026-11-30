@@ -23,6 +23,8 @@ laptop too. Standard library only.
     python3 scripts/operator_door.py retire-parked-delivery <bucket>/scenes/site-*/captures/<capture> \
         --approval-evidence "<owner approval>" [--apply] --wait
     python3 scripts/operator_door.py test-job --idempotency-key K --label L --footage-id F --description "..." --wait
+    python3 scripts/operator_door.py test-job-retry-now itest-<40 hex> --reason "the fix it waited for is live" --wait
+    python3 scripts/operator_door.py test-company ensure|send|answer|accept|site-link|page|outcome-questions [itest-<40 hex>] [--state S --inputs T] [--day 14|45|90] --wait
 
 Authentication: in a cloud session the egress proxy adds the bearer token, so
 nothing is configured in the VM and no header is sent. Elsewhere the token
@@ -54,6 +56,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any
@@ -69,7 +72,8 @@ MAX_RELEASE_PROVENANCE_BYTES = 16 * 1024
 # and the printed outcome carries the first reason.
 _TERMINAL_OK = {"deployed", "upgraded", "planned", "retired", "restored", "listed", "renewed", "released",
                 "legacy_owner_census_observed", "repaired", "extended", "already_covered", "superseded",
-                "confirmed", "already_confirmed", "already_restored", "already_retired", "submitted"}
+                "confirmed", "already_confirmed", "already_restored", "already_retired", "submitted",
+                "brought_forward", "acted"}
 GITHUB_API = "https://api.github.com/repos/ognjhunt/BlueprintCapturePipeline"
 # The only job that attests a main commit. Its success is what a deploy's verification needs.
 ATTESTING_JOB = "SBOM, license, and provenance contract"
@@ -112,6 +116,15 @@ def auth_headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"} if token else {}
 
 
+#: How long one request may wait for the door's answer.
+REQUEST_TIMEOUT_SECONDS = 120
+#: A file or folder read may wait longer: the door reads the whole file before it answers, and for a large package
+#: that took more than two minutes (stress test, 2026-11-27: a 128 MB company package failed twice at 120 s and came
+#: whole in 80 s once the client waited).
+FILE_READ_TIMEOUT_SECONDS = 900
+FILE_READ_ROUTES = frozenset({"/fs/read", "/fs/archive"})
+
+
 def _request(method: str, route: str, query: dict[str, Any] | None = None, body: Any = None,
              *, checked_error_max_bytes: int | None = None):
     url = base_url() + route
@@ -122,7 +135,8 @@ def _request(method: str, route: str, query: dict[str, Any] | None = None, body:
     if data is not None:
         request.add_header("Content-Type", "application/json")
     try:
-        return urllib.request.urlopen(request, timeout=120)  # nosec B310 - operator-configured URL
+        timeout = FILE_READ_TIMEOUT_SECONDS if route in FILE_READ_ROUTES else REQUEST_TIMEOUT_SECONDS
+        return urllib.request.urlopen(request, timeout=timeout)  # nosec B310 - operator-configured URL
     except urllib.error.HTTPError as error:
         if checked_error_max_bytes is not None:
             code = ""
@@ -417,7 +431,8 @@ def _terminal(state: dict[str, Any]) -> bool | None:
 _LONGEST_DEPLOY_WAIT_SECONDS = 8 * 3600
 
 
-def _wait(request_id: str, *, timeout: float, poll: float) -> int:
+def _wait(request_id: str, *, timeout: float, poll: float,
+          annotate: Callable[[dict[str, Any]], None] | None = None) -> int:
     deadline = time.monotonic() + timeout
     last = None
     while True:
@@ -429,6 +444,8 @@ def _wait(request_id: str, *, timeout: float, poll: float) -> int:
             last = summary
         verdict = _terminal(state)
         if verdict is not None:
+            if annotate is not None:
+                annotate(state)
             _print(state)
             return 0 if verdict else 1
         if time.monotonic() >= deadline:
@@ -438,7 +455,22 @@ def _wait(request_id: str, *, timeout: float, poll: float) -> int:
         time.sleep(poll)
 
 
-def _submit(body: dict[str, Any], args: argparse.Namespace) -> int:
+HANDOFF_ROOT = "/var/lib/blueprint/pubsub-handoffs"
+
+
+def handoff_bucket() -> str:
+    """The host's one handoff bucket, as the door lists its handoff root: a test-job retry-now names it, so the door
+    makes only that job's scene writable. Several (or none) cannot be chosen between here: name one with --bucket."""
+    names = [row.get("name") for row in _json("GET", "/fs/list", {"path": HANDOFF_ROOT}).get("entries") or []
+             if row.get("type") == "dir" and isinstance(row.get("name"), str)
+             and not row["name"].startswith((".", "_"))]
+    if len(names) != 1:
+        raise SystemExit(f"test-job-retry-now: {len(names)} handoff buckets under {HANDOFF_ROOT}; name one with --bucket")
+    return names[0]
+
+
+def _submit(body: dict[str, Any], args: argparse.Namespace,
+            annotate: Callable[[dict[str, Any]], None] | None = None) -> int:
     import uuid
     operation_key = getattr(args, "operation_key", None) or str(uuid.uuid4())
     print(f"operation key: {operation_key} (reuse --operation-key after a lost response)", file=sys.stderr)
@@ -448,7 +480,22 @@ def _submit(body: dict[str, Any], args: argparse.Namespace) -> int:
         _print(accepted)
         return 0
     print(f"spooled {accepted['id']}", file=sys.stderr)
-    return _wait(accepted["id"], timeout=args.timeout, poll=args.poll)
+    return _wait(accepted["id"], timeout=args.timeout, poll=args.poll, annotate=annotate)
+
+
+def _with_test_company_answer(state: dict[str, Any]) -> None:
+    """A finished ``test-company`` request's own answer (the release module's report, with the website's answer under
+    ``website``), read back through the door's file read, which refuses credential-shaped content, and put beside the
+    request's state as ``test_company_result``, so one JSON document is printed."""
+    path = (state.get("outcome") or {}).get("result")
+    if not isinstance(path, str) or not path.endswith(".test-company.json"):
+        return
+    try:
+        with _request("GET", "/fs/read", {"path": path}) as response:
+            state["test_company_result"] = json.loads(response.read())
+    except (DoorError, ValueError) as error:
+        state["test_company_result"] = None
+        print(f"the result {path} could not be read: {error}", file=sys.stderr)
 
 
 def _github_json(route: str) -> dict[str, Any]:
@@ -845,7 +892,26 @@ def build_parser(*, checked_mode: bool = False) -> argparse.ArgumentParser:
     test_job = commands.add_parser("test-job", help="start one internal test job from the website's test footage")
     for flag in ("--idempotency-key", "--label", "--footage-id", "--description"):
         test_job.add_argument(flag, required=True)
+    test_job.add_argument("--simulation", choices=("now", "on_request"),
+                          help="on_request: the job waits for its simulation to be asked for, as a site's job "
+                               "does (default: the website asks for it when it makes the job)")
     _add_wait(test_job, 600)
+    company = commands.add_parser("test-company", help="act for Blueprint's internal test company on a test job")
+    company.add_argument("action", choices=("ensure", "send", "site-link", "answer", "accept", "page", "outcome-questions"))
+    company.add_argument("job_id", nargs="?", help="the test job's id, itest-<40 hex> (all but ensure)")
+    company.add_argument("--job", dest="job_option", help="the test job's id, as the positional names it")
+    company.add_argument("--state", choices=("interested", "declined", "needs_something", "tested_can_do",
+                                             "tested_cannot_yet"), help="the answer (answer only)")
+    company.add_argument("--inputs", default="", help="the answer's words (answer only; some answers need a few)")
+    company.add_argument("--day", type=int, choices=(14, 45, 90), default=14,
+                         help="which date's outcome questions to ask now (outcome-questions only)")
+    _add_wait(company, 300)
+    retry_now = commands.add_parser("test-job-retry-now",
+                                    help="bring one internal test job's scheduled retries forward to now; timing only")
+    retry_now.add_argument("job_id", help="the test job's id, itest-<40 hex>")
+    retry_now.add_argument("--reason", required=True, help="why; recorded with who asked (<= 500 chars)")
+    retry_now.add_argument("--bucket", help="the handoff bucket holding the job's scene (default: the host's only one)")
+    _add_wait(retry_now, 600)
     selected = commands.add_parser("selected-handoff", help="inspect one immutable original handoff; dispatch uses existing admission")
     selected.add_argument("--selector-file", required=True, help="private JSON with exact generation/hash/size selectors")
     selected_modes = selected.add_mutually_exclusive_group()
@@ -949,7 +1015,28 @@ def run(args: argparse.Namespace) -> int:
     elif command == "test-job":
         body = {"kind": "test-job", "idempotency_key": args.idempotency_key, "label": args.label,
                 "footage_id": args.footage_id, "description": args.description}
+        if args.simulation:  # sent only when chosen, so a door installed before the option takes the request
+            body["simulation"] = args.simulation
         return _submit(body, args)
+    elif command == "test-company":
+        body: dict[str, Any] = {"kind": "test-company", "action": args.action}
+        if args.job_id and args.job_option and args.job_id != args.job_option:
+            raise SystemExit(f"test-company {args.action}: two different test jobs named")
+        job_id = args.job_id or args.job_option
+        if args.action != "ensure":
+            if not job_id:
+                raise SystemExit(f"test-company {args.action}: name the test job (itest-<40 hex>)")
+            body["job_id"] = job_id
+        if args.action == "answer":
+            if not args.state:
+                raise SystemExit("test-company answer: --state is required")
+            body.update(state=args.state, inputs=args.inputs)
+        if args.action == "outcome-questions":
+            body["day"] = args.day
+        return _submit(body, args, annotate=_with_test_company_answer)
+    elif command == "test-job-retry-now":
+        return _submit({"kind": "test-job-retry-now", "job_id": args.job_id, "reason": args.reason,
+                        "bucket": args.bucket or handoff_bucket()}, args)
     elif command == "selected-handoff":
         with Path(args.selector_file).open("rb") as stream:
             raw = stream.read(4097)

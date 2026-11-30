@@ -252,6 +252,109 @@ Intended design: every upload is written to one record before it is sent, and st
   - failed units 1: `blueprint-gpu-spend-guard.service`. Its journal shows the run ending with status 2 after `runpod pod query failed`, at 15:08Z and again at 15:11Z. That is the retired RunPod key, not this release: the guard has been blocked on `runpod_inventory_query_failed` since 11-13, and the owner deletes the key on the host;
   - counted spend $302.04, admission allowed, 0 live instances.
 
+## Deploy on 2026-11-26 outside the D-08 window, for privacy (`e8602a0`)
+
+- **On the owner's word, for privacy:** the owner asked to merge #3759 and #3760 and deploy the withdrawal fix. D-08 allows a privacy fix outside the window. The request names it in its operation key, `privacy:withdrawal-plan-timeout:pr3759`.
+- **Before, 19:40Z and 19:56Z (door status and requests):**
+  - active release `ffa1e34`, `commit_proven` true, no blockers;
+  - no deploy unit, no activation hold, no paid-launch lock held, and the door queue empty;
+  - last deploy at 08:30Z (`20261126T083034Z-deploy-795c6a63`);
+  - November counted spend $350.24 of the $400 limit, admission allowed.
+- **Which commit:** `e8602a0` (#3759), not main's head `7214711` (#3760). #3760 is not a privacy fix, so it ships with the next window deploy. Main CI's "SBOM, license, and provenance contract" job attested `e8602a0` (run 45885314418).
+- **19:56:16Z, `e8602a0`:** request `20261126T195616Z-deploy-50639c37`; deployed by 20:10Z (receipt `iteration_e8602a0655ee_door.json`).
+- **What the release carries since `ffa1e34`:**
+  - #3759: the withdrawal plan keeps what each run's records name, in `run-scan-cache/` under the withdrawal report root, and reads again only the runs that changed. The hourly pass reads for at most 25 minutes and keeps at least one new run; the site is then `scanning`, not failed.
+  - Before it, the only withdrawal ever recorded (`site-capture-ceba4511…`) was killed at the unit's 45-minute start timeout on all four tries: 11-25 at 03:11Z, 05:58Z and 11:55Z, and 11-26 from 14:34Z to 15:19Z. Each plan read at least 9 GiB of run records, mostly the retired early trial's policy canaries.
+- **After, 20:10:56Z:**
+  - active release `e8602a0`, `commit_proven` true, no blockers;
+  - the intake service reports the same commit;
+  - no deploy unit, door queue empty;
+  - receipt: no paused lane disarmed, failed or held;
+  - failed units 1: `blueprint-gpu-spend-guard.service`. That is the retired RunPod key, as since 11-13;
+  - counted spend $350.29, admission allowed.
+- **The withdrawal:**
+  - Its state from the old release is still `failed` (4 failures, `interrupted_while_planning`). Its 24-hour backoff makes the next attempt 2026-11-27 16:21Z, the first on this release. No door request kind brings it forward. It is inside the 30 days the privacy policy promises: the Pipeline acknowledged it on 11-25.
+  - `door status` `website_withdrawal_deletion.approval_status` reads `absent`. Deletion waits for the owner's standing approval at `/etc/blueprint/website-withdrawal-deletion-approval.json`, which the owner installs by hand as root.
+- **Next window:** `7214711` (#3760) ships with the next window deploy. A source-geometry view with no valid depth is left out and named, which unsticks the `austin-apartment-floors` test job.
+
+## The owner's approval for withdrawal deletion ships with the release (2026-11-26)
+
+- **Owner decision, 2026-11-26 about 20:15Z:** "i approve - lets fix this for now and future", on a readiness check's finding that the one withdrawal on the host had deleted nothing and that the approval file was absent.
+- **What changed:** the approval is a committed file, `config/website_withdrawal_deletion_standing_approval.v1.json` (cool-off 72 hours, no expiry, no `garbage_collection_policy_class`). The hourly pass reads it when the host has no file of its own at `/etc/blueprint/website-withdrawal-deletion-approval.json`; a file there is read instead whenever it exists, so an expired one still stops deletion at once. Nobody installs anything by hand, and a rebuilt host has the approval. Runbook: `docs/runbooks/beta-operations.md` section 8.
+- **The withdrawal (`site-capture-ceba4511…`):** acknowledged 2026-11-25 02:25Z, so its cool-off ends 2026-11-28 02:25Z. Its next plan is 2026-11-27 16:21Z (the 24-hour backoff from the old release). The first pass after both applies it. Not yet proven: no apply has run on the host.
+- **Still open for a complete deletion:** `BLUEPRINT_WEBSITE_WITHDRAWAL_SOURCE_BUCKET` is not known to be set on the host. Without it the source bucket prefix stays and the receipt names it under `remaining`. Read the first receipt before changing that.
+
+## The withdrawal plan no longer waits on offloaded runs older than the site (2026-11-27)
+
+- **Found by an offline proof on 2026-11-27:** the hourly pass never reads offloaded archives, so a pointer-only run whose sealed pointer names no site was always `unresolved` (`website_withdrawal_deletion_offloaded_run_binding_undetermined`). With any such row the pass never applies. The host has 144 readable pointers of that kind. So the one withdrawal (`site-capture-ceba4511…`) would have stayed `unresolved`, planned again every 6 hours, until the overdue page on 12-16 and past the 30-day promise on 12-25.
+- **Read through the door (read-only) on 2026-11-27:** the newest readable no-site pointer says it was offloaded at 2026-11-23 01:22:43Z. The site's earliest record is 15:22:49Z that day (the oldest file time under the site; the job ledger's `started_at` is 15:22:51Z). That is about 14 hours later. There is no workspace retirement receipt for the site.
+- **What changed:**
+  - a pointer-only run that names no site is cleared when its sealed evidence-offload pointer says it left the host more than 6 hours before the site's earliest record there. That record is the earlier of the listener's job ledger times and every file time under the site. Equal times, a missing or odd time, another pointer kind, a leftover, an unreadable ledger or a retired workspace keep the run undetermined;
+  - the rule only takes rows off the unresolved list. A cleared run, its pointer and its archive stay. The plan and the receipt list each one with its reason and both times;
+  - the first plan seals the site's earliest record in the withdrawal journal, so a plan after the apply, when the ledger is gone, still has it;
+  - an apply left `incomplete` only for want of the source bucket is not applied again until the bucket is named. Before, it wrote a second receipt 6 hours later and from the third try failed every hour on the write-once receipt (`lifecycle_artifact_conflict`), without ever reaching the failing alert. Now there is one receipt, and the state and `summary.json` carry `owner_action`;
+  - the drill's world has an unrelated older run, and the drill fails unless it is cleared and left untouched.
+- **Tests:** a host-shaped plan resolves; the hourly pass plans, waits out a 72-hour cool-off, applies and keeps the older runs; each unsafe case stays undetermined; the source bucket case writes one receipt and finishes once the bucket is set. Runbook: `docs/runbooks/beta-operations.md` section 8, "Offloaded runs older than the site".
+- **Not proven, and still open:**
+  - not deployed. Until it is, the plan due after 2026-11-27 16:21Z ends `unresolved`.
+  - The door could not open 74 other pointer-only runs (`open_failed`). The door reads as `blueprint`, as the unit does. If the unit cannot read them either, the plan stays `unresolved` on `website_withdrawal_deletion_record_unreadable` until the owner gives them their run root's owner and group. Their file times are not used.
+  - Whether the host sets `BLUEPRINT_WEBSITE_WITHDRAWAL_SOURCE_BUCKET`, and whether the unit has Google Cloud Storage credentials, is not known. Without the bucket the receipt is `incomplete` and the site pages as `website_withdrawal_deletion_unresolved` after 72 hours. With the bucket but no credentials every pass fails and backs off.
+- **2026-11-27, review (not deployed, not pushed):** a review found one unsafe case and one older alerting defect.
+  - Unsafe: a site whose workspace was retired and then made again by a later delivery. The retention code moves the old receipt aside, so the rule read the new ledger's late start and cleared the run that held the first life's footage. Narrowed: a receipt moved aside or a receipt temporary (`.<site>.retired.v1.json.*`), or a job ledger row with `source: scene_retirement_receipt`, now counts as a retired workspace, and nothing is cleared. A restored workspace leaves the same trace, so its runs stay undetermined too. The rule only became narrower.
+  - Alerting: each clean plan set the failure count to 0 before the apply, so an apply failing on every pass never paged as failing, only as overdue at 21 days. Now a failed apply counts, and a failed pass keeps the time the site has been blocked.
+  - Corrected: the pointer's time is the clean-up tick's start, not the moment of archiving. The 6-hour margin holds because the clean-up unit stops a tick at 3 hours. A plan writes `site_earliest_record.json` once; it is not read-only.
+  - The rule never clears a run offloaded after the site came. Any such run whose pointer names no site makes the plan `unresolved` again. Runbook section 8 lists the owner's steps before the first apply: the 74 unreadable pointers, the source bucket before the apply, and reading the first plan before the cool-off ends.
+- **2026-11-27, second review (not deployed, not pushed):** two older gaps, each closed by a stop-gap that only does less. A retirement receipt moved aside named a workspace archive the plan never listed, so an apply could leave it unmentioned; the plan is now `unresolved` on `website_withdrawal_deletion_moved_aside_retirement_receipt`, and deleting that archive is still owed. Retention could retire a withdrawn site's workspace with its tombstone, hiding the withdrawal from the pass; it now never retires a workspace with a tombstone (`withdrawal_tombstone_present`). The tracker's withdrawal has no retirement receipt on the host (read 2026-11-27), so neither gap has touched it.
+
+## The host's state backup needs no hand-installed secret (2026-11-26)
+
+- **Owner decision, 2026-11-26:** on the readiness check's finding that the control plane's state had no backup, "i approve - lets fix this for now and future". Asked how, the owner chose a key pair made in that session and the B2 bucket the host already uses.
+- **Before:** the backup existed in code since 11-11 and never ran. It waited on six files the owner had to install as root under `/etc/blueprint/control-plane-backup/` (a dedicated bucket, its key and an encryption key). None was installed; `door status` showed `control_plane_backup_not_configured` on every tick.
+- **What changed:**
+  - each generation is sealed with its own key, and that key is sealed to the owner's public key, `config/control_plane_state_backup_recipient.v1.json` (RSA-4096, OAEP-SHA256; fingerprint `sha256:0cc6f1c5…e956b8`). The host holds no backup secret and cannot read a backup;
+  - the bytes go under `control-plane-state/generations/` in the artifact store's bucket, through the files already in `/etc/blueprint/provider-secrets/`;
+  - a restore needs the owner's private key (`BLUEPRINT_CONTROL_PLANE_BACKUP_PRIVATE_KEY_FILE`). The rebuild script reads it from `--secrets-from` and never installs it; it cannot be waived.
+- **The private key:** handed to the owner as a file on 2026-11-26. It is in no repository and on no host.
+- **Not proven:** no backup has run on the host yet, so it is not known that the artifact store's key may list and delete object versions under the new prefix, or what lifecycle rules the bucket has. No restore, drill or rebuild has run. Runbook: the last section of `docs/runbooks/beta-operations.md`.
+- **Deploys on 2026-11-26 outside the D-08 window, for privacy:** `adcf33b` ([#3762](https://github.com/ognjhunt/BlueprintCapturePipeline/pull/3762), the standing approval for withdrawal deletion ships with the release). It also carries `7214711` (#3760).
+- **Deployed 2026-11-26:** `adcf33b` by 22:59Z and `2d9de22` ([#3763](https://github.com/ognjhunt/BlueprintCapturePipeline/pull/3763)) by 23:26Z; each `commit_proven`, no blockers.
+- **First run on the host, 23:33Z to 23:43Z (`g-20261126T233326415149Z-9164810d`):** `incomplete`, `control_plane_backup_time_bound_reached`, after 34,010 files and 3.33 GB of records in 4.5 CPU minutes. The state is far larger than the design assumed, and the stream was packed at gzip level 9.
+  - Proven by that run: the artifact store's key writes, lists and deletes object versions under `control-plane-state/generations/`. Its uploaded parts were deleted and the ledger reads `deleted`.
+  - `latest.json` was private to root, so `door cat` refused it and the per-root sizes could not be read.
+  - The timer was stopped through the door (`20261126T234614Z-unit-56528866`) until the fix is live; a door hold on it is refused (`hold_unit_profile_refused`).
+- **Fix:** gzip level 1 (about five times the records per CPU second), the run's reports readable like the ledger, the timer hourly instead of every 15 minutes, and the stale page at three hours. Each run reads and uploads all of the state, so the cadence is what CPU, outbound transfer and the bucket pay for. The full size is not known until a run completes.
+- **Second run, 2026-11-27 00:43Z to 00:55Z on `f7d9d80` ([#3764](https://github.com/ognjhunt/BlueprintCapturePipeline/pull/3764)):** `incomplete` again at the time bound, after 51,090 files and 5.19 GB. Its report, now readable, names the cause: 5.16 GB and 48,141 files of that were under `gpu_spend_guard/`, still unfinished. `billing-audit/` there holds 72,235 folders of raw provider billing responses, about 1.4 MB each, and `metered-call-events/` 31,655 folders of the reconciler's call log.
+- **Fix:** those two folders are left out of the backup and counted in each report. The spend ledger, the admission lock, the billing export and the daily snapshot beside them stay in. A lost host loses that history of raw provider responses; the next reconciler run refetches what admission needs.
+- **Third run, 01:22Z to 01:32Z on `df641f5` ([#3765](https://github.com/ognjhunt/BlueprintCapturePipeline/pull/3765)):** the exclusion held (`gpu_spend_guard` 37 files, 14.5 MB) and the run walked 54 roots, but it was `incomplete` at the time bound once more: 100,641 files and only 496 MB, in 4.9 CPU minutes. The limit was now the number of small files (61,871 under `sam31-preparation-executions`, 25,292 under `completed-replay-cache-retention`), at about 3 ms of CPU each.
+- **Fix:** `classify_path`, which the backup asks about every file, compared the path with all 145 storage roots and split each root's path again on every call. It now keeps the answer per directory. Measured on 12,000 record files: 0.58 ms of CPU a file before, 0.105 ms after. A test compares it with the plain rule on over 500 paths.
+- **Fourth run, 02:08Z to 02:19Z on `439ebdb` ([#3766](https://github.com/ognjhunt/BlueprintCapturePipeline/pull/3766)):** 189,689 files in the same ten minutes and 3.2 CPU minutes, and `incomplete` at the time bound again. 149,169 of those files were under `sam31-preparation-executions/`: its queue holds 486 records, and `watchdog-cgroup-cleanup/` beside them holds 148,683 one-line sweep receipts, the last written 2026-11-12.
+- **Fix:** that folder is left out and counted, and a run's time bound is 20 minutes (the unit's start timeout 30). With it and `billing-audit/` left out, the roots walked so far hold about 40,000 files and 0.5 GB.
+- **First complete backup, 2026-11-27 02:56:52Z to 03:00:54Z on `b22546f` ([#3767](https://github.com/ognjhunt/BlueprintCapturePipeline/pull/3767)):** `g-20261127T025654406120Z-9e7008ad`, `complete` and `sealed` in the ledger.
+  - 75 roots, 72,944 files, 1.01 GB before packing, 23 parts, in four minutes and 1.7 CPU minutes.
+  - Sealed to `sha256:0cc6f1c5…e956b8`, the owner's public key.
+  - Retention ran and found nothing older to delete; no withdrawal purge was pending.
+  - Largest roots: `beta-policy-screening-work` 313 MB (15,189 records; 16,347 files that are not records left out), `scene-project-spend` 211 MB, `task-evaluation-configured-controls` 82 MB, `task-evaluation-scene-intents` 81 MB. Most files: `completed-replay-cache-retention`, 25,292.
+  - The unit's failed state cleared and the timer is armed hourly.
+- **Alerts this work raised:** the unit failed four times (23:43Z, 00:55Z, 01:32Z, 02:19Z), each reported by the failure notifier, and `control_plane_backup_stale` was in the capacity summary of 02:56:58Z, three hours after the first attempt and four minutes before the first complete run ended. The timer was stopped through the door between runs so that it did not fail on its own schedule.
+- **Deploys on 2026-11-27 for this, outside the D-08 window (each `commit_proven`, no blockers):** `f7d9d80` by 00:30Z, `df641f5` by 01:22Z, `439ebdb` by 02:08Z, `b22546f` by 02:56Z. No paid launch lock was held and the door queue was empty before each.
+- **Still not done:** no restore has run. The drill needs the owner's private key (runbook, last section). At one run an hour and seven days kept, the bucket holds about 168 generations.
+
+## Deploy on 2026-11-28 in the D-08 window (`3352b21`)
+
+- **On the owner's word:** the owner approved putting the deployment-offer release live on 2026-11-28. The website change ([WebApp #1469](https://github.com/ognjhunt/Blueprint-WebApp/pull/1469)) sets `simulation_on_request` on new jobs, so this release went first. Nothing had deployed in the window that opened at 15:00Z; the last deploy was `d8cff46` at 00:54Z.
+- **Before, 21:12Z (door status):**
+  - active release `d8cff46`, `commit_proven` true, no blockers;
+  - no deploy unit, no activation hold, none of the 7 paid-launch locks held, and the door queue empty (0 parked, pending or processing);
+  - launch activations and leases processing: 0; live GPU instances: 0 at Vast, DigitalOcean and GCP;
+  - failed units 1: `blueprint-gpu-spend-guard.service`. It was already failed at 19:58Z, before this work. Its RunPod inventory query fails, so provider-zero is unverified for RunPod. Not caused by this release and not fixed by it;
+  - November counted spend $355.46 of the $400 limit, admission allowed.
+- **Which commit:** main's head `3352b21` ([#3776](https://github.com/ognjhunt/BlueprintCapturePipeline/pull/3776)). CI on it finished green at 21:10Z.
+- **21:12:27Z, `3352b21`:** request `20261128T211227Z-deploy-eb3bc1a6`, operation key `d08-window:simulation-on-request:pr3776`; receipt `iteration_3352b21668fa_door.json` written at 21:24:12Z.
+- **After, 21:24Z:** active release `3352b21`, `commit_proven` true, no blockers, queue empty, no lock held. Failed units: still only the spend guard.
+- **What the release carries since `d8cff46`:** #3776 only. A website job whose sealed task context carries `simulation_on_request` ends its preparation waiting for a company's request, and a signed route records that request; every existing job builds as before. The doctrine fragment says "deployment offer".
+- **Then:** WebApp #1469 was merged at about 21:26Z, after this release was active.
+- **Not done here:** the installed operator door has not had its upgrade, so `test-job --simulation on_request` is not accepted yet.
+
 ## Metering and retry rollout on 2026-11-20
 
 - **WebApp.** The site's journey changes ([WebApp #1330](https://github.com/ognjhunt/Blueprint-WebApp/pull/1330)) and named overhead with Gemini settlements ([WebApp #1331](https://github.com/ognjhunt/Blueprint-WebApp/pull/1331)) are live: `version.json` read `285edc01d172942e92f45beb496669c5bc8e3ca2` at about 02:46Z.

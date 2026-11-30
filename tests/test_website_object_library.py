@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from blueprint_pipeline import website_library_asset as asset
+from blueprint_pipeline import website_library_catalog as library_catalog
 from blueprint_pipeline import website_object_library as library
 from blueprint_pipeline.decision_evidence_contracts import canonical_digest
 from blueprint_pipeline.website_supplied_mesh import LIBRARY_SUBJECT, supplied_mesh_configuration
@@ -83,7 +84,17 @@ def _index(tmp_path: Path, records: list[dict] | None = None) -> dict[str, Path]
                  _record("Ceramic_Mug", "Ceramic Mug", size=(0.13, 0.1, 0.11), categories=["Bottles and Cans and Cups"])]}
     path = tmp_path / "object_library_gso.v1.json"
     path.write_text(json.dumps(index))
-    return {"google_scanned_objects": path}
+    return deploy({"google_scanned_objects": path})
+
+
+def deploy(indexes: dict[str, Path]) -> dict[str, Path]:
+    """Make ``indexes`` the deployed catalog for the rest of the test, as a release ships its own: compile and the
+    company package look a sealed model up in it (``website_library_catalog.rights_now``). A later index of the same
+    library replaces the earlier one, as a deploy would; ``tests/conftest.py`` restores the release's after the test."""
+    current = library_catalog.INDEXES
+    base = {} if current is library_catalog.SHIPPED_INDEXES else dict(current)
+    library_catalog.INDEXES = {**base, **indexes}
+    return indexes
 
 
 def _entries(tmp_path: Path) -> list[dict]:
@@ -343,9 +354,10 @@ def test_a_model_of_other_proportions_leaves_the_parametric_shape_then_the_paid_
     assert opening["library_not_used"] == "website_object_library_object_opens" and "authoring_backend" in opening
     assert supplied_mesh_configuration(_configuration(), parametric=None, **{**options, "subject_id": "carton"}) == \
         _configuration()
-    # A file changed since it was fetched is never used.
+    # A file changed since it was fetched is never used: its pinned bytes are fetched again first (stress round 2),
+    # and with the network down it leaves the next source.
     Path(subject["files"][0]["path"]).write_bytes(_box_obj(0.6, 0.4, 0.31))
-    changed = supplied_mesh_configuration(_configuration(), parametric=None,
+    changed = supplied_mesh_configuration(_configuration(), parametric=None, library_fetch=Fetcher(fail=True),
                                           **{**options, "sim_max": [0.6, 0.4, 0.3]})
     assert changed["library_not_used"] == "library_file_changed" and changed["authoring_backend"] == "artisan_v1"
 
@@ -425,8 +437,9 @@ def test_the_disclosure_records_a_supplied_mesh_with_no_provider_and_names_the_p
 
 # --- the company's package: the model's own file, its credit and its license --------------------------------
 
-#: The model's own file and the job's object part, which is built from it; Google's own copyright notice, kept.
-CREDIT = ("- scene/files/library_model.usda and object.usdz: Sterilite Storage Tote, Blue by Google (Copyright 2020 "
+#: The model's own file, the job's object part, which is built from it, and the layer of its simulated variations;
+#: Google's own copyright notice, kept.
+CREDIT = ("- scene/files/library_model.usda, object.usdz and variations.usda: Sterilite Storage Tote, Blue by Google (Copyright 2020 "
           "Google LLC.), from Google Scanned Objects "
           f"({API}/Sterilite_Storage_Tote_Blue/1/Sterilite_Storage_Tote_Blue.zip), under CC BY 4.0 "
           "(https://creativecommons.org/licenses/by/4.0/). Blueprint converted it from OBJ and scaled it to fit "
@@ -523,14 +536,17 @@ def _job_with_a_library_object(tmp_path: Path):
                                        subject_id="tote", sim_min=[0.7, 1.8, 0.0], sim_max=[1.3, 2.2, 0.3],
                                        library=_subject(job.capture / "lib"),
                                        library_root=job.capture / "pipeline/website_scene_preparation/model")
-    (job.capture / "pipeline/website_scene_preparation/preparation.json").write_text(
-        json.dumps({"authoring_inputs": {"configuration": made}}))
+    preparation = job.capture / "pipeline/website_scene_preparation/preparation.json"
+    preparation.write_text(json.dumps({"authoring_inputs": {"configuration": made}}))
+    job.seal_record(bound_to=preparation)  # the half was compiled from this preparation's revision
     return job, made, set(_library_topologies(Path(design["model_file"]["path"])))
 
 
 #: Every file a company receives holding the model's geometry, by the state of the model's own file at packaging.
-HOLDING = {"kept": ["object.usdz", "scene/files/library_model.usda", "scene/room_collision.usdc"],
-           "deleted": ["object.usdz", "scene/room_collision.usdc"], "changed": ["object.usdz", "scene/room_collision.usdc"]}
+# ``variations.usda`` composes the object with its simulated variations (``website_object_variations``): named too.
+HOLDING = {"kept": ["object.usdz", "scene/files/library_model.usda", "scene/room_collision.usdc", "variations.usda"],
+           "deleted": ["object.usdz", "scene/room_collision.usdc", "variations.usda"],
+           "changed": ["object.usdz", "scene/room_collision.usdc", "variations.usda"]}
 
 
 @pytest.mark.parametrize("model_file", ["kept", "deleted", "changed"])
@@ -571,22 +587,25 @@ def test_every_shipped_file_holding_the_models_geometry_is_named_in_its_credit(t
                                           lambda design: design.update(attribution="Google")])
 def test_an_object_from_a_library_model_whose_credit_cannot_be_read_never_leaves(tmp_path, break_credit):
     """Rights is a hard stop: without its credit, the object built from a library model may not leave in a package
-    (refused as a package that may not leave, not shipped bare); a package without the object is not refused."""
+    (refused, never shipped bare); a package without the object is not refused, so the half gives way to the room
+    floor (``refused_half``), as a half whose own scene cannot be staged does."""
     from blueprint_pipeline import website_company_simulation as sim
     from blueprint_pipeline import website_library_notes as notes
-    from tests.test_website_company_simulation import World
+    from tests.test_website_company_simulation import World, _manifest
     job, made, _ = _job_with_a_library_object(tmp_path)
     break_credit(made["library_design"])
-    (job.capture / "pipeline/website_scene_preparation/preparation.json").write_text(
-        json.dumps({"authoring_inputs": {"configuration": made}}))
+    preparation = job.capture / "pipeline/website_scene_preparation/preparation.json"
+    preparation.write_text(json.dumps({"authoring_inputs": {"configuration": made}}))
+    job.seal_record(bound_to=preparation)  # its own preparation reads; only the credit in it does not
     source = sim.simulation_source(job.capture, queue_root=job.queue)
     assert source["library_refusal"] == notes.CREDIT_UNREADABLE and not source.get("library_models")
     with pytest.raises(sim.PackageRefused) as refused:
         sim.build_package(source, tmp_path / "package.zip", literals=[])
-    assert refused.value.reason == notes.CREDIT_UNREADABLE and not isinstance(refused.value, sim.ShapeRefused)
+    assert refused.value.reason == notes.CREDIT_UNREADABLE and isinstance(refused.value, sim.ShapeRefused)
     world = World(job)
     result = world.publish()
     assert result["status"] == "refused" and result.get("reason") == notes.CREDIT_UNREADABLE and not world.delivered
+    assert _manifest(job)["refused_half"]["reason"] == notes.CREDIT_UNREADABLE  # its floor ships in its place
     room = {**source, "files": {prim: row for prim, row in source["files"].items() if row["role"] != "task_object"}}
     assert notes.refusal(room) is None
 
@@ -594,7 +613,7 @@ def test_an_object_from_a_library_model_whose_credit_cannot_be_read_never_leaves
 def _index_files() -> list[Path]:
     """Every file a library reads: each index, and each part an index lists."""
     files = []
-    for path in library.INDEXES.values():
+    for path in library_catalog.SHIPPED_INDEXES.values():
         files.append(path)
         files += [path.parent / part["file"] for part in json.loads(path.read_text()).get("parts") or []]
     return files
@@ -611,7 +630,7 @@ def test_both_library_indexes_ship_in_the_wheel_and_the_sdist():
     manifest = [line.split(None, 1)[1].strip() for line in (root / "MANIFEST.in").read_text().splitlines()
                 if line.startswith("include ")]
     files = _index_files()
-    assert len(files) > len(library.INDEXES)  # the SimReady index is in parts
+    assert len(files) > len(library_catalog.SHIPPED_INDEXES)  # the SimReady index is in parts
     for path in files:
         assert path.is_file(), path
         relative = path.relative_to(package).as_posix()
@@ -676,7 +695,7 @@ def test_a_missing_or_changed_index_part_makes_that_library_unavailable_never_pa
     assert status["nvidia_simready"]["reason"] == f"{reason}:{parts[1]['file']}"
     assert status["google_scanned_objects"]["status"] == "read"
     # The job's choice records it beside its other reasons: the catalog it read, and why a library offered nothing.
-    monkeypatch.setattr(library, "INDEXES", partial)
+    monkeypatch.setattr(library_catalog, "INDEXES", partial)
     record = library.decide_library_object(task_context=TASK, plan_row={**ROW, "name": "forklift", "variety": None},
                                            output_root=tmp_path / "choice", fetch=Fetcher())
     assert {row["library"]: row["status"] for row in record["catalog_libraries"]} == {

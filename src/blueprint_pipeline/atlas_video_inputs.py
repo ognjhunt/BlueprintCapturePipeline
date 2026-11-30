@@ -194,23 +194,37 @@ TASK_AREA_BELOW_QUALITY = "task_area_below_quality"
 #: No surrounding frame connected: the scene is the task area's own views, and the room around it is
 #: generated from that footage (``atlas_scene_estimates`` flags both).
 SURROUNDINGS_NOT_CONNECTED = "surrounding_scene_none_connected"
+#: A surrounding frame whose overlap path would take the selection past its frame budget is left out and
+#: reported as uncaptured, like an unconnected one (``atlas_scene_estimates`` flags it). Before 2026-11-10
+#: it ended the selection with ``atlas_coverage_exceeds_frame_budget``, which the same video repeats.
+OVER_FRAME_BUDGET = "surrounding_scene_over_frame_budget"
+#: The frame budget is how many views the reviewed pose dollars buy (``selection_frame_budget``), or an
+#: operator's lower limit. Until 2026-11-24 a working-area frame past it, and a room whose every surrounding
+#: frame was left out with some only for it, still refused with ``atlas_coverage_exceeds_frame_budget``. The
+#: same video and allowance repeat it, and nothing raises the allowance, yet its word "budget" read as a money
+#: wait, rechecked every 30 minutes until the job's 7-day deadline, for nothing. A shorter video need not fit
+#: either: the working area is what must fit. So Blueprint handles it: the frame is left out and named like an
+#: unconnected one (the anchor is always kept, so the object's start still comes from the views that see it),
+#: and a room none of whose views fits is generated from the task area's views, named for the budget. Nothing
+#: past the budget is bought.
+TASK_AREA_OVER_FRAME_BUDGET = "task_area_over_frame_budget"
+SURROUNDINGS_PAST_FRAME_BUDGET = "surrounding_scene_none_within_frame_budget"
+#: The two ways no surrounding frame is in the views: none connected, or none fitted the budget.
+NO_SURROUNDINGS_KEPT = frozenset({SURROUNDINGS_NOT_CONNECTED, SURROUNDINGS_PAST_FRAME_BUDGET})
 SURROUNDING_GAP_DECISIONS = {"surrounding_scene_below_quality": "below the reviewed sharpness or clipping policy",
                              "surrounding_scene_unconnected": "not connected by overlapping views",
                              TASK_AREA_UNCONNECTED: "not connected by overlapping views",
                              TASK_AREA_BELOW_QUALITY: "below the reviewed sharpness or clipping policy",
-                             "surrounding_scene_over_frame_budget": "left out to keep the views within the frame budget"}
-#: A surrounding frame whose overlap path would take the selection past its frame budget is left out and
-#: reported as uncaptured, like an unconnected one (``atlas_scene_estimates`` flags it). Before 2026-11-10
-#: it ended the selection with ``atlas_coverage_exceeds_frame_budget``, which the same video repeats. A
-#: working-area frame past the budget still refuses: that budget is what the job's money buys.
-OVER_FRAME_BUDGET = "surrounding_scene_over_frame_budget"
+                             OVER_FRAME_BUDGET: "left out to keep the views within the frame budget",
+                             TASK_AREA_OVER_FRAME_BUDGET: "left out to keep the views within the frame budget"}
 
 
 def _covered(review, diagnostics) -> bool:
     """Whether every reviewed task frame and some surrounding frame are in the connected views."""
     return review.get('review_scope') != 'observed_room_only' and not any(
         isinstance(row, Mapping)
-        and row.get("decision") in {TASK_AREA_UNCONNECTED, TASK_AREA_BELOW_QUALITY, SURROUNDINGS_NOT_CONNECTED}
+        and row.get("decision") in {TASK_AREA_UNCONNECTED, TASK_AREA_BELOW_QUALITY, TASK_AREA_OVER_FRAME_BUDGET,
+                                    *NO_SURROUNDINGS_KEPT}
         for row in diagnostics)
 
 
@@ -293,8 +307,10 @@ def select_coverage_views(*, frames, features, maximum_frames, requirements, anc
         while cursor not in selected:
             chain.append(cursor)
             cursor = parent[cursor]
-        if target in context and len(selected) + len(chain) > maximum_frames:
-            drop(target, OVER_FRAME_BUDGET)
+        if len(selected) + len(chain) > maximum_frames:
+            # The overlap path is already the fewest views (breadth first), so no other path fits:
+            # left out and named, the anchor kept (``TASK_AREA_OVER_FRAME_BUDGET``).
+            drop(target, OVER_FRAME_BUDGET if target in context else TASK_AREA_OVER_FRAME_BUDGET)
             continue
         cursor = target
         while cursor not in selected:
@@ -306,16 +322,11 @@ def select_coverage_views(*, frames, features, maximum_frames, requirements, anc
                                 "inlier_matches": support, "median_displacement_preview_pixels": round(displacement, 3),
                                 "decision": "required_coverage_or_overlap_bridge"})
             cursor = previous
-        if len(selected) > maximum_frames:
-            raise ValueError("atlas_coverage_exceeds_frame_budget")
     over_budget = {row["frame_id"] for row in diagnostics if row.get("decision") == OVER_FRAME_BUDGET}
-    if context and context <= set(dropped) and over_budget:
-        # Every surrounding frame was left out, and some only for the budget: the video shows the
-        # room, but the budget the job's money sets cannot hold it.
-        raise ValueError("atlas_coverage_exceeds_frame_budget")
     if context and context <= set(dropped):
-        # No surrounding frame connects: build from the task area's views; the room is generated from them.
-        diagnostics.append({"decision": SURROUNDINGS_NOT_CONNECTED,
+        # No surrounding frame is in the views: build from the task area's views; the room is generated from
+        # them. Named for the budget when some surrounding frame connected but did not fit in it.
+        diagnostics.append({"decision": SURROUNDINGS_PAST_FRAME_BUDGET if over_budget else SURROUNDINGS_NOT_CONNECTED,
                             "frame_ids": [frames[i]["frame_id"] for i in sorted(context)]})
     if len(selected) < 2:
         # A room anchor may be one view. Find its genuinely overlapping,
@@ -542,6 +553,13 @@ def selection_frame_budget(review: Mapping[str, Any]) -> int:
     return count
 
 
+#: What a retained selection was made from and asked for: the video, its survey, the scene-state review, the
+#: privacy screen, and the profile its caller passes (the recorded one, ``website_atlas_pipeline._splat_input_options``).
+_SELECTION_IDENTITY = ("source_video_digest", "survey_digest", "scene_state_review_digest", "privacy_screen",
+                       "splat_frame_target", "relative_sharpness_fraction", "minimum_source_frames",
+                       "repose_view_cost_usd")
+
+
 def _retained_video_inputs(*, root, survey, review, frames, capacity, budget_frames, minimum_frames=0,
                            splat_frame_target=0, relative_sharpness_fraction=0, repose_view_cost_usd=0):
     """Reuse a completed CPU handoff only with its current source/privacy bytes.
@@ -589,7 +607,7 @@ def _retained_video_inputs(*, root, survey, review, frames, capacity, budget_fra
     reviewed = working | surrounding | set(review.get("additional_input_frame_ids") or [])
     require(recorded == {row.get("frame_id") for row in diagnostics if row.get("decision") in SURROUNDING_GAP_DECISIONS}
             and recorded <= reviewed and not recorded & set(ids))
-    none_connected = any(row.get("decision") == SURROUNDINGS_NOT_CONNECTED for row in diagnostics)
+    none_connected = any(row.get("decision") in NO_SURROUNDINGS_KEPT for row in diagnostics)
     require(review.get("anchor_frame_id") in ids and working <= set(ids) | recorded
             and (bool(surrounding & set(ids)) or (none_connected and surrounding <= recorded)))
     policy = plan.get("frame_policy") or {}
@@ -617,24 +635,39 @@ def _retained_video_inputs(*, root, survey, review, frames, capacity, budget_fra
     support_count = decisions.count("overlapping_support_view")
     spread_count = decisions.count("time_spread_view")
     require(0 <= support_count + spread_count <= len(prepared) - cover_count)
-    require(inputs.get("binding") == {
+    current_binding = {
         "source_video_digest": survey["source_video_digest"], "maximum_frames": maximum,
         "adapter_version": 3, "survey_digest": survey["digest"],
         "scene_state_review_digest": canonical_digest(review), "privacy_screen": privacy,
         **splat_profile, **sharpness_profile, **selection_profile,
-        **({"repose_view_cost_usd": repose_view_cost_usd} if repose_view_cost_usd else {})})
+        **({"repose_view_cost_usd": repose_view_cost_usd} if repose_view_cost_usd else {})}
+    current_policy = {"basis": "accuracy_first", "provider_input_capacity": capacity,
+                      "frame_target": maximum, "connected_cover_frames": cover_count,
+                      "distinct_views_added": len(prepared) - cover_count - support_count - spread_count,
+                      **({**splat_profile, "time_spread_views_added": spread_count,
+                          "splat_frame_target_met": len(prepared) >= splat_frame_target}
+                         if splat_frame_target else {}),
+                      **({**sharpness_profile, "relative_sharpness_floor": round(floor, 4),
+                          "cover_frames_below_relative_sharpness_floor": below}
+                         if relative_sharpness_fraction else {}),
+                      **({**selection_profile, "overlapping_support_views_added": support_count,
+                          "minimum_source_frames_met": len(prepared) >= minimum_frames} if minimum_frames else {})}
+    binding = inputs.get("binding") or {}
+    if binding != current_binding or policy != current_policy:
+        # A selection an earlier release made for this video, survey, review, privacy screen and profile: kept as
+        # written, as the pose request binds its digest. Comparing its binding and policy whole with what today's
+        # code computes beside them (the adapter version, the policy's fields, the floor's computation and
+        # rounding) refused every step past view selection on any such change (2026-11-24 sweep). Its frames,
+        # coverage, privacy and dollars are checked as before; another profile or capacity still refuses.
+        require(all(binding.get(key) == current_binding.get(key) for key in _SELECTION_IDENTITY)
+                and type(binding.get("maximum_frames")) is int and binding["maximum_frames"] >= cover_count
+                and policy.get("basis") == "accuracy_first"
+                # The caller passes the recorded capacity unless an operator set an explicit limit: one that differs
+                # asks for a new selection, never a rewrite of this one.
+                and policy.get("provider_input_capacity") == capacity
+                and policy.get("frame_target") == binding["maximum_frames"] == plan.get("maximum_frames"))
+        maximum = binding["maximum_frames"]
     require(plan.get("maximum_frames") == maximum and plan.get("selected_frame_count") == len(prepared)
-            and policy == {"basis": "accuracy_first", "provider_input_capacity": capacity,
-                           "frame_target": maximum, "connected_cover_frames": cover_count,
-                           "distinct_views_added": len(prepared) - cover_count - support_count - spread_count,
-                           **({**splat_profile, "time_spread_views_added": spread_count,
-                               "splat_frame_target_met": len(prepared) >= splat_frame_target}
-                              if splat_frame_target else {}),
-                           **({**sharpness_profile, "relative_sharpness_floor": round(floor, 4),
-                               "cover_frames_below_relative_sharpness_floor": below}
-                              if relative_sharpness_fraction else {}),
-                           **({**selection_profile, "overlapping_support_views_added": support_count,
-                               "minimum_source_frames_met": len(prepared) >= minimum_frames} if minimum_frames else {})}
             and plan.get("privacy_screen") == privacy
             and plan.get("task_and_surrounding_scene_covered") is _covered(review, plan.get("diagnostics") or [])
             and (review.get('review_scope') != 'observed_room_only' or plan.get('observed_room_only') is True)
@@ -853,7 +886,10 @@ def prepare_video_inputs(*, survey_path: Path, review: Mapping[str, Any], output
     # Scene preparation reads the posed views as source geometry, so keep the
     # exact document the pose binds to, not only its digest.
     retained = root / GEOMETRY_INPUTS_FILE
-    if retained.is_file() and json.loads(retained.read_text()) != inputs:
+    # Inputs a run wrote before it stopped short of its plan (no retained selection): no pose request was made from
+    # them while ``atlas_pose_inputs.json`` is absent, so today's selection replaces them; refusing did so forever.
+    if (retained.is_file() and json.loads(retained.read_text()) != inputs
+            and (root / "atlas_pose_inputs.json").exists()):
         raise ValueError("atlas_geometry_inputs_identity_conflict")
     write_json(retained, inputs)
     # Surrounding-scene frames left out are reported, never claimed as covered.

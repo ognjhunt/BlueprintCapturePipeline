@@ -177,11 +177,14 @@ def preparation_webapp_request(*, task_context: Mapping[str, Any], operation: st
 
 
 def reserve_website_sam_spend(*, task_context: Mapping[str, Any], binding_digest: str,
-                            maximum_cost_usd: float, request_count: int, source_video_digest: str | None = None) -> tuple[dict[str, Any], Any]:
+                            maximum_cost_usd: float, request_count: int, source_video_digest: str | None = None,
+                            retain_admission: Callable[[Mapping[str, Any]], None] | None = None) -> tuple[dict[str, Any], Any]:
+    """``retain_admission`` keeps the WebApp's granted admission before the local recheck, so a run that stops
+    before its dispatch leaves a hold the next run can reuse (``meta_sam31``)."""
     return reserve_website_preparation_spend(task_context=task_context, binding_digest=binding_digest,
         maximum_cost_usd=maximum_cost_usd, request_count=request_count,
         resource_class="evaluator_api", provider="meta", source_video_digest=source_video_digest,
-        atlas_auxiliary=source_video_digest is not None)
+        atlas_auxiliary=source_video_digest is not None, retain_admission=retain_admission)
 
 
 def reserve_website_preparation_spend(*, task_context: Mapping[str, Any], binding_digest: str,
@@ -190,8 +193,11 @@ def reserve_website_preparation_spend(*, task_context: Mapping[str, Any], bindin
                                      source_video_digest: str | None = None,
                                      atlas_auxiliary: bool = False,
                                      retained_admission: Mapping[str, Any] | None = None,
-                                     retain_admission: Callable[[Mapping[str, Any]], None] | None = None) -> tuple[dict[str, Any], Any]:
-    """The controller obtains an exact, one-dispatch grant from the shared cap."""
+                                     retain_admission: Callable[[Mapping[str, Any]], None] | None = None,
+                                     held_ahead_usd: float | None = None) -> tuple[dict[str, Any], Any]:
+    """The controller obtains an exact, one-dispatch grant from the shared cap. ``held_ahead_usd``: what the job's
+    scored object still needs, counted beside this quote and never held (a further object's ARTISAN reservation,
+    ``website_build_budget.reserve_at_removal``); the admission must echo it, as every field of the command."""
     import time
 
     from .paid_resource_admission import require_paid_resource_admission, require_paid_resource_budget
@@ -211,9 +217,14 @@ def reserve_website_preparation_spend(*, task_context: Mapping[str, Any], bindin
         if provider not in {"meta", "google"} or source_video_digest is None:
             raise ValueError("website_atlas_auxiliary_binding_invalid")
         command["atlas_auxiliary"] = True
+    if held_ahead_usd is not None:
+        command["held_ahead_usd"] = held_ahead_usd
     # Avoid an orphaned remote hold when the local monitor already refuses.
     # A report can still expire during the RPC, so this is only a precheck.
-    require_paid_resource_budget(resource_class=resource_class)
+    # The account's month must have room for this purchase's quote; the grant
+    # below is judged again at the receipt's own ``maximum_cost_usd``.
+    require_paid_resource_budget(resource_class=resource_class, maximum_cost_usd=maximum_cost_usd,
+                                 allocation_binding_digest=binding_digest)
     operator_file = os.getenv("BLUEPRINT_ATLAS_OPERATOR_ADMISSION_FILE", "").strip()
     if operator_file:
         if source_checkpoint is not None:
@@ -247,6 +258,15 @@ def reserve_website_preparation_spend(*, task_context: Mapping[str, Any], bindin
         # local budget. A restart must never turn a bare already_reserved
         # answer into authority or overwrite the original receipt with it.
         retain_admission(dict(value))
+    if value.get("status") == "already_reserved":
+        # The website lets only the first transaction dispatch, and this run holds no record of that one: no grant.
+        # The refusal is the one ``require_paid_resource_admission`` gives an admission that is not admitted, typed so
+        # a caller that proved it sent nothing under the hold can set it aside (``meta_sam31``, stress round 2).
+        # The lease is read first, as the chokepoint reads it: a worker that lost the capture says so, not this.
+        from .core.handoff_lease import handoff_lease_checkpoint
+        from .paid_resource_admission import PaidResourceAlreadyReserved
+        handoff_lease_checkpoint("paid_resource_admission")
+        raise PaidResourceAlreadyReserved(["paid_resource_admission_not_admitted"], value)
     grant = require_paid_resource_admission(
         metered_admission(value, job_id=task_context.get("request_id"), provider=provider),
         resource_class=resource_class, expected_schema_version="paid_lane_admission.v1")
@@ -280,11 +300,13 @@ def require_current_website_source(task_context: Mapping[str, Any]) -> None:
 
 
 def reuse_website_preparation_spend(*, admission: Mapping[str, Any], binding_digest: str,
-                                    now: float | None = None, job_id: str | None = None) -> Any:
-    """The in-process grant of a retained Gemini reservation whose last dispatch provably bought nothing.
+                                    now: float | None = None, job_id: str | None = None,
+                                    provider: str = "google") -> Any:
+    """The in-process grant of a retained Gemini or Meta reservation whose last dispatch provably bought nothing.
 
-    Only ``website_gemini_receipts`` calls this, for an intent the provider refused before any work
-    (429/503, or Gemini's credits-depleted 402) or one never dispatched: the same WebApp hold, never
+    ``website_gemini_receipts`` calls this for an intent the provider refused before any work
+    (429/503, or Gemini's credits-depleted 402) or one never dispatched; ``meta_sam31`` for a held
+    reservation under which no prompt has an intent: the same WebApp hold, never
     released, pays the next dispatch under the same binding. No new reservation is made. The admission's own validity (its binding,
     shape and ``expires_at_epoch``, which the WebApp sets to the grant's window) raises
     ``RetainedAdmissionUnusable``; the account and budget checks that run again raise as they
@@ -294,13 +316,15 @@ def reuse_website_preparation_spend(*, admission: Mapping[str, Any], binding_dig
 
     from .paid_resource_admission import require_paid_resource_admission
     expires = admission.get("expires_at_epoch")
-    if (admission.get("allocation_binding_digest") != binding_digest or admission.get("provider") != "google"
+    if provider not in ("google", "meta"):
+        raise ValueError("website_preparation_retained_admission_provider_invalid")
+    if (admission.get("allocation_binding_digest") != binding_digest or admission.get("provider") != provider
             or admission.get("resource_class") != "evaluator_api" or admission.get("status") != "admitted"
             or admission.get("schema_version") != "paid_lane_admission.v1" or admission.get("blockers") not in ([], None)
             or isinstance(expires, bool) or not isinstance(expires, (int, float))
             or not expires > (time.time() if now is None else now)):
         raise RetainedAdmissionUnusable("website_preparation_retained_admission_unusable")
-    return require_paid_resource_admission(metered_admission(admission, job_id=job_id, provider="google"),
+    return require_paid_resource_admission(metered_admission(admission, job_id=job_id, provider=provider),
                                            resource_class="evaluator_api",
                                            expected_schema_version="paid_lane_admission.v1")
 

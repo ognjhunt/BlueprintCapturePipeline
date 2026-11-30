@@ -32,6 +32,14 @@ delivery (``website_preparation_delivery_retirement``): one capture-relative pat
 of the shape the delivery index keys, and the owner's approval text. It moves
 that delivery's record to its terminal ``retired`` state, keeping every field;
 it changes nothing else, deletes nothing, starts no compute and moves no money.
+``test-job-retry-now`` (``operate``) runs the active release's ``internal_test_job_retry_now`` for one internal test
+job, as the service user, with no network: it sets that job's scheduled Atlas preview and preparation retries due now,
+at most once per release, and changes no count, wall, grant, spend or admission.
+``test-company`` (``operate``) runs the active release's ``internal_test_company_door`` as the service user: one signed
+call to the website for Blueprint's internal test company (ensure it, send it one internal test job, answer for it on
+one, press the site's Accept for it on one, one test job's site link, read its page of one, or ask one date's outcome
+questions of its introduction on one now). The website opens internal test jobs only to that company. The door spends nothing itself; a model pass the website's path starts (the screening
+of words, a page read's job brief) is held by the website against the job's USD 40 cap.
 """
 
 from __future__ import annotations
@@ -82,6 +90,10 @@ _SCOPES = {
     "retire-parked-delivery": "operate",
     # Starts one internal test job through the website's signed internal route; its spend passes every paid admission.
     "test-job": "operate",
+    # Brings one internal test job's next attempt forward to now, once per release; timing only, no network.
+    "test-job-retry-now": "operate",
+    # Acts for Blueprint's internal test company on internal test jobs only: one signed website call; nothing is spent.
+    "test-company": "operate",
     # Plans, or with apply empties, one owner-approved old experiment folder named in
     # experiment_purge.FOLDERS. It runs the door's own module; nothing can be restored.
     "purge-experiment-folder": "operate",
@@ -129,14 +141,30 @@ if DISPATCHER_HOLD_ONLY:
     # after proving no process, mount or recent write touches it, behind a
     # receipt. g1-841757-development is not admitted: the G1 trial's shared
     # inputs still point at it. It starts no compute and moves no money.
+    # The owner approved (2026-11-25, answering "Approve \"retry now\" for test jobs. Without it, every
+    # test retry after a fix waits hours." with "i approve") bringing one internal test job's scheduled
+    # retries forward to now (test-job-retry-now): at most once per release, as the service user with no
+    # network; it changes no count, wall, grant, spend or admission, and the job's next step asks every
+    # one of them again. A site's job is refused: only the door's own test jobs. The owner approved (2026-11-25,
+    # answering how the internal test company's buttons are pressed with "Both": "I add the signed route so I can test
+    # repeatedly by myself, and you click through once") acting for Blueprint's internal test company
+    # (test-company): one signed website call to ensure it, send it one internal test job, answer for it on one, or
+    # get one test job's site link. The website opens internal test jobs to that company only, its emails go to the
+    # owner's own inbox only, and its introductions are never billable; nothing is spent.
     _SCOPES = {kind: scope for kind, scope in _SCOPES.items()
                if kind in {"deploy", "unit", "door-upgrade", "hold", "release-hold", "selected-handoff",
-                           "retire-parked-delivery", "test-job",
+                           "retire-parked-delivery", "test-job", "test-job-retry-now", "test-company",
                            "retire-scene-workspace", "restore-scene-workspace", "purge-experiment-folder"}}
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _TEST_JOB_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{7,127}")
 _TEST_JOB_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}")
 _TEST_JOB_FOOTAGE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+# The website's id for a test job (Blueprint-WebApp server/routes/internal-test-jobs.ts internalTestJobId).
+_TEST_JOB_ID = re.compile(r"itest-[0-9a-f]{40}")
+# The answers a company gives on the website (Blueprint-WebApp client/src/lib/companyResponses.ts).
+_COMPANY_ANSWER_STATES = ("interested", "declined", "needs_something", "tested_can_do", "tested_cannot_yet")
+# The dates an introduction's outcome question is asked on (Blueprint-WebApp server/utils/jobOutcomes.ts).
+_OUTCOME_QUESTION_DAYS = (14, 45, 90)
 # A short logged reason to deploy past a live activation; the same pattern as
 # activation_hold.OVERRIDE_REASON. "fixes_live_activation" is the usual one.
 ACTIVATION_HOLD_OVERRIDE = re.compile(r"[a-z0-9][a-z0-9_:.-]{0,63}")
@@ -529,12 +557,58 @@ def validate_request(body: dict[str, Any]) -> dict[str, Any]:
     if kind == "test-job":
         # The website route's own patterns (Blueprint-WebApp server/routes/internal-test-jobs.ts).
         required = {"kind", "idempotency_key", "label", "footage_id", "description"}
-        if (set(body) != required or not all(isinstance(body[key], str) for key in required - {"kind"})
+        # Optional since 2026-11-28: ``on_request`` makes a test job that waits for its simulation to be asked
+        # for, as a site's job does; absent or ``now``, the website asks for it when it makes the job.
+        if body.get("simulation", "now") not in ("now", "on_request"):
+            raise RequestRefused("test_job_fields_invalid")
+        if (set(body) - {"simulation"} != required
+                or not all(isinstance(body[key], str) for key in required - {"kind"})
                 or not _TEST_JOB_KEY.fullmatch(body["idempotency_key"]) or not _TEST_JOB_LABEL.fullmatch(body["label"])
                 or not _TEST_JOB_FOOTAGE.fullmatch(body["footage_id"])
                 or not 1 <= len(body["description"].strip()) <= 2000):
             raise RequestRefused("test_job_fields_invalid")
         return {key: body[key] for key in sorted(body)}
+    if kind == "test-job-retry-now":
+        # The job by its website id, and why; the release module finds it in the door's own test-job records. The
+        # handoff bucket names the one scene its sandbox makes writable: the root runner cannot list the service
+        # user's folders to find it (Austin, 2026-11-25: the scene stayed read-only, EROFS on its Atlas lock).
+        _only(body, ("kind", "job_id", "reason", "bucket"))
+        job_id, reason, bucket = body.get("job_id"), body.get("reason"), body.get("bucket")
+        if not isinstance(job_id, str) or not _TEST_JOB_ID.fullmatch(job_id):
+            raise RequestRefused("test_job_retry_now_job_invalid")
+        if (not isinstance(reason, str) or reason != reason.strip() or not 1 <= len(reason) <= 500
+                or not reason.isprintable()):
+            raise RequestRefused("test_job_retry_now_reason_invalid")
+        if not isinstance(bucket, str) or not _BUCKET.fullmatch(bucket) or ".." in bucket:
+            raise RequestRefused("test_job_retry_now_bucket_invalid")
+        return {"kind": kind, "job_id": job_id, "reason": reason, "bucket": bucket}
+    if kind == "test-company":
+        # One action for Blueprint's internal test company, on an internal test job by its website id where it names one.
+        action, job_id = body.get("action"), body.get("job_id")
+        allowed = {"ensure": ("kind", "action"), "send": ("kind", "action", "job_id"),
+                   "site-link": ("kind", "action", "job_id"), "accept": ("kind", "action", "job_id"),
+                   "page": ("kind", "action", "job_id"), "outcome-questions": ("kind", "action", "job_id", "day"),
+                   "answer": ("kind", "action", "job_id", "state", "inputs")}
+        if action not in allowed:
+            raise RequestRefused("test_company_action_invalid")
+        _only(body, allowed[action])
+        if action == "ensure":
+            return {"kind": kind, "action": action}
+        if not isinstance(job_id, str) or not _TEST_JOB_ID.fullmatch(job_id):
+            raise RequestRefused("test_company_job_invalid")
+        if action == "outcome-questions":
+            day = body.get("day")
+            if type(day) is not int or day not in _OUTCOME_QUESTION_DAYS:
+                raise RequestRefused("test_company_day_invalid")
+            return {"kind": kind, "action": action, "job_id": job_id, "day": day}
+        if action != "answer":
+            return {"kind": kind, "action": action, "job_id": job_id}
+        state, inputs = body.get("state"), body.get("inputs", "")
+        if state not in _COMPANY_ANSWER_STATES:
+            raise RequestRefused("test_company_state_invalid")
+        if not isinstance(inputs, str) or len(inputs) > 2000 or not all(ch.isprintable() or ch == "\n" for ch in inputs):
+            raise RequestRefused("test_company_inputs_invalid")
+        return {"kind": kind, "action": action, "job_id": job_id, "state": state, "inputs": inputs}
     if kind == "restore-scene-workspace":
         _only(body, ("kind", "scene_id", "bucket"))
         scene_id, bucket = body.get("scene_id"), body.get("bucket")

@@ -22,17 +22,28 @@ an outage until the job's seven-day deadline; any other refusal, a defect or a
 step killed before it returned on the bounded refusal schedule. A money refusal
 waits as ``needs_input`` with its own code, re-asked every
 ``AUTHORITY_RECHECK_SECONDS`` until the job expires, as a missing grant does.
-Only a privacy or rights refusal fails at once. A deterministic refusal
+Only a privacy or rights refusal fails at once. A wall is read by its type
+(``hard_stops``) and then by its code's words, and a typed one stays parked on
+its wall (``WALL``), never reopened as a stop on no wall. A deterministic refusal
 (``deterministic_refusal``: the same inputs and code repeat it) gets no timed
 schedule: it waits as ``needs_input`` and its step runs again only once a
-release decides that step differently. A
-retry re-asks every gate; it never bypasses one. No operator command is needed
-for a retry; ``retry_failed_job`` reopens a job that has already ended.
+release decides that step differently. One that only a new capture clears
+(``_NEEDS_NEW_CAPTURE``: a room mesh that lies on none of its splat, 2026-11-24)
+ends at once as ``needs_input`` instead, and the website asks the site for a
+new video; one an earlier release left waiting ends so at its next check. A job
+parked for input on no wall (``_reopen_parked``) is reopened by the clock on the
+same refusal schedule, a new release bringing the next reopen forward, six
+reopens for each stop it parks on (18 at most in all); then its stop is its end (2026-11-24: only deploys reopened it,
+while its preparation waited seven days). A retry re-asks every gate; it never
+bypasses one. No operator command or deploy is needed for a retry;
+``retry_failed_job`` reopens a job that has already ended.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import contextvars
+import faulthandler
 import json
 import logging
 import os
@@ -44,7 +55,8 @@ from pathlib import Path
 from typing import Any
 
 from .atlas_preparation_job_control import (
-    STEP_IN_FLIGHT, _Withdrawn, PreparationJobBusy, _transition, _reason, _NEEDS_NEW_CAPTURE,
+    REOPEN_MARGIN_SECONDS, STEP_IN_FLIGHT, _NEEDS_TASK_INPUT, _WITHDRAWN, _Withdrawn, PreparationJobBusy, _transition,
+    WALL, _reason, _NEEDS_NEW_CAPTURE, admission_refusal_code, parked_without_wall as _parked_without_wall,
     preparation_job_lock as preparation_job_lock, retry_preparation_job as retry_preparation_job,
 )
 from .common import write_json
@@ -91,6 +103,11 @@ LATER_PASSES_SECONDS = 900 + 900 + 600 + 900
 #: edit's receipt ``submitting`` (2026-11-16, 16:23). The passes run first count against it, so the unit still
 #: ends in time: they leave the tick less, or (past this budget) no step at all.
 STEP_START_BUDGET_SECONDS = UNIT_TIMEOUT_SECONDS - LONGEST_STEP_SECONDS - LATER_PASSES_SECONDS
+#: A step still running this long after the unit's start has outrun the plan above, with every other job waiting
+#: behind it (2026-11-24, 11:41: one job's scale review, slowed at the batch slice's memory bound, held the tick
+#: two hours until the unit's limit killed it). The tick ends it here (``_ended_if_still_running``), as that
+#: limit would, 55 minutes sooner, and names where it stood.
+STEP_END_SECONDS = STEP_START_BUDGET_SECONDS + LONGEST_STEP_SECONDS
 #: The running tick's clock and the moment past which no paid stage starts (``tick`` sets it).
 _PAID_STAGE_DEADLINE: contextvars.ContextVar[tuple[Callable[[], float], float] | None] = contextvars.ContextVar(
     "website_atlas_preview_paid_stage_deadline", default=None)
@@ -123,15 +140,21 @@ _AWAITING_AUTHORITY = frozenset({
     "website_atlas_provider_retention_decision_required", "atlas_runtime_price_review_expired",
     # The site names its job (or the website drafts the sentence from the footage): re-checked
     # with the website's current context until the job's own deadline.
-    "website_task_not_named"})
-# A planner abstention can be re-examined after a source-review fix. It is not
-# proof that the recording must be replaced. Other selection failures keep
-# their existing non-retryable boundary.
-_NEEDS_TASK_INPUT = frozenset({"atlas_scene_subject_origin_uncertain", "atlas_scene_subject_origin_changed",
-                              "atlas_scene_requires_preserved_capture",
-                              "atlas_synthetic_subject_requires_preserved_capture"})
-_WITHDRAWN = frozenset({"source_revoked", "website_capture_withdrawn", "consent_revoked",
-                        "capture_revoked_or_expired"})
+    "website_task_not_named",
+    # The WebApp's own configuration states (stress round 2, 2026-11-24), once sent as the consent and
+    # brief codes: Blueprint repairs them, never the site, so they wait here, rechecked, and the word
+    # "consent" never makes one read as the site's privacy wall.
+    "website_atlas_consent_unconfigured", "website_scene_grant_policy_unconfigured",
+    # The WebApp's noncreating configuration read refuses to summarise a job's preparation ledger past its
+    # own bound (128 rows, then 200 KB: ``websitePreparationAccounting.ts``). A resumed step reads it every
+    # time and a row is never removed, so the same job repeats it until the WebApp's bound changes; it was
+    # unclassified, took the refusal schedule, ended failed and was reopened six times for nothing. It is
+    # the WebApp's limit, never money (each reservation is still judged on its own, against the $40), and
+    # a WebApp release lifts it with no Pipeline deploy: rechecked here until then or the deadline.
+    "website_atlas_reservation_summary_too_large", "website_atlas_accounting_response_too_large"})
+# A planner abstention can be re-examined after a source-review fix. It is not proof that the recording must be
+# replaced. It, the other stops waiting on the site's input (``_NEEDS_TASK_INPUT``) and the withdrawal codes
+# (``_WITHDRAWN``) live in ``atlas_preparation_job_control``, which the preparation's own readers import too.
 
 
 def routing_mode() -> str:
@@ -287,6 +310,24 @@ def _answered(job: Mapping[str, Any], stage: Any) -> dict[str, Any]:
     return fields
 
 
+def _wall_kind(*kinds: str | None) -> str | None:
+    """The wall a stop is read as from its type and its words: privacy and rights first, as ``hard_stop_kind``."""
+    return PRIVACY_RIGHTS if PRIVACY_RIGHTS in kinds else MONEY if MONEY in kinds else None
+
+
+def _walled(job: Mapping[str, Any], current: int, code: str, kind: str, *, typed: bool,
+            **fields: Any) -> dict[str, Any]:
+    """The job parked on its wall under the stop's own code: privacy or rights end it failed at once; money waits as
+    needs_input, asked again every ``AUTHORITY_RECHECK_SECONDS`` until the job's deadline (an account-wide wait can
+    clear when the month turns or a hold settles). A wall its type named (``typed``) is kept on the job (``WALL``), so
+    no reopen reads its code's words as a stop on no wall (``_parked_without_wall``)."""
+    walled = {WALL: kind} if typed else {}
+    if kind == PRIVACY_RIGHTS:
+        return _transition(job, current, "failed", code, **fields, **walled)
+    return _transition(job, current, "needs_input", code, **fields, **walled,
+                       retry_at_epoch=_by_deadline(job, current + AUTHORITY_RECHECK_SECONDS))
+
+
 def _failed_step(job: Mapping[str, Any], error: BaseException, current: int) -> dict[str, Any]:
     """The job after a failed step: the explicit sets first, then ``job_retry_policy``.
 
@@ -314,12 +355,20 @@ def _failed_step(job: Mapping[str, Any], error: BaseException, current: int) -> 
     if (code in _NEEDS_NEW_CAPTURE or code in _NEEDS_TASK_INPUT or code == "atlas_scene_planner_abstained"
             or code in ABSTENTION_CODES.values()):
         return _transition(job, current, "needs_input", code)
+    from .bounded_error import error_description
+    if admission_refusal_code(error) is not None:
+        # The paid-resource chokepoint refused (a RuntimeError, so it took the defect's refusal schedule and
+        # ended failed as ``paid_resource_admission_blocked``): a money wall by its type. It waits as every
+        # money wait does, rechecked until the job's deadline, under the refusing limit's own code (the
+        # account's month: ``account_monthly_spend_limit_reached``, ``_report_stale``...), which the
+        # website words as paused on our side (stress round 2, 2026-11-24).
+        return _transition(job, current, "needs_input", code, last_error=error_description(error),
+                           retry_at_epoch=_by_deadline(job, current + AUTHORITY_RECHECK_SECONDS))
     if not isinstance(error, ValueError):
         # Typed refusals are ValueErrors with their own code. Anything else (transport, storage
         # or a defect) keeps only its type name in the code, so record where it was raised.
         logger.warning("website_atlas_preview_step_error capture=%s code=%s", job.get("capture_id"), code,
                        exc_info=error)
-    from .bounded_error import error_description
     # The retained job, never the WebApp's preview, keeps the failure behind the
     # code: its type and a redacted, trimmed message. It is the last one seen.
     detail = {"last_error": error_description(error)}
@@ -338,17 +387,18 @@ def _failed_step(job: Mapping[str, Any], error: BaseException, current: int) -> 
         return _transition(job, current, "failed", code, **detail)
     if not isinstance(error, ValueError):
         return _refusal_retry(job, current, code, detail)  # a defect: not proven permanent, not an outage
-    kind = hard_stop_kind(code)
+    from .hard_stops import JOB_SPEND_CAP, wall_kind
+    # By its type first (``hard_stops``), then its words: a wall's code may name none (2026-11-24: five typed walls,
+    # ``website_atlas_pose_disclosure_not_authorized`` among them, took the refusal schedule and were reopened).
+    typed = wall_kind(error)
+    kind = _wall_kind(typed, hard_stop_kind(code))
     if kind == PRIVACY_RIGHTS:
-        return _transition(job, current, "failed", code, **detail)
-    from .hard_stops import JOB_SPEND_CAP
+        return _walled(job, current, code, kind, typed=typed is not None, **detail)
     from .website_job_spend_cap import SPENDING_CAP_REACHED
     if code == JOB_SPEND_CAP:
         return _transition(job, current, "failed", SPENDING_CAP_REACHED, **detail)
     if kind == MONEY:
-        # An account-wide money wait can clear when the month turns or a hold settles.
-        return _transition(job, current, "needs_input", code, **detail,
-                           retry_at_epoch=_by_deadline(job, current + AUTHORITY_RECHECK_SECONDS))
+        return _walled(job, current, code, kind, typed=typed is not None, **detail)
     deterministic = find_deterministic_refusal(error)
     if deterministic is not None:
         # The same inputs and code repeat it: no timed schedule. It waits, rechecked without running,
@@ -356,6 +406,17 @@ def _failed_step(job: Mapping[str, Any], error: BaseException, current: int) -> 
         return _transition(job, current, "needs_input", code, **detail, deterministic_refusal=deterministic.record(),
                            retry_at_epoch=_by_deadline(job, current + AUTHORITY_RECHECK_SECONDS))
     return _refusal_retry(job, current, code, detail)
+
+
+def _ended_for_a_new_video(job: Mapping[str, Any], current: int) -> dict[str, Any]:
+    """A job an earlier release left waiting on a deterministic refusal that now only a new capture clears
+    (``_NEEDS_NEW_CAPTURE``): ended as ``_failed_step`` ends a fresh one, with no retry time and no key to wait on.
+    Its state and reason are unchanged, so its revision moves on by hand: the website is told again (``_deliver``)."""
+    ended = _transition({key: value for key, value in job.items() if key != "deterministic_refusal"}, current,
+                        "needs_input", job["reason"])
+    if ended["revision"] == job["revision"]:
+        ended.update(revision=job["revision"] + 1, revised_at_epoch=current)
+    return ended
 
 
 def _archive(job: Mapping[str, Any], result: Mapping[str, Any]) -> dict[str, Any]:
@@ -441,6 +502,10 @@ def advance_preparation_step(job: dict[str, Any], *, job_dir: Path, source_video
     from .website_job_spend_cap import SPENDING_CAP_REACHED
     current = int(now())
     if job["state"] == "needs_input" and "deterministic_refusal" in job:
+        if job.get("reason") in _NEEDS_NEW_CAPTURE:
+            # An earlier release left this stop waiting on its key; it now ends at once, as a fresh one does
+            # (``_failed_step``), and the website is told again so it asks the site for a new video.
+            return _ended_for_a_new_video(job, current)
         if deterministic_unchanged(job["deterministic_refusal"]):
             # Nothing it decided on has changed: the step is not run, so nothing is bought or redone.
             return {**job, "retry_at_epoch": _by_deadline(job, current + AUTHORITY_RECHECK_SECONDS)}
@@ -478,10 +543,30 @@ def advance_preparation_step(job: dict[str, Any], *, job_dir: Path, source_video
                 # the next step runs on the admitted release. When any blocker is not, that one may
                 # need a person, and the outcome below is main's, naming the first blocker.
                 return _failed_step(job, ValueError(answers[0]), current)
-            reason = (_reason(ValueError(result["reason"]))
-                      if result.get("stage") in {"source_pose", "target_correction"} and result.get("reason")
-                      else _reason(ValueError(blockers[0])) if blockers
-                      else "atlas_background_review_required")
+            stated, named = result.get("reason"), result.get("wall")
+            named = named if named in (PRIVACY_RIGHTS, MONEY) else None
+            own = result.get("stage") in {"source_pose", "target_correction"} and bool(stated)
+            if own or blockers:
+                reason = _reason(ValueError(stated if own else blockers[0]))
+                # A source pose's or target correction's own stop is read by its wall and its words, as
+                # ``website_atlas_pipeline._source_pose`` reads it. A blocker is read by the wall its stage typed
+                # (``wall``) alone: a background keeps codes that only read like money (an image completion's own
+                # allowance, which no wait refills) as stops of their own.
+                kind = _wall_kind(named, hard_stop_kind(reason)) if own else named
+            else:
+                # "A step on our side" (``atlas_background_review_required``) names no wall.
+                kind = _wall_kind(named, hard_stop_kind(stated)) if isinstance(stated, str) and stated else None
+                reason = _reason(ValueError(stated)) if kind is not None else "atlas_background_review_required"
+            if kind is not None and reason in _WITHDRAWN:
+                return _failed_step(job, ValueError(reason), current)  # a withdrawal ends as one, wherever it stops
+            if kind is not None:
+                # A stop the result names as a wall keeps its own code and waits on that wall, whichever stage
+                # stopped on it: a money wait is asked again every ``AUTHORITY_RECHECK_SECONDS`` until the deadline,
+                # privacy and rights end the job at once. A source pose or a background that a paid call refused
+                # for money was parked with no retry time, so nothing ever asked again (the code sweep of
+                # 2026-11-24).
+                return _walled(job, current, reason, kind, typed=named is not None,
+                               stage=result.get("stage", "preparation"), result_digest=result.get("digest"))
             return _transition(job, current, "needs_input", reason,
                                stage=result.get("stage", "preparation" if blockers else "background_review"),
                                result_digest=result.get("digest"))
@@ -764,13 +849,14 @@ def _keep_shipped_room(before: Mapping[str, Any], after: dict[str, Any], current
     if after.get("state") == "ready" and not after.get("retry_at_epoch"):
         return {key: value for key, value in after.items() if key != _SCALE_REVIEW_ASKING}
     reason = after.get("reason")
-    if after.get("state") == "withdrawn" or reason in _WITHDRAWN or hard_stop_kind(reason) == PRIVACY_RIGHTS:
+    wall = _wall_kind(after.get(WALL), hard_stop_kind(reason))
+    if after.get("state") == "withdrawn" or reason in _WITHDRAWN or wall == PRIVACY_RIGHTS:
         return after
     from .atlas_preparation_job_control import _NOT_RETRYABLE
     from .hard_stops import JOB_SPEND_CAP
     from .job_retry_policy import owner_closed
     from .website_job_spend_cap import SPENDING_CAP_REACHED
-    stop = (reason in _NOT_RETRYABLE or hard_stop_kind(reason) == MONEY or owner_closed(reason)
+    stop = (reason in _NOT_RETRYABLE or wall == MONEY or owner_closed(reason)
             or reason in (SPENDING_CAP_REACHED, JOB_SPEND_CAP))
     waits = (before.get("scale_review_waits") or 0) + 1
     _put_result(job_dir, SHIPPED_RESULT_FILE, "result.json", before.get("result_digest"))
@@ -805,47 +891,46 @@ def _reopen_observed_room(job: dict[str, Any], *, job_dir: Path, now: Callable[[
                        reopened_from=dict(job))
 
 
-#: A reopened review needs room to finish inside the job's own window.
-REOPEN_MARGIN_SECONDS = 86_400
+# A reopened review needs room to finish inside the job's own window (``REOPEN_MARGIN_SECONDS``). A job parked on no
+# wall (``_parked_without_wall``), and when its stop is its end (``ended_for_good``), are read in
+# ``atlas_preparation_job_control``, so the preparation that waits on the job reads them the same way.
 
 
-def _parked_without_wall(job: Mapping[str, Any]) -> bool:
-    """A job ended failed or needs_input with no retry time, on a reason that is no wall: not privacy, rights or
-    money (``hard_stop_kind``, the spending cap, a withdrawal), not the owner's closing of the run, not a stop only
-    a new video or the site's input clears, and not the job's own end (expired, source gone)."""
-    from .atlas_preparation_job_control import _NOT_RETRYABLE
-    from .hard_stops import JOB_SPEND_CAP
-    from .job_retry_policy import owner_closed
-    from .website_job_spend_cap import SPENDING_CAP_REACHED
-    from .website_recapture_required import ABSTENTION_CODES
-    reason = job.get("reason")
-    return (job.get("state") in {"failed", "needs_input"} and not job.get("retry_at_epoch")
-            and isinstance(reason, str) and hard_stop_kind(reason) is None and not owner_closed(reason)
-            and reason not in (_NOT_RETRYABLE | _NEEDS_NEW_CAPTURE | _NEEDS_TASK_INPUT | _WITHDRAWN
-                               | set(ABSTENTION_CODES.values())
-                               | {"atlas_scene_planner_abstained", SPENDING_CAP_REACHED, JOB_SPEND_CAP}))
+def _reopen_parked(job: dict[str, Any], *, job_dir: Path, now: Callable[[], float]) -> dict[str, Any]:
+    """Run a parked job (``_parked_without_wall``) once more, by itself, on ``job_retry_policy``'s refusal schedule.
 
-
-def _reopen_parked_after_release(job: dict[str, Any], *, job_dir: Path, now: Callable[[], float]) -> dict[str, Any]:
-    """Run a parked job (``_parked_without_wall``) once more on each new release, by itself (2026-11-22: before,
-    only an operator's ``--atlas-retry`` did). Only while it can still finish inside its window and its grant
-    is live (``_may_reopen``); the step asks every consent, withdrawal and money admission again, and resumes
-    from its receipts, so nothing is bought twice. A release that cannot be read reopens nothing."""
-    from .atlas_preparation_job_control import _AUTOMATIC_RETRY_FIELDS
+    2026-11-22: a parked job ran once more on each new release, and only then (move-the-lamp-2 waited from
+    2026-11-19, reopened by three deploys, refusing alike on the same retained bytes while its preparation waited
+    for a reopen). Now a job parked for input is reopened by the clock: the k-th reopen is due
+    ``refusal_retry_delay(k)`` after it stopped (15 min, then 1 h, 3 h, 6 h, 12 h, 24 h). A new release reopens it
+    at once, since a release may decide the step differently, and counts as one of them. A job that ended failed
+    has had its own timed schedule: only a release reopens it, counted the same way. Once the count is spent
+    (``reopens_spent``) nothing reopens it by itself: the stop, with its own code, is the job's end, and the
+    preparation that waited on it goes on (``website_reconstruction_resume.reopenable``). Only while it can still
+    finish inside its window and its grant is live (``_may_reopen``); the step asks every consent, withdrawal and
+    money admission again and resumes from its receipts, so nothing is bought twice."""
+    from .atlas_preparation_job_control import _AUTOMATIC_RETRY_FIELDS, automatic_reopens, reopens_spent
     from .website_preparation_retry import _release
     if not _parked_without_wall(job):
         return job
-    release = _release()
-    current = int(now())
-    if (release is None or job.get("release_reopened") == release
-            or not _may_reopen(job, capture_root=job_dir.parents[1], current=current)):
+    delay = refusal_retry_delay(automatic_reopens(job))
+    if delay is None or reopens_spent(job):  # the schedule is per stop, under one bound in all
         return job
-    retries = [*job.get("retries", []), {"reason": "release_reopened", "at_epoch": current}]
+    current = int(now())
+    release = _release()
+    released = release is not None and job.get("release_reopened") != release
+    stopped = job.get("revised_at_epoch")
+    due = (job.get("state") == "needs_input" and isinstance(stopped, (int, float)) and not isinstance(stopped, bool)
+           and current >= stopped + delay)
+    if not (released or due) or not _may_reopen(job, capture_root=job_dir.parents[1], current=current):
+        return job
+    retries = [*job.get("retries", []), {"reason": "release_reopened" if released else "parked_retry",
+                                         "at_epoch": current, "stopped_on": job.get("reason")}]
     cleanup = {**(job.get("provider_cleanup") or {}), "state": "pending", "attempts": 0, "next_attempt_at_epoch": 0}
     job = {key: value for key, value in job.items() if key not in _AUTOMATIC_RETRY_FIELDS}
     return _transition(job, current, "processing", None, stage="queued", transient_failures=0,
                        next_attempt_at_epoch=current, retries=retries, provider_cleanup=cleanup,
-                       release_reopened=release)
+                       **({"release_reopened": release} if release is not None else {}))
 
 
 def _may_reopen(job: Mapping[str, Any], *, capture_root: Path, current: int) -> bool:
@@ -888,7 +973,7 @@ def advance_job(path: Path, *, now: Callable[[], float] = time.time, transport: 
         step=lambda job: _keep_shipped_room(job, _restore_unfinished_reopen(
             _step(job, job_dir=path.parent, capture_root=path.parents[2], now=now)), int(now()), path.parent),
         deliver=lambda job: _deliver(job, now=now),
-        refresh=lambda job: _ask_scale_review_again(_reopen_parked_after_release(
+        refresh=lambda job: _ask_scale_review_again(_reopen_parked(
             _reopen_observed_room(job, job_dir=path.parent, now=now), job_dir=path.parent, now=now),
             job_dir=path.parent, now=now),
         now=now, transport=transport)
@@ -990,7 +1075,8 @@ def _advanced(before: Any, after: Any, current: float) -> bool:
 
 def tick(storage_root: Path, *, now: Callable[[], float] = time.time, continue_seconds: float = 0,
          stop_reason: Callable[[], str | None] = lambda: None,
-         clock: Callable[[], float] = time.monotonic, budget_started: float | None = None) -> dict[str, int]:
+         clock: Callable[[], float] = time.monotonic, budget_started: float | None = None,
+         end_overrun_steps: bool = False) -> dict[str, int]:
     """Step every job once; while a pass advances jobs, step those again within ``continue_seconds``.
 
     Each step takes the job's own lock, as one tick always did. ``stop_reason``
@@ -1007,24 +1093,28 @@ def tick(storage_root: Path, *, now: Callable[[], float] = time.time, continue_s
     back to back after one job's long step instead of one a round (2026-11-18: a
     single step of one job ran 54 min). A job whose live World Labs operations all
     still run is answered by one read-only poll, not a replay (``_waiting_on_provider``).
+    With ``end_overrun_steps`` (the unit's tick), a step still running ``STEP_END_SECONDS``
+    after the budget's start ends the process (``_ended_if_still_running``).
     """
     paths = sorted((path for path in Path(storage_root).glob(f"*/scenes/site-*/captures/*/pipeline/atlas/{JOB_FILE}")
                     if capture_name_matches_request(path.parents[4].name.removeprefix("site-"), path.parents[2].name)),
                    key=lambda path: (_last_tick(path), str(path)))
     started = clock()
-    deadline = (started if budget_started is None else budget_started) + STEP_START_BUDGET_SECONDS
+    begun = started if budget_started is None else budget_started
+    deadline = begun + STEP_START_BUDGET_SECONDS
     # Paid stages inside a step ask the tick's checkpoint first: none starts past the same budget.
     token = _PAID_STAGE_DEADLINE.set((clock, deadline))
     try:
         return _tick_passes(paths, started=started, now=now, continue_seconds=continue_seconds,
-                            stop_reason=stop_reason, clock=clock, deadline=deadline)
+                            stop_reason=stop_reason, clock=clock, deadline=deadline,
+                            step_end=begun + STEP_END_SECONDS if end_overrun_steps else None)
     finally:
         _PAID_STAGE_DEADLINE.reset(token)
 
 
 def _tick_passes(paths: list[Path], *, started: float, now: Callable[[], float], continue_seconds: float,
                  stop_reason: Callable[[], str | None], clock: Callable[[], float],
-                 deadline: float) -> dict[str, int]:
+                 deadline: float, step_end: float | None = None) -> dict[str, int]:
     outcomes: dict[Path, str] = {}
     passes, deferred, spent = 1, 0, False
     # The continuation window opens at the tick's start, and again where a step ends that alone outran it.
@@ -1042,7 +1132,8 @@ def _tick_passes(paths: list[Path], *, started: float, now: Callable[[], float],
             starts.append((path, at))
             before = _progress(path) if continue_seconds > 0 else None
             try:
-                outcome = advance_job(path, now=now)
+                with _ended_if_still_running(None if step_end is None else step_end - at):
+                    outcome = advance_job(path, now=now)
             except Exception as error:  # noqa: BLE001 - one unreadable job never stops the others
                 logger.warning("website_atlas_preview_job_unreadable type=%s", type(error).__name__)
                 outcome = "unreadable"
@@ -1072,6 +1163,28 @@ def _tick_passes(paths: list[Path], *, started: float, now: Callable[[], float],
     for outcome in outcomes.values():
         counts[outcome] = counts.get(outcome, 0) + 1
     return counts
+
+
+@contextlib.contextmanager
+def _ended_if_still_running(seconds: float | None):
+    """End the process if the step inside is still running after ``seconds`` (None: never).
+
+    The way the unit's limit ends it, only sooner: at once, with no handler or cleanup run, so a paid hold or a
+    ``submitting`` receipt is left exactly as a kill leaves it. faulthandler's own thread does it, on its own
+    clock, so a step stuck in native code or a system call is ended too; it first writes every thread's
+    traceback to the journal, which names the sub-step that never returned. The step's in-flight mark stays,
+    so the next tick, a minute later, retries the job on the refusal schedule (``atlas_preview_step_interrupted``)
+    and steps the other jobs, after the passes it runs first.
+    """
+    if seconds is None:
+        yield
+        return
+    # To the process's own standard error (the journal), whatever ``sys.stderr`` is now.
+    faulthandler.dump_traceback_later(max(1.0, seconds), exit=True, file=2)
+    try:
+        yield
+    finally:
+        faulthandler.cancel_dump_traceback_later()
 
 
 def _last_tick(path: Path) -> float:
@@ -1337,7 +1450,7 @@ def main(argv: list[str] | None = None) -> int:
     failure: Exception | None = None
     try:
         counts.update(tick(args.storage_root, continue_seconds=continue_seconds_from_environment(),
-                           stop_reason=stop_reason, budget_started=unit_started))
+                           stop_reason=stop_reason, budget_started=unit_started, end_overrun_steps=True))
         from .owned_capture_atlas_worker import tick_from_environment
         counts.update({"owned_" + key: value for key, value in tick_from_environment().items()})
     except Exception as error:  # noqa: BLE001 - re-raised below, after the publication passes have run

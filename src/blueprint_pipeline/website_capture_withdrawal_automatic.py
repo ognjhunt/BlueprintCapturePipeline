@@ -19,10 +19,23 @@ Each pass, with no operator:
    beside the tombstone (``automatic_deletion_state.json``, the latest plan beside it):
    ``planning`` or ``applying`` before it starts (a run killed there is a failure the next
    pass records), then ``planned`` (with what it waits on), ``unresolved`` (with the reasons),
-   ``legal_hold``, ``failed`` (with the error and the next attempt), or ``applied``.
-   A failure backs off (1 h, 4 h, then 24 h) and is retried; nothing becomes terminal.
-4. It applies only under the owner's standing approval (``APPROVAL_PATH``, validated strictly
-   by ``load_approval``), and only a plan in the approved policy class: an acknowledged
+   ``legal_hold``, ``failed`` (with the error and the next attempt), ``scanning`` or ``applied``.
+   A failure backs off (1 h, 4 h, then 24 h) and is retried; nothing becomes terminal. A pass that
+   plans cleanly and then fails to apply is a failure in a row like any other, and keeps the time
+   the site has been blocked; only a pass that ends without an error clears the count. An apply
+   left ``incomplete`` only because no capture source bucket is named (``SOURCE_BUCKET_ENV``) is
+   not applied again until one is: its one receipt names what remains, and the state and summary
+   name the owner's step (``owner_action``).
+   The plan keeps what each run's records name (``website_withdrawal_run_scan_cache``, under
+   the report root) and reads only the runs that changed since. It stops reading at
+   ``PLAN_READING_SECONDS`` into the pass, at a run's edge: the site is then ``scanning``, not
+   failed, and the next pass plans it again from what was kept. Before this, the first plan on
+   the host read about 9 GiB of run records and was killed at the unit's 45-minute start timeout
+   on every try (2026-11-25).
+4. It applies only under the owner's standing approval, and only a plan in the approved policy
+   class. The approval is the release's committed file (``RELEASE_APPROVAL_PATH``), or a file the
+   owner put on the host at ``APPROVAL_PATH``, which is read instead whenever it exists
+   (``standing_approval``; each validated strictly by ``load_approval``). The class: an acknowledged
    withdrawal, no legal hold, nothing unresolved, the site's money settled (no screening
    attempt deferred or unsettled, no rigid probe job waiting on its money) and the approval's
    cool-off elapsed since the acknowledgement. The apply is the deletion tool's own
@@ -65,8 +78,13 @@ from .core.common import write_json
 from .site_roots import is_bucket
 
 UNIT = "blueprint-website-withdrawal-deletion.service"
-# The owner installs this file once, by hand; no deploy step writes it (deploy/website-withdrawal-deletion/).
+# The owner's standing approval ships with the release as a reviewed, committed file
+# (RELEASE_APPROVAL_PATH; owner decision 2026-11-26, recorded like the month's spend limit), so a deploy
+# installs it and a rebuilt host has it. A file the owner puts at APPROVAL_PATH on the host is read
+# instead whenever one exists, valid or not: an expired one there stops deletion at once, with no deploy.
 APPROVAL_PATH = Path("/etc/blueprint/website-withdrawal-deletion-approval.json")
+RELEASE_APPROVAL_FILENAME = "website_withdrawal_deletion_standing_approval.v1.json"
+RELEASE_APPROVAL_PATH = Path(__file__).resolve().parents[2] / "config" / RELEASE_APPROVAL_FILENAME
 APPROVAL_SCHEMA = "website_withdrawal_deletion_standing_approval.v1"
 POLICY_CLASS = "website_withdrawal_deletion.acknowledged_unheld_resolved_settled_cooled.v1"
 _APPROVAL_REQUIRED = frozenset({"schema_version", "approved_by", "approved_at", "policy_class", "cool_off_hours"})
@@ -92,7 +110,15 @@ DEFAULT_SCREENING_STATUS = Path("/var/lib/blueprint/pipeline-control-plane/beta-
 SITE_ROOTS_ENV = "BLUEPRINT_WEBSITE_WITHDRAWAL_SITE_ROOTS"
 REPORT_ROOT_ENV = "BLUEPRINT_WEBSITE_WITHDRAWAL_DELETION_REPORT_ROOT"
 SOURCE_BUCKET_ENV = "BLUEPRINT_WEBSITE_WITHDRAWAL_SOURCE_BUCKET"
+# A service-account key of the unit's own for that bucket (list, read and delete there only), so no other unit
+# holds the delete right; without it the client uses the environment's default credentials.
+SOURCE_CREDENTIALS_ENV = "BLUEPRINT_WEBSITE_WITHDRAWAL_SOURCE_CREDENTIALS_FILE"
 
+# An apply that ends incomplete only for want of a source bucket waits for one (``_due``).
+SOURCE_BUCKET_WAIT = "capture_source_bucket"
+SOURCE_BUCKET_OWNER_ACTION = (f"the owner sets {SOURCE_BUCKET_ENV} in the unit's environment file to the capture "
+                              "source bucket, with Google Cloud Storage credentials the unit can use; the next "
+                              "pass then deletes scenes/<site>/ there")
 # A failed attempt waits 1 h, then 4 h, then 24 h between tries, for as long as it fails.
 BACKOFF_SECONDS = (3600, 4 * 3600, 24 * 3600)
 FAILING_ALERT_COUNT = 3
@@ -100,6 +126,10 @@ FAILING_ALERT_COUNT = 3
 # approval or its cool-off is taken as soon as both allow.
 REPLAN_SECONDS = 6 * 3600
 BLOCKED_ALERT_SECONDS = 72 * 3600
+# How far into a pass the plan may start reading another run's records (the unit's start timeout is
+# 45 minutes): what is left covers the rest of the plan and, under the approval, the apply, whose
+# re-plan reads only runs that changed meanwhile.
+PLAN_READING_SECONDS = 25 * 60
 # The privacy policy promises completion within 30 days; this leaves nine to act.
 OVERDUE_ALERT_SECONDS = 21 * 86400
 ALERT_REPEAT_SECONDS = 24 * 3600
@@ -123,13 +153,17 @@ def _invalid(reason: str, digest: str | None = None) -> dict[str, Any]:
     return {"status": "invalid", "reason": reason, "digest": digest, "approval": None}
 
 
-def load_approval(path: Path = APPROVAL_PATH, *, now: float, owner_uid: int = 0) -> dict[str, Any]:
+def load_approval(path: Path = APPROVAL_PATH, *, now: float, owner_uid: int | None = 0) -> dict[str, Any]:
     """The standing approval at ``path``: ``absent``, ``invalid`` (with a reason), ``expired`` or ``valid``.
 
     Strict: a regular file (never a link) owned by ``owner_uid`` (root on the host) that no group
     or other user may write, at most 16 KiB of one JSON object with exactly the known fields, the
     current schema, the exact policy class, an approval time with a zone that is not in the
     future, an optional expiry after it, and a whole number of cool-off hours from 0 to 720.
+
+    ``owner_uid=None`` is for the release's own committed file: it sits in the tree this code runs
+    from, so its owner and mode say nothing the code's own do not (a release is unpacked group-writable).
+    Every other rule still holds.
     """
 
     try:
@@ -142,9 +176,9 @@ def load_approval(path: Path = APPROVAL_PATH, *, now: float, owner_uid: int = 0)
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode):
             return _invalid("approval_not_a_regular_file")
-        if info.st_uid != owner_uid:
+        if owner_uid is not None and info.st_uid != owner_uid:
             return _invalid("approval_owner_unexpected")
-        if info.st_mode & 0o022:
+        if owner_uid is not None and info.st_mode & 0o022:
             return _invalid("approval_writable_by_others")
         raw = stream.read(MAX_APPROVAL_BYTES + 1)
     digest = "sha256:" + hashlib.sha256(raw).hexdigest()
@@ -196,6 +230,21 @@ def load_approval(path: Path = APPROVAL_PATH, *, now: float, owner_uid: int = 0)
     if expires_at is not None and now >= expires_at.timestamp():
         return {"status": "expired", "reason": "approval_expired", "digest": digest, "approval": approval}
     return {"status": "valid", "reason": None, "digest": digest, "approval": approval}
+
+
+def standing_approval(path: Path = APPROVAL_PATH, release_path: Path | None = None, *, now: float,
+                      owner_uid: int = 0) -> dict[str, Any]:
+    """The approval in force, with where it was read (``source``, ``path``).
+
+    The host's own file whenever one exists, valid or not, so the owner can replace the approval there or
+    stop deletion at once with an expired one. Otherwise the release's committed file (``release_path``),
+    and ``absent`` when there is none.
+    """
+
+    host = load_approval(path, now=now, owner_uid=owner_uid)
+    if host["status"] != "absent" or release_path is None:
+        return {**host, "source": "host_file", "path": str(path)}
+    return {**load_approval(release_path, now=now, owner_uid=None), "source": "release", "path": str(release_path)}
 
 
 def paid_stage_reasons(*, provider_lock_dir: Path = DEFAULT_PROVIDER_LOCK_DIR,
@@ -423,12 +472,21 @@ def _cool_off_end(row: Mapping[str, Any], approval: Mapping[str, Any]) -> float 
     return float(row["acknowledged_at_epoch"]) + approval["approval"]["cool_off_hours"] * 3600
 
 
-def _due(row: Mapping[str, Any], approval: Mapping[str, Any], now: float) -> bool:
+def _due(row: Mapping[str, Any], approval: Mapping[str, Any], now: float,
+         source_bucket_configured: Callable[[], bool] | None = None) -> bool:
     state = row["state"]
     if state is None:
         return True
+    if (state["status"] == "incomplete" and set(state.get("waiting_on") or ()) == {SOURCE_BUCKET_WAIT}
+            and source_bucket_configured is not None and not source_bucket_configured()):
+        # Only the capture source bucket remains and none is named: applying again cannot change that, it
+        # only wrote another receipt (and, the time after, failed on the write-once receipt). The receipt
+        # names what remains and the state names who acts; the pass goes on once the bucket is set.
+        return False
     if state["status"] in {"failed", "incomplete"}:
         return now >= float(state.get("next_attempt_at_epoch") or 0)
+    if state["status"] == "scanning":
+        return True  # the plan stopped at its reading time; it goes on from what it kept, next pass
     if now >= float(state.get("last_attempt_at_epoch") or 0) + REPLAN_SECONDS:
         return True
     waiting = set(state.get("waiting_on") or ())
@@ -453,10 +511,17 @@ def _money(plan: Mapping[str, Any]) -> tuple[bool, dict[str, Any]]:
         "screening_incomplete": screening_open, "rigid_probe_jobs_waiting": len(probes)}
 
 
-def _handle(row: Mapping[str, Any], *, approval: Mapping[str, Any], approval_path: Path, now: float,
+def _handle(row: Mapping[str, Any], *, approval: Mapping[str, Any], now: float,
             resolution: Callable[[], Mapping[str, Any]], quiet: Callable[[], list[str]],
-            planner: Callable[..., dict[str, Any]], applier: Callable[..., dict[str, Any]]) -> dict[str, Any]:
-    """Plan one site, and apply it when the standing approval's class allows; every outcome is recorded."""
+            planner: Callable[..., dict[str, Any]], applier: Callable[..., dict[str, Any]],
+            scan_deadline: float | None = None) -> dict[str, Any]:
+    """Plan one site, and apply it when the standing approval's class allows; every outcome is recorded.
+
+    ``scan_deadline`` (``time.monotonic``) reaches the plan only with a run scan cache in the
+    resolution: without one, a plan stopped part way would keep nothing and never finish.
+    """
+
+    from .website_withdrawal_run_scan_cache import ScanBudgetSpent
 
     site, previous = row["site"], row["state"] or {}
     state: dict[str, Any] = {
@@ -476,13 +541,17 @@ def _handle(row: Mapping[str, Any], *, approval: Mapping[str, Any], approval_pat
             _write_state(site, state)
             return state
         resolved = dict(resolution())
-        plan = planner(capture_root=row["capture_root"], **resolved)
+        reading = {"scan_deadline": scan_deadline} if (
+            scan_deadline is not None and resolved.get("run_scan_cache") is not None) else {}
+        plan = planner(capture_root=row["capture_root"], **resolved, **reading)
         write_json(site / "website_withdrawal" / PLAN_FILENAME, plan)
         settled, money = _money(plan)
         reasons: dict[str, int] = {}
         for item in plan["unresolved"]:
             reasons[str(item.get("reason"))] = reasons.get(str(item.get("reason")), 0) + 1
-        state.update(plan_digest=plan["digest"], planned_at_epoch=now, failure_count=0, last_error=None,
+        # failure_count is cleared only once the pass ends without an error (below): a clean plan followed by
+        # an apply that raises is one more failure in a row, not a fresh start.
+        state.update(plan_digest=plan["digest"], planned_at_epoch=now, last_error=None,
                      unresolved_count=len(plan["unresolved"]), unresolved_reasons=dict(sorted(reasons.items())[:20]),
                      money=money, legal_hold=plan["legal_hold"],
                      uncovered_pipeline_roots=list(plan["uncovered_pipeline_roots"]))
@@ -509,7 +578,8 @@ def _handle(row: Mapping[str, Any], *, approval: Mapping[str, Any], approval_pat
                 state.update(status="applying", waiting_on=[], approval_digest=approval["digest"])
                 _write_state(site, state)
                 authorization = {
-                    "kind": "standing_owner_approval", "approval_path": str(approval_path),
+                    "kind": "standing_owner_approval", "approval_path": approval["path"],
+                    "approval_source": approval["source"],
                     "approval_digest": approval["digest"], **approval["approval"],
                     "class_checks": {"pipeline_acknowledged": inspected["pipeline_acknowledged"] is True,
                                      "acknowledged_at_epoch": row["acknowledged_at_epoch"],
@@ -530,8 +600,17 @@ def _handle(row: Mapping[str, Any], *, approval: Mapping[str, Any], approval_pat
                                  row.get("holder") == "provider_copies_not_deleted" for row in reasons)
                                  else REPLAN_SECONDS),
                              blocked_since_epoch=(previous.get("blocked_since_epoch") or now) if reasons else None)
+                if any(row.get("holder") == SOURCE_BUCKET_WAIT for row in reasons):
+                    state["owner_action"] = SOURCE_BUCKET_OWNER_ACTION
+    except ScanBudgetSpent as stopped:
+        # Not a failure: every run read so far is kept, and the next pass plans the site again from there.
+        state.update(status="scanning", waiting_on=["run_records_being_read"], failure_count=0, last_error=None,
+                     run_scan=stopped.progress)
     except Exception as error:  # noqa: BLE001 - every failure is recorded and retried; nothing is terminal
-        state = _failed(state, _error_code(error), now)
+        # A failed pass keeps how long the withdrawal has been blocked; a clean plan earlier in it does not end that.
+        state = {**_failed(state, _error_code(error), now), "blocked_since_epoch": previous.get("blocked_since_epoch")}
+    else:
+        state["failure_count"] = 0
     _write_state(site, state)
     return state
 
@@ -604,7 +683,7 @@ def _summary(rows: Sequence[Mapping[str, Any]], *, approval: Mapping[str, Any], 
              action: Mapping[str, Any] | None, now: float) -> dict[str, Any]:
     counts = dict.fromkeys(("total", "completed", "waiting", "not_yet_planned", "awaiting_owner_approval", "cool_off",
                             "unresolved", "money_unsettled", "legal_hold", "failing", "overdue", "incomplete",
-                            "complete", "complete_provider_retention_remains"), 0)
+                            "complete", "complete_provider_retention_remains", "scanning"), 0)
     sites = []
     overdue = {alert["target"] for alert in alerts if alert["code"] == "website_withdrawal_deletion_overdue"}
     for row in rows:
@@ -637,13 +716,16 @@ def _summary(rows: Sequence[Mapping[str, Any]], *, approval: Mapping[str, Any], 
         counts["money_unsettled"] += "money_unsettled" in waiting
         counts["legal_hold"] += status == "legal_hold"
         counts["failing"] += status == "failed"
+        counts["scanning"] += status == "scanning"
         counts["incomplete"] += status == "incomplete"
         counts["overdue"] += row["scene_id"] in overdue
         sites.append({"scene_id": row["scene_id"], "status": status or "not_planned",
                       "waiting_on": sorted(waiting), "failure_count": state.get("failure_count") or 0,
-                      "acknowledged_at_epoch": row["acknowledged_at_epoch"]})
+                      "acknowledged_at_epoch": row["acknowledged_at_epoch"],
+                      **({"owner_action": state["owner_action"]} if state.get("owner_action") else {})})
     return {"schema_version": SUMMARY_SCHEMA, "observed_at_epoch": now,
             "approval": {"status": approval["status"], "reason": approval["reason"], "digest": approval["digest"],
+                         "source": approval["source"],
                          "expires_at": (approval["approval"] or {}).get("expires_at"),
                          "cool_off_hours": (approval["approval"] or {}).get("cool_off_hours")},
             "host": {"quiet": not busy, "reasons": list(busy)}, "scan_complete": not problems,
@@ -669,16 +751,28 @@ def _host_lock(report_root: Path) -> Iterator[bool]:
 
 def run_pass(*, site_roots: Sequence[Path], report_root: Path, resolution: Callable[[], Mapping[str, Any]],
              quiet: Callable[[], list[str]], approval_path: Path = APPROVAL_PATH, approval_owner_uid: int = 0,
+             release_approval_path: Path | None = None,
              now: float | None = None, webhook_url: str = "",
              poster: Callable[[str, Mapping[str, Any]], None] | None = None,
              planner: Callable[..., dict[str, Any]] | None = None,
              applier: Callable[..., dict[str, Any]] | None = None,
              site_index_root: Path | None = None, indexed_roots: Sequence[Path] = (),
-             index_budget: Mapping[str, Any] | None = None, backup_ledger: Path | None = None) -> dict[str, Any]:
+             index_budget: Mapping[str, Any] | None = None, backup_ledger: Path | None = None,
+             plan_reading_seconds: float | None = PLAN_READING_SECONDS,
+             source_bucket_configured: Callable[[], bool] | None = None) -> dict[str, Any]:
     """One timer pass: at most one site planned (and applied when approved), every state recorded, alerts posted.
 
+    ``release_approval_path`` is the release's committed approval, read only when ``approval_path`` holds no
+    file (``standing_approval``); None (the default, and every test that does not name one) reads the host
+    path alone.
     ``backup_ledger`` is the state backup's ledger (default: ``control_plane_state_backup`` under its report
-    root); a site is finished only once no backup generation older than its deletion survives."""
+    root); a site is finished only once no backup generation older than its deletion survives.
+    ``plan_reading_seconds`` is how far into the pass the plan may start reading another run's records
+    (only with a run scan cache in the resolution; None: no limit).
+    ``source_bucket_configured`` says whether the unit names a capture source bucket now; a site left
+    incomplete only for want of one is not applied again until it does (None: always applied again)."""
+
+    started = time.monotonic()
 
     if planner is None or applier is None:
         from . import website_capture_withdrawal_deletion as deletion
@@ -695,7 +789,8 @@ def run_pass(*, site_roots: Sequence[Path], report_root: Path, resolution: Calla
     with _host_lock(report_root) as held:
         if not held:
             return {"schema_version": SUMMARY_SCHEMA, "observed_at_epoch": observed, "skipped": "another_pass_running"}
-        approval = load_approval(approval_path, now=observed, owner_uid=approval_owner_uid)
+        approval = standing_approval(Path(approval_path), release_approval_path, now=observed,
+                                     owner_uid=approval_owner_uid)
         sites, problems = discover_withdrawals(site_roots)
         rows = []
         for site in sites:
@@ -713,16 +808,18 @@ def run_pass(*, site_roots: Sequence[Path], report_root: Path, resolution: Calla
             # $0 and read-only, bounded per pass and resumable: the ownership index of the roots
             # with no per-site binding, read before the plan so it sees the newest entries.
             index_report = advance(site_index_root, indexed_roots, now=observed, **dict(index_budget or {}))
-        due = sorted((row for row in rows if row["receipt"] is None and _due(row, approval, observed)),
+        due = sorted((row for row in rows if row["receipt"] is None
+                      and _due(row, approval, observed, source_bucket_configured)),
                      key=lambda row: (float((row["state"] or {}).get("last_attempt_at_epoch") or -1), str(row["site"])))
         if due and not busy:
             row = due[0]
-            state = _handle(row, approval=approval, approval_path=Path(approval_path), now=observed,
-                            resolution=resolution, quiet=quiet, planner=planner, applier=applier)
+            state = _handle(row, approval=approval, now=observed,
+                            resolution=resolution, quiet=quiet, planner=planner, applier=applier,
+                            scan_deadline=None if plan_reading_seconds is None else started + plan_reading_seconds)
             row.update(state=state, receipt=_receipt_view(row["site"], row["tombstone_digest"], backup_ledger))
             action = {"scene_id": row["scene_id"], "status": state["status"],
                       "waiting_on": state.get("waiting_on") or [], "last_error": state.get("last_error"),
-                      "deletion_status": state.get("deletion_status")}
+                      "deletion_status": state.get("deletion_status"), "run_scan": state.get("run_scan")}
         alerts = _alerts(rows, approval, problems, observed)
         summary = _summary(rows, approval=approval, busy=busy, problems=problems, alerts=alerts, action=action,
                            now=observed)
@@ -766,7 +863,7 @@ def _content_gc(index_root: Path, roots: Sequence[Path], *, report_root: Path, a
 
 _PROJECTED_COUNTS = ("total", "completed", "waiting", "not_yet_planned", "awaiting_owner_approval", "cool_off",
                      "unresolved", "money_unsettled", "legal_hold", "failing", "overdue", "incomplete",
-                     "complete", "complete_provider_retention_remains")
+                     "complete", "complete_provider_retention_remains", "scanning")
 
 
 def capacity_projection(summary: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -781,10 +878,13 @@ def capacity_projection(summary: Mapping[str, Any] | None) -> dict[str, Any] | N
     host = summary.get("host") if isinstance(summary.get("host"), Mapping) else {}
     observed = summary.get("observed_at_epoch")
     status = approval.get("status")
+    source = approval.get("source")
     return {
         "status": "observed",
         "observed_at_epoch": observed if isinstance(observed, (int, float)) and not isinstance(observed, bool) else None,
         "approval_status": status if status in {"absent", "invalid", "expired", "valid"} else "unknown",
+        # Where the approval was read: the release's committed file, or the owner's own file on the host.
+        "approval_source": source if source in {"host_file", "release"} else None,
         "host_quiet": host.get("quiet") if isinstance(host.get("quiet"), bool) else None,
         "scan_complete": summary.get("scan_complete") if isinstance(summary.get("scan_complete"), bool) else None,
         "withdrawals": {key: counts[key] for key in _PROJECTED_COUNTS
@@ -804,14 +904,18 @@ def _production_resolution() -> dict[str, Any]:
     from .website_capture_withdrawal_deletion import B2ObjectVersions
 
     bucket = str(os.getenv(SOURCE_BUCKET_ENV) or "").strip()
+    credentials = str(os.getenv(SOURCE_CREDENTIALS_ENV) or "").strip() or None
     from .website_capture_withdrawal_provider_copies import production_deleters
     from .website_capture_withdrawal_unclaimed import DEFAULT_ROOT as UNCLAIMED_ROOT
+    from .website_withdrawal_run_scan_cache import DIRNAME as RUN_SCAN_DIRNAME
 
     report_root = Path(os.getenv(REPORT_ROOT_ENV) or DEFAULT_REPORT_ROOT)
     return {"object_store": B2ObjectVersions.configured(), "unclaimed_handoff_root": UNCLAIMED_ROOT,
-            "site_index_root": report_root / SITE_INDEX_DIRNAME, "provider_copies": True,
+            "site_index_root": report_root / SITE_INDEX_DIRNAME, "run_scan_cache": report_root / RUN_SCAN_DIRNAME,
+            "provider_copies": True,
             "provider_deleters": production_deleters(),
-            "cloud_storage": withdrawal.GoogleWebsiteCleanupStorage(bucket) if bucket else None}
+            "cloud_storage": withdrawal.GoogleWebsiteCleanupStorage(bucket, credentials_file=credentials)
+            if bucket else None}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -829,7 +933,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     from .website_capture_withdrawal_deletion import UNCOVERED_ROOTS
 
     summary = run_pass(site_roots=roots, report_root=args.report_root, resolution=_production_resolution,
-                       quiet=paid_stage_reasons, webhook_url=str(os.getenv(WEBHOOK_URL_ENV) or "").strip(),
+                       quiet=paid_stage_reasons, release_approval_path=RELEASE_APPROVAL_PATH,
+                       source_bucket_configured=lambda: bool(str(os.getenv(SOURCE_BUCKET_ENV) or "").strip()),
+                       webhook_url=str(os.getenv(WEBHOOK_URL_ENV) or "").strip(),
                        site_index_root=args.report_root / SITE_INDEX_DIRNAME, indexed_roots=UNCOVERED_ROOTS)
     print(json.dumps({key: summary.get(key) for key in ("approval", "host", "withdrawals", "action", "alerts",
                                                         "skipped") if key in summary}, sort_keys=True))
@@ -840,6 +946,7 @@ __all__ = [
     "APPROVAL_PATH",
     "APPROVAL_SCHEMA",
     "POLICY_CLASS",
+    "RELEASE_APPROVAL_PATH",
     "STATE_SCHEMA",
     "SUMMARY_SCHEMA",
     "capacity_projection",
@@ -848,6 +955,7 @@ __all__ = [
     "main",
     "paid_stage_reasons",
     "run_pass",
+    "standing_approval",
 ]
 
 

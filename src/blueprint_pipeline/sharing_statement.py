@@ -18,7 +18,9 @@ from typing import Any
 
 #: Owner decision 2026-11-23: ``2026-11-23.v6`` is the v4 sentence with the job's city and state added to what is
 #: shared. A v6 job is treated exactly as a v4 job.
-SHARING_STATEMENT_VERSIONS: tuple[str, ...] = ("2026-11-12.v4", "2026-11-23.v6")
+#: Owner decision 2026-11-30: ``2026-11-30.v8`` is v6's sentence saying the simulation is built only when a deployment
+#: company asks for one. A v8 job is treated exactly as a v6 job.
+SHARING_STATEMENT_VERSIONS: tuple[str, ...] = ("2026-11-12.v4", "2026-11-23.v6", "2026-11-30.v8")
 #: An internal test job's recording grant (WebApp ``internalTestJob.ts``): never a sharing version. With the job's
 #: ``internal_test`` marker it is the ``internal_test`` basis: the clip and zip are built and published to the website,
 #: which shows a test job to no company.
