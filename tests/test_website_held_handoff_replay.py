@@ -566,8 +566,16 @@ UNSCALED = {"status": "needs_input", "reason": "atlas_scene_planner_output_inval
 MEASURED = {"status": "completed", "scale_status": "estimated"}
 
 
+def _grant(site, *, ends_in: float) -> None:
+    """The job's retained scene grant, as every run keeps it (``website_task_evidence``)."""
+    import time
+
+    write_json(site.root / "pipeline/website_scene_sponsorship.json", {"expires_at_epoch": time.time() + ends_in})
+
+
 def _handed_off_unscaled(site) -> str:
     parent = _publish(site, "unscaled", source_pose=UNSCALED)
+    _grant(site, ends_in=7 * 86400)
     site.deliver()
     successor = _confirm(site)
     site.reconcile()
@@ -633,3 +641,17 @@ def test_a_measured_splat_rebuild_of_a_measured_room_stays_the_operators(site):
     _publish(site, "rebuilt", source_pose=MEASURED)
     assert replay.measured_room(site.root / "pipeline") is None
     assert site.reconcile()["replayed"] == 0 and len(site.runs) == 3
+
+
+def test_a_measured_room_never_starts_a_build_once_the_job_s_grant_has_ended(site):
+    # The re-asked review ran while the grant was live; the drain comes after it ended: nothing runs, as a
+    # registration recapture never runs past it. A live grant again (a renewal) lets the same fact run once.
+    _handed_off_unscaled(site)
+    _publish(site, "measured", source_pose=MEASURED)
+    _grant(site, ends_in=-60)
+    before = listener._read_job_ledger(site.root)
+    assert replay.measured_room(site.root / "pipeline") is None
+    assert site.reconcile()["replayed"] == 0 and len(site.runs) == 3
+    assert listener._read_job_ledger(site.root) == before
+    _grant(site, ends_in=86400)
+    assert site.reconcile()["replayed"] == 1 and len(site.runs) == 4

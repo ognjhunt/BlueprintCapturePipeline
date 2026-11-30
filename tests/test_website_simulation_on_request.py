@@ -558,3 +558,22 @@ def test_the_door_client_sends_the_choice_only_when_it_is_given():
     for extra in ([], ["--simulation", "on_request"]):
         assert client.run(client.build_parser().parse_args(argv + extra)) == 0
     assert sent == [TEST_JOB, {**TEST_JOB, "simulation": "on_request"}]
+
+
+# A job that waits for a company's request has bought nothing and built no room: a measured Atlas result found beside
+# it (left by an earlier run, or planted) never replays it, and once a request is recorded the request starts it.
+
+
+def test_a_waiting_job_is_never_replayed_as_a_measured_room_and_its_request_still_starts_it(site):
+    from tests.test_website_held_handoff_replay import MEASURED, _publish
+
+    site.deliver()
+    pipeline = site.root / "pipeline"
+    _publish(site, "measured", source_pose=MEASURED)
+    assert replay.measured_room(pipeline) is None and not replay.unscaled_room(pipeline)
+    assert site.reconcile() == {"replayed": 0, "held": 1, "already_replayed": 0} and len(site.runs) == 1
+    assert site.state["built"] == 0
+    assert site.ask() == "recorded"
+    site.reconcile()
+    fact = json.loads((pipeline / "website_scene_preparation" / replay.STATE_FILE).read_text())["fact"]
+    assert fact["kind"] == simulation.FACT_KIND and site.state["built"] == 1
