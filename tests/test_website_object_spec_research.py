@@ -693,3 +693,65 @@ def test_a_stop_before_an_unbilled_refusal_is_settled_settles_it_on_the_next_run
     assert _research(tmp_path, website, invoker)["status"] == "researched"
     assert [row["provider_charge_amount_usd"] for row in website["settle"]] == [0, 0.21]
     assert len(invoker.calls) == len(website["reserve"]) == 2
+
+
+def _sdk_research_invoker(error, *, answered_turns):
+    """The harness's own SDK invoker, whose run answers ``answered_turns`` turns (each a billed response with a
+    web search) and then gets ``error`` from the provider on its next turn."""
+    import asyncio
+
+    from agents.items import ModelResponse
+    from agents.usage import Usage
+    from openai.types.responses import ResponseFunctionWebSearch
+    from openai.types.responses.response_function_web_search import ActionSearch
+
+    from blueprint_pipeline.task_evaluation_supervisor.agents_sdk import (
+        OpenAIAgentsSDKConfig, OpenAIAgentsSDKInvoker)
+
+    context = SimpleNamespace(usage=Usage(requests=answered_turns, input_tokens=9000 * answered_turns,
+                                          output_tokens=500 * answered_turns, total_tokens=9500 * answered_turns))
+
+    def run(agent, inputs, *, hooks, **_kwargs):
+        async def turns():
+            for turn in range(answered_turns):
+                await hooks.on_llm_start(context, agent, "", [])
+                await hooks.on_llm_end(context, agent, ModelResponse(
+                    output=[ResponseFunctionWebSearch(id=f"ws-{turn}", status="completed", type="web_search_call",
+                                                      action=ActionSearch(type="search", query="dishwasher spec"))],
+                    usage=Usage(requests=1, input_tokens=9000, output_tokens=500, total_tokens=9500),
+                    response_id=f"resp-{turn}", request_id=f"req-{turn}"))
+            await hooks.on_llm_start(context, agent, "", [])
+            raise error
+        return asyncio.run(turns())
+
+    return OpenAIAgentsSDKInvoker(OpenAIAgentsSDKConfig(
+        model=research.MODEL, max_turns=research.MAX_TURNS, max_output_tokens=research.MAX_OUTPUT_TOKENS,
+        max_input_tokens=research.MAX_INPUT_TOKENS, max_tool_output_bytes=research.MAX_TOOL_OUTPUT_BYTES,
+        allow_live_invocation=True, tracing_disabled=True, max_inference_cost_usd=research.MAX_COST_USD),
+        run_agent=run)
+
+
+def test_a_refusal_after_a_billed_research_turn_keeps_its_hold(tmp_path, website, monkeypatch):
+    # The first turn answered (a billed response and a web search); a later turn is refused for no credit.
+    # Nothing tells what the answered turn cost, so the run is never settled at $0: it keeps its hold.
+    monkeypatch.setenv("BLUEPRINT_ALLOW_LIVE_AGENTS_SDK_OPERATORS", "true")
+    invoker = _sdk_research_invoker(_provider_error(429, **NO_CREDIT), answered_turns=1)
+    first = _research(tmp_path, website, invoker)
+    assert first["status"] == "held"
+    assert first["research"]["reason"] == "website_object_spec_agent_failed:RateLimitError"
+    assert website["settle"] == [] and len(website["reserve"]) == 1
+    (receipt,) = (tmp_path / "spec" / "dishwasher-1").glob("research-*[0-9a-f].json")
+    assert json.loads(receipt.read_text())["status"] == "submitting"
+    # The job's next run buys nothing: the held run waits for reconciliation, as any call of unknown cost.
+    again = _research(tmp_path, website, invoker)
+    assert again["research"]["reason"] == "website_object_spec_agent_requires_reconciliation"
+    assert website["settle"] == [] and len(website["reserve"]) == 1
+
+
+def test_a_refusal_on_the_first_research_turn_is_settled_at_nothing(tmp_path, website, monkeypatch):
+    monkeypatch.setenv("BLUEPRINT_ALLOW_LIVE_AGENTS_SDK_OPERATORS", "true")
+    invoker = _sdk_research_invoker(_provider_error(429, **NO_CREDIT), answered_turns=0)
+    record = _research(tmp_path, website, invoker)
+    assert record["research"]["reason"] == "website_object_spec_agent_provider_refused_unbilled:RateLimitError"
+    assert [row["provider_charge_amount_usd"] for row in website["settle"]] == [0]
+    assert len(website["reserve"]) == 1
