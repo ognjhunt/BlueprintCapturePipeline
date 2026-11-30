@@ -355,6 +355,28 @@ Intended design: every upload is written to one record before it is sent, and st
 - **Then:** WebApp #1469 was merged at about 21:26Z, after this release was active.
 - **Not done here:** the installed operator door has not had its upgrade, so `test-job --simulation on_request` is not accepted yet.
 
+## Deploy on 2026-11-30 in the D-08 window (`b3eee9b`)
+
+- **Why now:** the daily window opened at 15:00Z and `main` held six pull requests the host did not run. Nothing else had deployed in the window; the last deploy was `3352b21` on 2026-11-28 at 21:24Z.
+- **Before, 15:03Z (door status):**
+  - active release `3352b21`;
+  - no deploy unit, no activation hold, none of the 7 paid-launch locks held, and the door queue empty (0 parked, pending or processing);
+  - failed units 1: `blueprint-gpu-spend-guard.service`, already failed on 2026-11-28. Not caused by this release and not fixed by it;
+  - November counted spend $363.55 of the $400 limit, admission allowed;
+  - withdrawal deletion: approval `valid`, 1 withdrawal, waiting.
+- **Which commit:** main's head `b3eee9b` ([#3718](https://github.com/ognjhunt/BlueprintCapturePipeline/pull/3718)). CI on it finished green at 15:01:51Z (run 46440090689; "SBOM, license, and provenance contract" at 15:01:50Z).
+- **15:04:12Z, `b3eee9b`:** request `20261130T150412Z-deploy-60ca04f2`, operation key `d08-window:2026-11-30:b3eee9b`; receipt `iteration_b3eee9b22130_door.json`, finished at 15:16:00Z.
+- **After, 15:16Z:** active release `b3eee9b`, queue empty, no lock held, no deploy unit. Failed units: still only the spend guard. Counted spend unchanged.
+- **What the release carries since `3352b21`:**
+  - [#3779](https://github.com/ognjhunt/BlueprintCapturePipeline/pull/3779): recording statement `2026-11-30.v8` is accepted as a sharing statement, exactly as v6. The WebApp keeps v8 switched off until this is on the host; it is now.
+  - [#3778](https://github.com/ognjhunt/BlueprintCapturePipeline/pull/3778): doctrine text only.
+  - [#3719](https://github.com/ognjhunt/BlueprintCapturePipeline/pull/3719): an image edit, an image repair plan or an object research the provider refuses without billing is settled at $0 and asked again by the job's own retries; a research run refused after an answered turn keeps its full hold.
+  - [#3717](https://github.com/ognjhunt/BlueprintCapturePipeline/pull/3717): a room shipped without a measured scale is asked its scale again once per release, and a measured room replaces it for companies by itself while the job's grant is live. A job waiting for a company's request is never asked or replayed.
+  - [#3720](https://github.com/ognjhunt/BlueprintCapturePipeline/pull/3720): the README of a room whose scale was not measured calls its sizes relative, not estimates in metres. Unscaled room packages already delivered get a new revision and are built once more; measured packages keep theirs.
+  - [#3718](https://github.com/ognjhunt/BlueprintCapturePipeline/pull/3718): CI only.
+- **Spends by itself after this release:** one paid scale review per ready room whose review ended as `atlas_scene_planner_output_invalid`, once per release, only while the job's window and grant are live, under the Atlas step's admissions and the job's $40 cap (#3717). Nothing else new.
+- **Not done here:** the WebApp's v8 switch is another session's change. The installed operator door has not had its upgrade.
+
 ## Metering and retry rollout on 2026-11-20
 
 - **WebApp.** The site's journey changes ([WebApp #1330](https://github.com/ognjhunt/Blueprint-WebApp/pull/1330)) and named overhead with Gemini settlements ([WebApp #1331](https://github.com/ognjhunt/Blueprint-WebApp/pull/1331)) are live: `version.json` read `285edc01d172942e92f45beb496669c5bc8e3ca2` at about 02:46Z.
