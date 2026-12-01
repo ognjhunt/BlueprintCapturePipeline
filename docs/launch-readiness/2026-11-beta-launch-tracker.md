@@ -377,6 +377,33 @@ Intended design: every upload is written to one record before it is sent, and st
 - **Spends by itself after this release:** one paid scale review per ready room whose review ended as `atlas_scene_planner_output_invalid`, once per release, only while the job's window and grant are live, under the Atlas step's admissions and the job's $40 cap (#3717). Nothing else new.
 - **Not done here:** the WebApp's v8 switch is another session's change. The installed operator door has not had its upgrade.
 
+## Deploy on 2026-12-01 at 01:24Z (outside the D-08 window, on the owner's word), the door upgrade and a production test job
+
+- **Why outside the window:** the owner asked for it at once on 2026-12-01 ("do all this NOW...dont wait"), before the 15:00Z window, as one step of the launch checks. One release on the owner's word, not a standing change to D-08.
+- **Before, 01:22Z (door status):**
+  - active release `b3eee9b`, deployed 2026-11-30 at 15:15Z;
+  - door queue empty (0 parked, pending or processing), no activation hold, none of the paid-launch locks held;
+  - failed units 1: `blueprint-gpu-spend-guard.service`, as before, not caused or fixed by this release;
+  - December counted spend $0, admission allowed.
+- **Which commit:** main's head `b558c90` ([#3782](https://github.com/ognjhunt/BlueprintCapturePipeline/pull/3782)), attested by main CI (26 checks passed, 5 skipped).
+- **01:24:18Z, `b558c90`:** request `20261201T012418Z-deploy-65811b66`, operation key `owner-now-20261201-b558c90-full`; receipt `iteration_b558c905fe15_door.json`, deployed. An earlier request with the short commit id was refused `commit_invalid` and did nothing.
+- **After:** active release `b558c90`. Failed units: still only the spend guard.
+- **What the release carries since `b3eee9b`:**
+  - [#3781](https://github.com/ognjhunt/BlueprintCapturePipeline/pull/3781): a job's description of up to 5,000 characters reaches the build plan (it read 4,000), and the doctrine says "description", not "sentence".
+  - [#3782](https://github.com/ognjhunt/BlueprintCapturePipeline/pull/3782): doctrine text only (up to three standing deployment offers, one per kind of job; the packet tells whether a site visit is worth making).
+- **The installed door upgraded, 01:48:40Z:** `upgrade-door b558c90` (request `20261201T014840Z-door-upgrade-cf87a1bf`), finished with success. Before it, a test job with `--simulation on_request` was refused `test_job_fields_invalid`: the installed door predated the option.
+- **A production test job, 01:49Z (owner-approved: "a small, controlled test in production"):**
+  - `itest-0f79ebe0dae2f740467f8f0381c66de9668009a9`, label `launch-smoke-truck-unload`, footage `pexels-37546341`, `--simulation on_request`.
+  - Its preparation reached `awaiting_simulation_request`, as a site's job does before a company asks, at $0 on the host.
+  - Through the door's `test-company`:
+    - `ensure`: the test company exists;
+    - `send`: the new-job email was sent 01:51:22Z;
+    - `page`: the job brief ran on the real model in about 10 s and titled the job "Unload and palletize sealed cartons"; the facts came from the description and the video;
+    - `answer interested`: the site's "company answered" email was sent 01:52:22Z;
+    - `accept`: the introduction was made at 01:52:35Z, and both introduction emails were sent at 01:53:23Z, the company's first.
+  - Every email went only to the internal test inbox. The provider accepted each; inbox placement is for the inbox's owner to see.
+- **Not done here:** no simulation was asked for, so the paid simulation path did not run.
+
 ## Metering and retry rollout on 2026-11-20
 
 - **WebApp.** The site's journey changes ([WebApp #1330](https://github.com/ognjhunt/Blueprint-WebApp/pull/1330)) and named overhead with Gemini settlements ([WebApp #1331](https://github.com/ognjhunt/Blueprint-WebApp/pull/1331)) are live: `version.json` read `285edc01d172942e92f45beb496669c5bc8e3ca2` at about 02:46Z.
