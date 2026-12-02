@@ -1641,28 +1641,29 @@ def test_inventory_http_failure_is_blocked_not_green_empty(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
+    # A live provider (Vast), since a retired one's failed query no longer blocks (2026-12-02).
     report_path = tmp_path / "inventory-failed.json"
     monkeypatch.setattr(
         guard,
         "_read_secret",
-        lambda name, **_kwargs: "runpod-secret" if name == "runpod_api_key" else None,
+        lambda name, **_kwargs: "vast-secret" if name == "vast_api_key" else None,
     )
     monkeypatch.setattr(
         guard,
-        "fetch_runpod_pods",
+        "fetch_vast_instances",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            guard.ProviderInventoryError("runpod", 401)
+            guard.ProviderInventoryError("vast", 401)
         ),
     )
 
     assert guard.main(["--json-report", str(report_path)]) == 2
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert report["status"] == "blocked"
-    runpod = next(
-        row for row in report["inventory_results"] if row["provider"] == "runpod"
+    vast = next(
+        row for row in report["inventory_results"] if row["provider"] == "vast"
     )
-    assert runpod["status"] == "failed"
-    assert runpod["blockers"] == ["runpod_inventory_query_failed"]
+    assert vast["status"] == "failed"
+    assert vast["blockers"] == ["vast_inventory_query_failed"]
     assert report["live_instance_count"] == 0
 
 
@@ -2493,6 +2494,74 @@ def test_runpod_key_absent_is_retired_not_required_and_nothing_else_changes(
         assert lock["provider_admission"]["vast"] == {"admission_allowed": True, "blockers": []}
     assert fetched == [] and terminated == []
     assert "rp-super-secret" not in capsys.readouterr().out
+
+
+def _runpod_query_fails(*_args, **_kwargs):
+    raise guard.ProviderInventoryError("runpod", 401)
+
+
+def test_runpod_key_present_but_query_failing_is_retired_not_a_blocker(patched_guard, monkeypatch, capsys) -> None:
+    """The host's state since 2026-11-13: a leftover RunPod key whose query fails. It no longer fails the guard on
+    every run (which hid any new failure), and the row still says the key is there and the query failed."""
+
+    tmp_path, terminated = patched_guard
+    monkeypatch.setattr(guard, "_read_secret", lambda name, **_kw: {
+        "runpod_api_key": "rp-super-secret", "vast_api_key": "va-super-secret",
+        "digitalocean_api_token": "do-super-secret"}.get(name))
+    monkeypatch.setattr(guard, "fetch_runpod_pods", _runpod_query_fails)
+    monkeypatch.setattr(guard, "fetch_do_droplets", lambda *_a, **_k: [])
+    billing = _keyed_billing(tmp_path, guard._now())
+    for extra in ([], ["--require-provider", "runpod"]):
+        assert guard.main([*_guard_args(tmp_path, tmp_path, billing), *extra]) == 0
+        report = json.loads((tmp_path / "guard.json").read_text(encoding="utf-8"))
+        runpod = next(row for row in report["inventory_results"] if row["provider"] == "runpod")
+        assert runpod == {
+            "provider": "runpod", "required": False, "credential_present": True,
+            "status": "failed", "row_count": None, "api_confirmed": False,
+            "error_type": "ProviderInventoryError",
+            "reason": "runpod_provider_retired_inventory_query_failed", "blockers": [],
+        }
+        assert report["status"] == "passed" and report["blockers"] == []
+        assert report["provider_zero_verified"] is True
+        assert sorted(report["provider_zero"]["required_provider_ids"]) == ["digitalocean", "vast"]
+        assert "runpod" in report["provider_zero"]["excluded_retired_provider_ids"]
+        lock = json.loads((tmp_path / "lock.json").read_text(encoding="utf-8"))
+        assert lock["admission_allowed"] is True
+        assert lock["provider_admission"]["vast"] == {"admission_allowed": True, "blockers": []}
+    assert terminated == []
+    assert "rp-super-secret" not in capsys.readouterr().out
+
+
+def test_runpod_query_failing_never_hides_a_live_providers_failure(patched_guard, monkeypatch) -> None:
+    tmp_path, _terminated = patched_guard
+    monkeypatch.setattr(guard, "_read_secret", lambda name, **_kw: {
+        "runpod_api_key": "rp-super-secret", "vast_api_key": "va-super-secret",
+        "digitalocean_api_token": "do-super-secret"}.get(name))
+    monkeypatch.setattr(guard, "fetch_runpod_pods", _runpod_query_fails)
+    monkeypatch.setattr(guard, "fetch_vast_instances",
+                        lambda *_a, **_k: (_ for _ in ()).throw(guard.ProviderInventoryError("vast", 503)))
+    monkeypatch.setattr(guard, "fetch_do_droplets", lambda *_a, **_k: [])
+    billing = _keyed_billing(tmp_path, guard._now())
+    assert guard.main(_guard_args(tmp_path, tmp_path, billing)) == 2
+    report = json.loads((tmp_path / "guard.json").read_text(encoding="utf-8"))
+    assert report["status"] == "blocked"
+    assert "vast_inventory_query_failed" in report["blockers"]
+    assert not any("runpod" in blocker for blocker in report["blockers"])
+    assert "provider_zero_inventory_unverified:vast" in report["provider_zero"]["blockers"]
+    lock = json.loads((tmp_path / "lock.json").read_text(encoding="utf-8"))
+    assert lock["provider_admission"]["vast"]["admission_allowed"] is False
+
+
+def test_runpod_query_failing_keeps_runpod_required_for_readers_that_need_its_absence() -> None:
+    from blueprint_pipeline.spend_admission_lock import (
+        provider_zero_required_ids,
+        retired_provider_failed_inventory_row,
+    )
+
+    failed = retired_provider_failed_inventory_row("runpod", {"error_type": "ProviderInventoryError"})
+    assert provider_zero_required_ids([failed], ("runpod", "vast")) == {"runpod", "vast"}
+    with pytest.raises(ValueError):
+        retired_provider_failed_inventory_row("vast", {})
 
 
 def test_runpod_key_absent_never_relaxes_vast_digitalocean_or_gcp(patched_guard, monkeypatch) -> None:

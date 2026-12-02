@@ -122,6 +122,31 @@ def retired_provider_inventory_row(provider: str) -> dict[str, Any]:
     }
 
 
+def retired_provider_failed_inventory_row(provider: str, failed: Mapping[str, Any]) -> dict[str, Any]:
+    """The guard's inventory row for a retired provider whose key exists but whose inventory query failed.
+
+    A retired provider can no longer be allocated (the allocator and the shared paid admission refuse it before any
+    resource exists), so a failed read of its leftover key is not a blocker: it would fail the guard on every run and
+    hide a new failure of a live provider (2026-12-02; RunPod's query has failed since 2026-11-13). The row still says
+    what happened: the key is present, the query failed and its count is unknown. A reader that needs RunPod's
+    absence proven keeps it required (``retired_provider_absent`` matches only the keyless row).
+    """
+
+    if provider not in RETIRED_PROVIDERS:
+        raise ValueError(f"provider_not_retired:{provider}")
+    return {
+        "provider": provider,
+        "required": False,
+        "credential_present": True,
+        "status": "failed",
+        "row_count": None,
+        "api_confirmed": False,
+        "error_type": str(failed.get("error_type") or "unknown"),
+        "reason": f"{provider}_provider_retired_inventory_query_failed",
+        "blockers": [],
+    }
+
+
 def retired_provider_absent(rows: object, provider: str) -> bool:
     """Did the guard record ``provider`` as retired with no credential, and nothing else?
 
