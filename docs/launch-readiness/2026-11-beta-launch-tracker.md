@@ -404,6 +404,21 @@ Intended design: every upload is written to one record before it is sent, and st
   - Every email went only to the internal test inbox. The provider accepted each; inbox placement is for the inbox's owner to see.
 - **Not done here:** no simulation was asked for, so the paid simulation path did not run.
 
+## Deploy on 2026-12-02 at 19:35Z (outside the D-08 window, money fix), the spend guard
+
+- **Why outside the window:** a money fix (D-08 exception), on the owner's word ("open the pipeline PR and deploy it"). The GPU spend guard had exited 2 on every run since 2026-11-13 because the retired RunPod key's inventory query fails, so `blueprint-gpu-spend-guard.service` stayed a failed unit and a new failure of a live provider (a Vast query, a failed reap, the fleet cap) could not page.
+- **Before, 18:54Z and 19:34Z (door status):**
+  - active release `b558c90`, door queue empty, no activation hold, no deploy unit, none of the paid-launch locks held, 0 live GPU instances;
+  - spend guard `blocked`, `["runpod_inventory_query_failed"]`, provider-zero unverified on `runpod` only; paid admission open;
+  - withdrawal deletion: 1 unresolved (`website_withdrawal_deletion_unresolved`), unchanged by this release;
+  - December counted spend $3.88 of $300.
+- **Which commit:** main's head `9ca8127` ([#3784](https://github.com/ognjhunt/BlueprintCapturePipeline/pull/3784)). A GitHub Actions outage (16:26Z incident) held the pull request's checks; the owner merged it at 19:12Z, and main's CI then finished green on `9ca8127` (CI, CodeQL, Python Compatibility).
+- **19:34:58Z, `9ca8127`:** request `20261202T193458Z-deploy-7b77c1b0`, operation key `money-fix:spend-guard-retired-provider:pr3784`; receipt `iteration_9ca8127a60fa_door.json`, deployed, finished 19:46:21Z.
+- **After, 19:48:44Z (first guard run on the release):** guard `passed`, no blockers; provider-zero `verified` over Vast, DigitalOcean and GCP, with `runpod` and `aws` excluded as retired; the RunPod row reads `required: false`, `credential_present: true`, `status: failed`, `row_count: null`, `reason: runpod_provider_retired_inventory_query_failed`. Failed units: none. Paid admission open, 0 live instances.
+- **What the release carries since `b558c90`:** #3784 only. A retired provider whose key exists but whose query fails is recorded as retired and not required, like a missing key; a key whose query succeeds is unchanged (required, its orphans reaped, a live pod keeps admission closed). Readers that need RunPod's absence proven still match only the keyless row.
+- **Spends by itself after this release:** nothing new.
+- **Owner step, unchanged:** close the RunPod account and delete the key file (`runpod_api_key`); the row then reads `runpod_provider_retired_credential_absent`.
+
 ## Metering and retry rollout on 2026-11-20
 
 - **WebApp.** The site's journey changes ([WebApp #1330](https://github.com/ognjhunt/Blueprint-WebApp/pull/1330)) and named overhead with Gemini settlements ([WebApp #1331](https://github.com/ognjhunt/Blueprint-WebApp/pull/1331)) are live: `version.json` read `285edc01d172942e92f45beb496669c5bc8e3ca2` at about 02:46Z.
