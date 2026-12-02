@@ -57,7 +57,9 @@ from urllib.parse import urlsplit
 from blueprint_pipeline.common import write_json
 from blueprint_pipeline.record_tree_index import Rule, find_records
 from blueprint_pipeline.spend_admission_lock import (
+    RETIRED_PROVIDERS,
     build_spend_admission_lock,
+    retired_provider_failed_inventory_row,
     retired_provider_inventory_row,
 )
 from blueprint_pipeline import control_plane_restore_money_hold as restore_money_hold
@@ -2058,7 +2060,11 @@ def build_json_report(
         "provider_zero": {
             "status": "verified" if provider_zero_verified else "unverified",
             "scope": "required_active_provider_inventory",
-            "excluded_retired_provider_ids": [str(row.get("provider")) for row in inventory_results if row.get("status") == "unavailable" and row.get("required") is not True],
+            "excluded_retired_provider_ids": [
+                str(row.get("provider")) for row in inventory_results
+                if row.get("required") is not True
+                and (row.get("status") == "unavailable" or row.get("provider") in RETIRED_PROVIDERS)
+            ],
             "required_provider_ids": sorted(
                 str(result.get("provider") or "unknown")
                 for result in required_inventory_rows
@@ -2324,6 +2330,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     # visible to provider-zero and the reaper. With no key it is recorded as
     # retired and not required, so the owner can delete the key once the account
     # is closed; even --require-provider runpod then accepts its absence.
+    # A key whose query fails (2026-12-02; since 2026-11-13 on the host) is also
+    # retired and not required: nothing can allocate RunPod, and a blocker here
+    # failed the guard on every run, so a new failure of a live provider could
+    # not page. Its row still names the key and the failed query.
     if runpod_key:
         runpod_pods, runpod_inventory = _inventory_query(
             provider="runpod",
@@ -2332,6 +2342,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             timeout=args.timeout,
             required="runpod" in required_providers,
         )
+        if runpod_inventory.get("status") != "succeeded":
+            required_providers.discard("runpod")
+            runpod_pods, runpod_inventory = [], retired_provider_failed_inventory_row("runpod", runpod_inventory)
     else:
         required_providers.discard("runpod")
         runpod_pods, runpod_inventory = [], retired_provider_inventory_row("runpod")
