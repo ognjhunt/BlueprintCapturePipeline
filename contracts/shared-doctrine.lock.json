@@ -15,7 +15,7 @@
   "blocks": {
     "SHARED_PLATFORM_CONTEXT": {
       "file": "PLATFORM_CONTEXT.md",
-      "canonical_sha256": "c9e48c5adc5f0612feafe0f7e92f320d120527a44ef6441ba41e51ba884d7312"
+      "canonical_sha256": "f2654fe78074e9e97c2c433c52c412e62ebc935d89a69e70efa6f637f7c81daa"
     },
     "SHARED_VISION": {
       "file": "VISION.md",
