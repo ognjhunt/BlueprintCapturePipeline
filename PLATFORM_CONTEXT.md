@@ -75,11 +75,14 @@ The job packet has one format for every job:
    deployment company asks for it and the job has a video (owner, 2026-11-28).
 5. The success rule: what counts as the job done.
 
-Approved companies can review and respond once the job has a description, the
-site agreed to share it and its poster is proven (signed in with a verified
-email, or opened the link we emailed). A video, when added, is shown sound-free with the site's
-permission; the simulation appears in the same job once a company has asked
-for it and it is ready.
+Approved companies can review and respond as soon as the job is posted: once
+it has a description and the site agreed to share it (owner, 2026-12-02).
+Companies read whether the poster's email is verified. Proof of the poster
+(signed in with a verified email, or opened the link we emailed, or typed its
+code) is asked for only at the site's press that shares contact details. A
+video, when added, is shown sound-free with the site's permission; the
+simulation appears in the same job once a company has asked for it and it is
+ready.
 
 The site's answer is who will take the job, and on what evidence: the
 responses of deployment companies. Until responses exist the site sees the
@@ -140,8 +143,13 @@ sound, the simulation built from it when one is built, and the success rule.
 Adding a video keeps its own recording agreement at that moment. The
 statement also covers the first look,
 which since 2026-11-25 stays with the site. There is no share button, no share
-setting and no pause. A job under an older statement is not shown to any
-company until its site accepts the current one.
+setting and no pause. A job under an older statement is shown to approved
+companies only as far as its own agreement went (owner, 2026-12-02): where
+that agreement covered an anonymized job card, as that card alone (its
+name-screened description, its kind and its country; no video, no
+simulation). A site whose older job is not shown, or is shown without its
+video, is emailed once, asking it to accept the current statement, which
+shares the job in full.
 
 A site's name, street address and contact details are never shared without
 asking the site first. The site asks for an introduction with one press for
