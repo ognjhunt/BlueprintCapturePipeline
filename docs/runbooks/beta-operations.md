@@ -1202,7 +1202,8 @@ For a withdrawn site:
 | `provider_copies_not_deleted` | A provider delete failed or is pending; retried next pass. |
 | `provider_copy_id_not_recorded` | The provider offers a delete, but no id was recorded for an upload, so it cannot be deleted. |
 
-Entries naming only this site are deleted, checked unchanged first.
+Entries naming only this site are deleted, checked unchanged first. The site's
+configured scene, `<scene id>-configured`, is the site's own id there.
 
 Two kinds of entry are kept and do not keep the receipt open. The plan lists
 each under its root in `indexed_roots`, and the receipt's `remaining` counts

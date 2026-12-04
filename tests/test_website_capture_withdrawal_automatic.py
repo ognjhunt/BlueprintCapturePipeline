@@ -1335,3 +1335,23 @@ def test_entries_older_than_the_site_another_sites_staging_and_a_link_do_not_kee
     assert any(uri.endswith(key) for key in harness.world["store"].objects) and harness.world["store"].deleted
     assert not any("6" * 64 in str(row) for row in harness.world["store"].deleted)
     assert not (harness.uncovered / "site-entry").exists()
+
+
+def test_the_sites_own_staging_entry_with_records_under_their_digests_is_deleted(harness):
+    """Staging keeps its records with no suffix and names the site's configured scene beside the site."""
+    mine = harness.uncovered / "website-mine-preparation"
+    mine.mkdir()
+    (mine / ("3" * 64)).write_text(json.dumps({"scene_id": "site-req1", "status": "frozen"}))
+    (mine / ("4" * 64)).write_text(json.dumps({"output_identity": {"id": "site-req1-configured", "version": "v1"}}))
+    (mine / ("5" * 64)).write_bytes(b"\x00 a frame of the site's video")
+    both = harness.uncovered / "website-both-preparation"
+    both.mkdir()
+    (both / ("6" * 64)).write_text(json.dumps({"scene_id": "site-req1", "also": "site-itest-another-configured"}))
+    harness.approve()
+    harness.run()
+    receipt = _receipt(harness)
+    assert str(mine) in receipt["deleted"]["indexed_root_entries"] and not mine.exists()
+    # Another site's configured scene is another owner: kept, named, and the receipt stays open.
+    holders = {row["holder"]: row for row in receipt["incomplete_reasons"]}
+    assert holders["pipeline_root_shared_entries"]["entries"] == ["website-both-preparation"]
+    assert (both / ("6" * 64)).is_file() and receipt["deletion_status"] == "incomplete"

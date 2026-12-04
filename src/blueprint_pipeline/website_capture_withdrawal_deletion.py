@@ -281,6 +281,15 @@ def _site_identity(capture_root: Path) -> tuple[Path, dict[str, str]]:
                   "tombstone_digest": receipt["tombstone_digest"], "legal_hold": receipt["legal_hold"]}
 
 
+def _site_own_ids(identity: Mapping[str, Any]) -> set[str]:
+    """The ids an indexed entry may name and still be only this site's: its scene, its capture, and its
+    configured scene, which a website submission names ``<scene id>-configured``
+    (``website_native_submission``, ``output_identity``). An entry is the site's only if it also names the
+    scene, the capture or one of the site's intents."""
+
+    return {identity["scene_id"], identity["capture_id"], identity["scene_id"] + "-configured"}
+
+
 def _lineage_intents(identity: Mapping[str, str], site: Path, intent_root: Path | None,
                      binding_root: Path | None, unresolved: list[dict[str, Any]]) -> dict[str, list[str]]:
     """Scene intents whose website source registration, or navigation intake outbox, names the site.
@@ -923,7 +932,7 @@ def plan_withdrawal_deletion(*, capture_root: Path, run_roots: Sequence[Path] = 
         if site_record is None:
             site_record = _site_record(site, identity)
         indexed = site_index.lookup(site_index_root, uncovered_roots, seeds=seeds,
-                                    site_tokens={identity["scene_id"], identity["capture_id"]},
+                                    site_tokens=_site_own_ids(identity),
                                     acknowledged_at_epoch=acknowledged,
                                     site_earliest_record_epoch=site_record["epoch"],
                                     older_than_site_margin_seconds=PREDATES_SITE_MARGIN_SECONDS)
@@ -1190,7 +1199,7 @@ def _apply_withdrawal_deletion(*, capture_root: Path, expected_plan_digest: str,
     indexed_result = _apply_indexed(
         plan.get("indexed_roots") or [],
         seeds={plan["scene_id"], plan["capture_id"], *plan["lineage"]["intents"]},
-        site_tokens={plan["scene_id"], plan["capture_id"]}, journal=Path(plan["site_root"]) / "website_withdrawal")
+        site_tokens=_site_own_ids(plan), journal=Path(plan["site_root"]) / "website_withdrawal")
     indexed_refused = indexed_result["refused"]
     deleted["indexed_root_entries"] = indexed_result["entries"]
     deleted["content_blobs"] = indexed_result["blobs"]
