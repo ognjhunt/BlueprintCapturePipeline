@@ -1210,12 +1210,20 @@ each under its root in `indexed_roots`, and the receipt's `remaining` counts
 them:
 
 - `pipeline_root_entries_older_than_site`: an entry whose records name no
-  site, and in which no file or directory was modified later than 6 hours
-  before the site's earliest record on the host (`older_than_site`, with
-  `latest_modification_epoch`). It was complete before the site came. This is
-  the rule and margin of `offloaded_runs_older_than_site`. An entry holding a
-  link or special file, or one the index could not read, is never judged this
-  way; a newer entry needs records that name its owner.
+  site and that was complete more than 6 hours before the site's earliest
+  record on the host (`older_than_site`, with `latest_change_epoch` and
+  `name_stamp_epoch`). Three things must all say so: every directory in it by
+  its modification and its change time, every file by its modification time,
+  and the stamp in the entry's name. The directories carry the weight: staging
+  makes them with `mkdir`, a hard-linked file can bring an older time into a
+  new entry but a directory cannot, and a change time cannot be set back. The
+  stamp is the time of the release that staged the entry, so it only ever
+  keeps an entry blocking. The margin is that of
+  `offloaded_runs_older_than_site`. An entry with no stamp in its name, one
+  holding a link or special file, or one the index could not read, is never
+  judged this way; a newer entry needs records that name its owner. A
+  recursive change of owner or mode under a root makes every entry there
+  newer, and they block again.
 - `pipeline_root_links`: a top-level symbolic link (`links`, with its target).
   It holds a path and no bytes.
 

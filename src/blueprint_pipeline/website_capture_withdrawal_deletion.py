@@ -32,8 +32,8 @@ evidence, the B2 offload and the scene workspace archive kept every byte.
   record once in the withdrawal journal (``site_earliest_record.json``), so a
   plan deletes nothing but is not read-only. An entry of an indexed root whose
   records name no site is judged by the same record and margin, from the
-  modification times of everything in it (``website_withdrawal_site_index.lookup``,
-  ``older_than_site``);
+  times of every directory and file in it and the stamp in its name
+  (``website_withdrawal_site_index.lookup``, ``older_than_site``);
 - every B2 object those pointers and the bound runs' registered remote result
   artifacts name, with each object version and delete marker listed through
   the existing artifact store client, every archived Atlas preview of the

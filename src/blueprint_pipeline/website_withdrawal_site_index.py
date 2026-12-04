@@ -30,12 +30,21 @@ here is guessed and nothing is deleted here; the index only reads.
 Two kinds of entry are not a site's and do not keep its deletion open; each is listed for
 every site that is looked up (``lookup``, ``kept``):
 
-- an entry whose records name no site and in which nothing, file or directory, was modified
-  later than ``OLDER_THAN_SITE_MARGIN_SECONDS`` before the site's earliest record on the host
-  (``older_than_site``): it was complete before the site came, so it cannot hold its data.
-  Only modification times are read: a hard link to a shared blob moves a file's change time
-  without touching its bytes. An entry holding a link or special file, or one the index could
-  not read, is never judged this way;
+- an entry whose records name no site and that was complete more than
+  ``OLDER_THAN_SITE_MARGIN_SECONDS`` before the site's earliest record on the host
+  (``older_than_site``), so it cannot hold the site's data. Three things must all say so
+  (``latest_change``, ``name_stamp``):
+  every directory in it, the entry included, by both its modification time and its change
+  time; every file by its modification time; and the stamp in the entry's own name.
+  The directories carry the weight. Staging makes each with ``mkdir`` and fills it by copying
+  bytes or by hard-linking a file an earlier attempt staged, so a file can carry an older
+  modification time into a new entry, but a directory cannot: adding any name to it sets its
+  times, and the kernel's change time cannot be set back. A file's change time is not read: a
+  later hard link to a shared blob moves it without touching the bytes. The stamp in the name
+  is the time of the release that staged the entry (``namespace_timestamp``), so the entry was
+  made at or after it: a stamp inside the margin or later keeps the entry unknown whatever
+  its times say. An entry with no stamp in its name, one holding a link or special file, or
+  one the index could not read, is never judged this way;
 - a top-level symbolic link (``links``): it holds a path and no bytes. What it points at is
   read under its own name when it lies in an indexed root.
 
@@ -47,6 +56,7 @@ sweep starts again after ``RESWEEP_SECONDS`` so changed and new entries are read
 """
 from __future__ import annotations
 
+import calendar
 import fcntl
 import hashlib
 import json
@@ -139,24 +149,44 @@ def _link(entry: Path) -> dict[str, Any] | None:
         return None
 
 
-def latest_modification(entry: Path) -> float | None:
-    """The latest modification time of the entry and of every file and directory in it, or None when it
-    cannot say: something in it is neither a file nor a directory, or cannot be listed."""
+_NAME_STAMP = re.compile(r"(?<![0-9a-z])([0-9]{8})t([0-9]{6})z(?![0-9a-z])")
+
+
+def name_stamp(name: str) -> float | None:
+    """The latest ``<yyyymmdd>t<hhmmss>z`` stamp in an entry's name, as seconds; None when it holds none or
+    one that is no date. Staging names an entry with its release's time, so the entry is no older than it."""
+
+    found = []
+    for date, clock in _NAME_STAMP.findall(name):
+        try:
+            found.append(calendar.timegm(time.strptime(date + clock, "%Y%m%d%H%M%S")))
+        except ValueError:
+            return None
+    return float(max(found)) if found else None
+
+
+def latest_change(entry: Path) -> float | None:
+    """The latest of: every directory's modification and change time (the entry's own too) and every file's
+    modification time. None when it cannot say: the entry is not a directory, or something in it is neither
+    a file nor a directory or cannot be listed."""
 
     def unlistable(error: OSError) -> None:
         raise error
 
     try:
         info = os.lstat(entry)
-        if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+        if not stat.S_ISDIR(info.st_mode):
             return None
-        latest = info.st_mtime
+        latest = max(info.st_mtime, info.st_ctime)
         for root, directories, names in os.walk(entry, onerror=unlistable):
             for name in (*directories, *names):
                 info = os.lstat(Path(root) / name)
-                if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+                if stat.S_ISDIR(info.st_mode):
+                    latest = max(latest, info.st_mtime, info.st_ctime)
+                elif stat.S_ISREG(info.st_mode):
+                    latest = max(latest, info.st_mtime)
+                else:
                     return None
-                latest = max(latest, info.st_mtime)
     except OSError:
         return None
     return latest
@@ -396,8 +426,9 @@ def lookup(index_root: Path, roots: Iterable[Path], *, seeds: Iterable[str], sit
     there was never read, or it changed since), or ``indexed``.
 
     With ``site_earliest_record_epoch`` (the earliest time the host recorded anything of the site), an entry
-    naming no site and last modified more than the margin before it is ``older_than_site``, not
-    ``owner_unknown``; it is read from disk here, not from the index. A top-level symbolic link is in ``links``.
+    naming no site is ``older_than_site``, not ``owner_unknown``, when its directories' and files' times
+    (``latest_change``) and the stamp in its name (``name_stamp``) are all more than the margin before it;
+    both are read here, not from the index. A top-level symbolic link is in ``links``.
     """
 
     seeds, mine = set(seeds), set(site_tokens)
@@ -448,12 +479,14 @@ def lookup(index_root: Path, roots: Iterable[Path], *, seeds: Iterable[str], sit
             if record.get("status") == "shared" and not tokens:
                 row["shared"].append(entry.name)
             elif record.get("status") != "named":
-                latest = (latest_modification(Path(entry.path))
-                          if record.get("reason") == "no_site_named" and site_earliest_record_epoch is not None
-                          else None)
-                if latest is not None and latest + older_than_site_margin_seconds < site_earliest_record_epoch:
+                latest = stamp_epoch = None
+                if record.get("reason") == "no_site_named" and site_earliest_record_epoch is not None:
+                    latest, stamp_epoch = latest_change(Path(entry.path)), name_stamp(entry.name)
+                if (latest is not None and stamp_epoch is not None and max(latest, stamp_epoch)
+                        + older_than_site_margin_seconds < site_earliest_record_epoch):
                     # Complete before the site came: not the site's (a blob it links is another owner's too).
-                    row["older_than_site"].append({"name": entry.name, "latest_modification_epoch": latest})
+                    row["older_than_site"].append({"name": entry.name, "latest_change_epoch": latest,
+                                                   "name_stamp_epoch": stamp_epoch})
                 else:
                     row["owner_unknown"].append({"name": entry.name, "reason": record.get("reason")})
                     verdicts[entry.name] = "unknown"
@@ -513,11 +546,12 @@ def kept(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
             hours = int(row["older_than_site_margin_seconds"] // 3600)
             found.append({"holder": "pipeline_root_entries_older_than_site", "path": row["root"], "count": len(older),
                           "site_earliest_record_epoch": row["site_earliest_record_epoch"],
-                          "latest_modification_epoch": max(item["latest_modification_epoch"] for item in older),
-                          "reason": "kept: these entries name no site, and nothing in them was modified later than "
-                                    f"{hours} hours before the site's earliest record on the host; they cannot "
-                                    "hold its data and are not this site's to delete (each is listed in the plan's "
-                                    "indexed_roots)"})
+                          "latest_change_epoch": max(item["latest_change_epoch"] for item in older),
+                          "reason": "kept: these entries name no site, and the stamp in each one's name, every "
+                                    "directory's modification and change time and every file's modification time "
+                                    f"are more than {hours} hours before the site's earliest record on the host; "
+                                    "they cannot hold its data and are not this site's to delete (each is listed "
+                                    "in the plan's indexed_roots)"})
         if row.get("links"):
             found.append({"holder": "pipeline_root_links", "path": row["root"], "links": row["links"],
                           "reason": "kept: a symbolic link holds a path and no bytes; what it points at is read "
@@ -526,4 +560,4 @@ def kept(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
 
 __all__ = ["INDEX_SCHEMA", "OLDER_THAN_SITE_MARGIN_SECONDS", "READER", "RESWEEP_SECONDS", "advance", "blocking",
-           "confirm_owned", "fingerprint", "kept", "latest_modification", "lookup", "mark_unscanned", "read_index"]
+           "confirm_owned", "fingerprint", "kept", "latest_change", "lookup", "mark_unscanned", "name_stamp", "read_index"]

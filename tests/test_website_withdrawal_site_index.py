@@ -95,42 +95,88 @@ def test_a_sweep_by_an_older_reader_is_done_again_at_once(roots):
     assert [item["name"] for item in site_index.lookup(index_root, [root], **SITE)[0]["owned"]] == [entry.name]
 
 
-def test_an_entry_naming_no_site_and_complete_before_the_site_came_does_not_block(roots):
+def _stamp(epoch: float) -> str:
+    return time.strftime("%Y%m%dt%H%M%Sz", time.gmtime(epoch))
+
+
+@pytest.fixture()
+def changed_at(monkeypatch):
+    """Directory change times, which no test can set on disk: a path named here reads as changed then."""
+
+    times: dict[str, float] = {}
+    real = os.lstat
+
+    def lstat(path, *args, **kwargs):
+        info = real(path, *args, **kwargs)
+        at = times.get(os.fspath(path))
+        if at is None or not os.path.isdir(path):
+            return info
+        return os.stat_result((*info[:9], int(at)), {"st_mtime": info.st_mtime, "st_ctime": at,
+                                                     "st_mtime_ns": info.st_mtime_ns, "st_atime": info.st_atime})
+
+    monkeypatch.setattr(site_index.os, "lstat", lstat)
+    return times
+
+
+def test_an_entry_naming_no_site_and_complete_before_the_site_came_does_not_block(roots, changed_at):
     _, root = roots
-    first = time.time() - 10 * 86400
-    margin = site_index.OLDER_THAN_SITE_MARGIN_SECONDS
-    older = _aged(_staged(root, "scene-old-preparation", {"8" * 64: b"\x00 bytes"}), first - margin - HOUR)
-    (root / "scene-inside-margin-preparation" / "nested").mkdir(parents=True)
-    (root / "scene-inside-margin-preparation" / "nested" / "blob").write_bytes(b"\x00 bytes")
-    _aged(root / "scene-inside-margin-preparation", first - margin - HOUR)
-    # One file written inside the margin is enough to keep the whole entry unknown.
-    os.utime(root / "scene-inside-margin-preparation" / "nested" / "blob", (first - HOUR, first - HOUR))
-    _staged(root, "scene-new-preparation", {"9" * 64: b"\x00 bytes"})
-    linked = _staged(root, "scene-old-with-link-preparation", {"a" * 64: b"\x00 bytes"})
+    first = float(int(time.time()) - 10 * 86400)
+    before = first - site_index.OLDER_THAN_SITE_MARGIN_SECONDS - HOUR
+    old = f"scene-aaaa-{_stamp(before - 86400)}-preparation"
+
+    def entry(name: str, nested: bool = True) -> Path:
+        made = _staged(root, name, {"8" * 64: b"\x00 bytes"})
+        if nested:
+            (made / "nested").mkdir()
+            (made / "nested" / "blob").write_bytes(b"\x00 bytes")
+        _aged(made, before)
+        for directory in (made, made / "nested"):
+            changed_at[str(directory)] = before
+        return made
+
+    older = entry(old)
+    # A file hard-linked from an earlier attempt brings its old time; the directory it was linked into does not.
+    carried = entry(f"scene-bbbb-{_stamp(before - 86400)}-preparation")
+    changed_at[str(carried / "nested")] = first + HOUR
+    # One file written inside the margin is enough.
+    late_file = entry(f"scene-cccc-{_stamp(before - 86400)}-preparation")
+    os.utime(late_file / "nested" / "blob", (first - HOUR, first - HOUR))
+    # Every time set back, but the release that staged it is from after the site came.
+    late_stamp = entry(f"scene-dddd-{_stamp(first + 86400)}-preparation")
+    unstamped = entry("scene-eeee-preparation")
+    linked = entry(f"scene-ffff-{_stamp(before - 86400)}-preparation")
     (linked / "elsewhere").symlink_to(root)
-    _aged(linked, first - margin - HOUR)
+    os.utime(linked, (before, before))
+    fresh = _staged(root, f"scene-gggg-{_stamp(before - 86400)}-preparation", {"9" * 64: b"\x00 bytes"})
 
     row = _look(roots, site_earliest_record_epoch=first)
-    assert row["older_than_site"] == [{"name": older.name, "latest_modification_epoch":
-                                       pytest.approx(first - margin - HOUR)}]
-    assert sorted(item["name"] for item in row["owner_unknown"]) == [
-        "scene-inside-margin-preparation", "scene-new-preparation", "scene-old-with-link-preparation"]
+    assert row["older_than_site"] == [{"name": older.name, "latest_change_epoch": pytest.approx(before),
+                                       "name_stamp_epoch": pytest.approx(before - 86400, abs=1)}]
+    assert sorted(item["name"] for item in row["owner_unknown"]) == sorted(
+        item.name for item in (carried, late_file, late_stamp, unstamped, linked, fresh))
     assert row["status"] == "indexed"
     blocking = site_index.blocking([row])
-    assert [(item["holder"], item["count"]) for item in blocking] == [("pipeline_root_owner_unknown", 3)]
+    assert [(item["holder"], item["count"]) for item in blocking] == [("pipeline_root_owner_unknown", 6)]
     kept = site_index.kept([row])
     assert [(item["holder"], item["count"]) for item in kept] == [("pipeline_root_entries_older_than_site", 1)]
     assert kept[0]["site_earliest_record_epoch"] == first
     assert older.is_dir()
     # With no earliest record of the site, nothing is judged by time.
     assert _look(roots)["older_than_site"] == []
-    assert len(_look(roots)["owner_unknown"]) == 4
+    assert len(_look(roots)["owner_unknown"]) == 7
+
+
+def test_a_stamp_is_read_only_as_a_whole_date_in_the_name():
+    assert site_index.name_stamp("website-0123-abcd-20261127t025633z-64b0-preparation") == 1795748193.0
+    assert site_index.name_stamp("scene-aaaa-20260912t213938z-x-20261127t025633z-preparation") == 1795748193.0
+    assert site_index.name_stamp("scene-aaaa-preparation") is None
+    assert site_index.name_stamp("scene-aaaa-20261399t000000z-preparation") is None
 
 
 def test_an_entry_the_index_could_not_read_is_never_judged_by_its_age(roots, monkeypatch):
     _, root = roots
     first = time.time() - 10 * 86400
-    entry = root / "scene-too-large"
+    entry = root / "scene-too-large-20260101t000000z"
     entry.mkdir()
     (entry / "record.json").write_text(json.dumps({"note": "x" * 64}))
     _aged(entry, first - 30 * 86400)
@@ -138,7 +184,7 @@ def test_an_entry_the_index_could_not_read_is_never_judged_by_its_age(roots, mon
     row = _look(roots, site_earliest_record_epoch=first)
     assert row["older_than_site"] == []
     # It stays unread, which keeps the root unknown for every site.
-    assert row["unscanned"] == ["scene-too-large"] and row["status"] == "unknown"
+    assert row["unscanned"] == [entry.name] and row["status"] == "unknown"
 
 
 def test_a_top_level_symbolic_link_is_listed_and_does_not_keep_the_root_unknown(roots):

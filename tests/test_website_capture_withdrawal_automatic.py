@@ -1286,7 +1286,8 @@ def test_the_production_resolution_gives_the_bucket_client_the_units_own_key(mon
     assert made[-1] == ("capture-bucket", None)
 
 
-def test_entries_older_than_the_site_another_sites_staging_and_a_link_do_not_keep_the_receipt_open(harness):
+def test_entries_older_than_the_site_another_sites_staging_and_a_link_do_not_keep_the_receipt_open(harness,
+                                                                                                   monkeypatch):
     """What kept a real withdrawal's receipt incomplete: none of it is the site's, all of it stays, each is named."""
     import base64
 
@@ -1297,12 +1298,23 @@ def test_entries_older_than_the_site_another_sites_staging_and_a_link_do_not_kee
     drill._write(harness.captures["req1"] / "pipeline_job_ledger.json", {
         "schema_version": "pipeline_job_ledger.v1", "revision": 1, "status": "completed",
         "started_at": _iso(first), "attempt_history": []})
-    old = harness.uncovered / "scene-old-preparation"
+    before = first - site_index.OLDER_THAN_SITE_MARGIN_SECONDS - HOUR
+    old = harness.uncovered / time.strftime("scene-old-%Y%m%dt%H%M%Sz-preparation", time.gmtime(before - HOUR))
     old.mkdir()
     (old / ("0" * 64)).write_bytes(b"\x00 staged before the site came")
-    before = first - site_index.OLDER_THAN_SITE_MARGIN_SECONDS - HOUR
     os.utime(old / ("0" * 64), (before, before))
     os.utime(old, (before, before))
+    # A directory's change time cannot be set on disk: this one reads as last changed when it was last modified.
+    real = os.lstat
+
+    def lstat(path, *args, **kwargs):
+        info = real(path, *args, **kwargs)
+        if os.fspath(path) != str(old):
+            return info
+        return os.stat_result((*info[:9], int(before)), {"st_mtime": info.st_mtime, "st_ctime": before,
+                                                         "st_mtime_ns": info.st_mtime_ns, "st_atime": info.st_atime})
+
+    monkeypatch.setattr(site_index.os, "lstat", lstat)
     other = harness.uncovered / "website-other-preparation"
     other.mkdir()
     (other / ("1" * 64)).write_text(json.dumps({"scene_id": "site-itest-another"}))
