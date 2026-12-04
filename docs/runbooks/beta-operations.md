@@ -1188,7 +1188,9 @@ The nine roots with no per-site binding (`UNCOVERED_ROOTS` in
 (`website_withdrawal_site_index.py`), in the hourly pass, at most 500 entries,
 512 MiB and 10 minutes a pass, resumed from a cursor, swept again daily. It
 keeps, for each top-level entry, the site ids its JSON records name (`site-`,
-`walkthrough-`, scene intent ids). It is under
+`walkthrough-`, scene intent ids). A record is a `.json` or `.jsonl` file, or
+a file with no suffix that starts as JSON does: scene preparation staging
+keeps its records under their content digests. It is under
 `/var/lib/blueprint/pipeline-control-plane/website-withdrawal-deletion/site-index/`.
 For a withdrawn site:
 
@@ -1201,6 +1203,24 @@ For a withdrawn site:
 | `provider_copy_id_not_recorded` | The provider offers a delete, but no id was recorded for an upload, so it cannot be deleted. |
 
 Entries naming only this site are deleted, checked unchanged first.
+
+Two kinds of entry are kept and do not keep the receipt open. The plan lists
+each under its root in `indexed_roots`, and the receipt's `remaining` counts
+them:
+
+- `pipeline_root_entries_older_than_site`: an entry whose records name no
+  site, and in which no file or directory was modified later than 6 hours
+  before the site's earliest record on the host (`older_than_site`, with
+  `latest_modification_epoch`). It was complete before the site came. This is
+  the rule and margin of `offloaded_runs_older_than_site`. An entry holding a
+  link or special file, or one the index could not read, is never judged this
+  way; a newer entry needs records that name its owner.
+- `pipeline_root_links`: a top-level symbolic link (`links`, with its target).
+  It holds a path and no bytes.
+
+An offloaded run is another site's when its pointer or a receipt the pointer
+retains names that site as `scenes/site-<id>`, `"scene_id": "site-<id>"`,
+`walkthrough-<id>` or a launch receipt's `"scene_identity": {"id": "site-<id>"}`.
 
 ### Shared content stores
 

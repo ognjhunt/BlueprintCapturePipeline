@@ -6,7 +6,10 @@ by their own records, but nine roots hold derived copies with no per-site bindin
 for each top-level entry of those roots, which site identifiers its records name.
 
 How ownership is determined, the same way for each of the nine roots: every JSON or JSONL
-record under the entry is read (streamed, bounded) and the identifiers it names are kept:
+record under the entry is read (streamed, bounded) and the identifiers it names are kept. A
+record is a ``.json`` or ``.jsonl`` file, or a file with no suffix that starts as JSON does:
+scene preparation staging keeps its records under their content digests, with no suffix
+(``_is_record``). The identifiers kept:
 website scene ids (``site-<id>``), capture ids (``walkthrough-<id>``) and scene intent ids
 (``scene-<64 hex>``, which the deletion plan maps to a site through its source
 registration). An entry is the site's when it names the site's ids and no other site's.
@@ -23,6 +26,18 @@ registration). An entry is the site's when it names the site's ids and no other 
 
 An entry naming two or more sites is ``shared``: never deleted, always reported. Nothing
 here is guessed and nothing is deleted here; the index only reads.
+
+Two kinds of entry are not a site's and do not keep its deletion open; each is listed for
+every site that is looked up (``lookup``, ``kept``):
+
+- an entry whose records name no site and in which nothing, file or directory, was modified
+  later than ``OLDER_THAN_SITE_MARGIN_SECONDS`` before the site's earliest record on the host
+  (``older_than_site``): it was complete before the site came, so it cannot hold its data.
+  Only modification times are read: a hard link to a shared blob moves a file's change time
+  without touching its bytes. An entry holding a link or special file, or one the index could
+  not read, is never judged this way;
+- a top-level symbolic link (``links``): it holds a path and no bytes. What it points at is
+  read under its own name when it lies in an indexed root.
 
 The scan is $0 and read-only, runs in the hourly withdrawal unit
 (``website_capture_withdrawal_automatic``), is bounded per run (entries, bytes, a deadline)
@@ -54,6 +69,10 @@ _TOKEN = re.compile(rb"(?<![A-Za-z0-9._-])(site-[A-Za-z0-9][A-Za-z0-9._-]{0,119}
                     rb"[A-Za-z0-9._-]{0,119}|scene-[0-9a-f]{64})(?![A-Za-z0-9._-])")
 _CHUNK, _OVERLAP = 1024 * 1024, 256
 _SUFFIXES = (".json", ".jsonl")
+#: Changes when what the index reads as a record changes: a sweep by an older reader is done again at once.
+READER = 2
+#: The same margin as the deletion plan's offloaded runs (``PREDATES_SITE_MARGIN_SECONDS``).
+OLDER_THAN_SITE_MARGIN_SECONDS = 6 * 3600
 
 
 class _Budget:
@@ -75,12 +94,27 @@ class _Special(OSError):
     pass
 
 
+def _is_record(path: Path) -> bool:
+    """A ``.json`` or ``.jsonl`` file, or a regular file with no suffix whose first byte that is not
+    white space opens a JSON object or array. Raises ``OSError`` when a file with no suffix cannot be opened."""
+
+    if path.name.endswith(_SUFFIXES):
+        return True
+    if "." in path.name or not stat.S_ISREG(os.lstat(path).st_mode):
+        return False
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        return os.read(descriptor, 64).lstrip()[:1] in (b"{", b"[")
+    finally:
+        os.close(descriptor)
+
+
 def _record_files(entry: Path) -> list[Path]:
-    """The entry's JSON and JSONL records, in a fixed order; raises ``OSError`` when it cannot be listed."""
+    """The entry's records (``_is_record``), in a fixed order; raises ``OSError`` when it cannot be listed."""
 
     info = os.lstat(entry)
     if stat.S_ISREG(info.st_mode):
-        return [entry] if entry.name.endswith(_SUFFIXES) else []
+        return [entry] if _is_record(entry) else []
     if not stat.S_ISDIR(info.st_mode):
         raise _Special("special_entry")
     files: list[Path] = []
@@ -90,8 +124,42 @@ def _record_files(entry: Path) -> list[Path]:
 
     for root, directories, names in os.walk(entry, onerror=unlistable):
         directories.sort()
-        files.extend(Path(root) / name for name in sorted(names) if name.endswith(_SUFFIXES))
+        files.extend(path for path in (Path(root) / name for name in sorted(names)) if _is_record(path))
     return files
+
+
+def _link(entry: Path) -> dict[str, Any] | None:
+    """A top-level symbolic link as the index keeps it, or None for anything else."""
+
+    try:
+        if not stat.S_ISLNK(os.lstat(entry).st_mode):
+            return None
+        return {"name": entry.name, "target": os.readlink(entry)}
+    except OSError:
+        return None
+
+
+def latest_modification(entry: Path) -> float | None:
+    """The latest modification time of the entry and of every file and directory in it, or None when it
+    cannot say: something in it is neither a file nor a directory, or cannot be listed."""
+
+    def unlistable(error: OSError) -> None:
+        raise error
+
+    try:
+        info = os.lstat(entry)
+        if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+            return None
+        latest = info.st_mtime
+        for root, directories, names in os.walk(entry, onerror=unlistable):
+            for name in (*directories, *names):
+                info = os.lstat(Path(root) / name)
+                if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+                    return None
+                latest = max(latest, info.st_mtime)
+    except OSError:
+        return None
+    return latest
 
 
 def fingerprint(entry: Path) -> str:
@@ -111,6 +179,9 @@ def fingerprint(entry: Path) -> str:
 def _scan_entry(entry: Path, budget: _Budget) -> dict[str, Any]:
     """The identifiers an entry's records name, or why they could not be read."""
 
+    link = _link(entry)
+    if link is not None:
+        return {"status": "link", "reason": "symbolic_link", "tokens": [], "target": link["target"]}
     tokens: set[str] = set()
     try:
         try:
@@ -237,6 +308,10 @@ def _advance_root(index_root: Path, root: Path, *, now: float, budget: _Budget) 
         "schema_version": INDEX_SCHEMA, "root": str(root), "entries": {},
         "sweep": {"cursor": None, "started_at_epoch": now, "completed_at_epoch": None, "ever_completed": False}}
     sweep = index["sweep"]
+    if index.get("reader") != READER:
+        # An older reader's sweep missed what this one reads: every entry is read again, starting now.
+        index["reader"] = READER
+        sweep.update(cursor=None, started_at_epoch=now, completed_at_epoch=None)
     rest = False
     if sweep.get("cursor") is None and sweep.get("completed_at_epoch") is not None:
         if now - float(sweep["completed_at_epoch"]) < RESWEEP_SECONDS:
@@ -310,7 +385,8 @@ def _advance_root(index_root: Path, root: Path, *, now: float, budget: _Budget) 
 
 
 def lookup(index_root: Path, roots: Iterable[Path], *, seeds: Iterable[str], site_tokens: Iterable[str],
-           acknowledged_at_epoch: float | None = None) -> list[dict[str, Any]]:
+           acknowledged_at_epoch: float | None = None, site_earliest_record_epoch: float | None = None,
+           older_than_site_margin_seconds: float = OLDER_THAN_SITE_MARGIN_SECONDS) -> list[dict[str, Any]]:
     """For each root, what the index says about one site: its entries, shared ones, and what is unknown.
 
     ``seeds`` are every identifier of the site (scene, capture, its scene intents);
@@ -318,13 +394,19 @@ def lookup(index_root: Path, roots: Iterable[Path], *, seeds: Iterable[str], sit
     (another site's scene or capture, or a scene intent not the site's) is shared. Status per root:
     ``absent`` (no such root on this host), ``unknown`` (its index never finished, or an entry
     there was never read, or it changed since), or ``indexed``.
+
+    With ``site_earliest_record_epoch`` (the earliest time the host recorded anything of the site), an entry
+    naming no site and last modified more than the margin before it is ``older_than_site``, not
+    ``owner_unknown``; it is read from disk here, not from the index. A top-level symbolic link is in ``links``.
     """
 
     seeds, mine = set(seeds), set(site_tokens)
     rows = []
     for root in map(Path, roots):
         row: dict[str, Any] = {"root": str(root), "index_root": str(index_root), "status": "unknown", "owned": [],
-                               "shared": [], "owner_unknown": [], "unscanned": []}
+                               "shared": [], "owner_unknown": [], "unscanned": [], "older_than_site": [],
+                               "links": [], "site_earliest_record_epoch": site_earliest_record_epoch,
+                               "older_than_site_margin_seconds": older_than_site_margin_seconds}
         rows.append(row)
         if not root.exists():
             row["status"] = "absent"
@@ -345,6 +427,10 @@ def lookup(index_root: Path, roots: Iterable[Path], *, seeds: Iterable[str], sit
             if entry.name == content_blobs.STORE_ENTRY and entry.is_dir(follow_symlinks=False):
                 store_present = True
                 continue
+            link = _link(Path(entry.path))
+            if link is not None:
+                row["links"].append(link)
+                continue
             try:
                 mtime = os.lstat(entry.path).st_mtime_ns
                 stamp = fingerprint(Path(entry.path))
@@ -362,8 +448,15 @@ def lookup(index_root: Path, roots: Iterable[Path], *, seeds: Iterable[str], sit
             if record.get("status") == "shared" and not tokens:
                 row["shared"].append(entry.name)
             elif record.get("status") != "named":
-                row["owner_unknown"].append({"name": entry.name, "reason": record.get("reason")})
-                verdicts[entry.name] = "unknown"
+                latest = (latest_modification(Path(entry.path))
+                          if record.get("reason") == "no_site_named" and site_earliest_record_epoch is not None
+                          else None)
+                if latest is not None and latest + older_than_site_margin_seconds < site_earliest_record_epoch:
+                    # Complete before the site came: not the site's (a blob it links is another owner's too).
+                    row["older_than_site"].append({"name": entry.name, "latest_modification_epoch": latest})
+                else:
+                    row["owner_unknown"].append({"name": entry.name, "reason": record.get("reason")})
+                    verdicts[entry.name] = "unknown"
             elif tokens & seeds:
                 # Any identifier that is not this site's (another site, or a scene intent of another site).
                 others = tokens - seeds - mine
@@ -410,5 +503,27 @@ def blocking(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return found
 
 
-__all__ = ["INDEX_SCHEMA", "RESWEEP_SECONDS", "advance", "blocking", "confirm_owned", "fingerprint", "lookup",
-           "mark_unscanned", "read_index"]
+def kept(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """What these roots keep that is not the site's and does not keep its deletion open, one row per root and kind."""
+
+    found = []
+    for row in rows:
+        older = row.get("older_than_site") or []
+        if older:
+            hours = int(row["older_than_site_margin_seconds"] // 3600)
+            found.append({"holder": "pipeline_root_entries_older_than_site", "path": row["root"], "count": len(older),
+                          "site_earliest_record_epoch": row["site_earliest_record_epoch"],
+                          "latest_modification_epoch": max(item["latest_modification_epoch"] for item in older),
+                          "reason": "kept: these entries name no site, and nothing in them was modified later than "
+                                    f"{hours} hours before the site's earliest record on the host; they cannot "
+                                    "hold its data and are not this site's to delete (each is listed in the plan's "
+                                    "indexed_roots)"})
+        if row.get("links"):
+            found.append({"holder": "pipeline_root_links", "path": row["root"], "links": row["links"],
+                          "reason": "kept: a symbolic link holds a path and no bytes; what it points at is read "
+                                    "under its own name where it lies in an indexed root"})
+    return found
+
+
+__all__ = ["INDEX_SCHEMA", "OLDER_THAN_SITE_MARGIN_SECONDS", "READER", "RESWEEP_SECONDS", "advance", "blocking",
+           "confirm_owned", "fingerprint", "kept", "latest_modification", "lookup", "mark_unscanned", "read_index"]

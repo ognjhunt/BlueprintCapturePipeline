@@ -30,7 +30,10 @@ evidence, the B2 offload and the scene workspace archive kept every byte.
   listed with both times in ``offloaded_runs_older_than_site``, and is not
   undetermined. The first plan that judges one writes the site's earliest
   record once in the withdrawal journal (``site_earliest_record.json``), so a
-  plan deletes nothing but is not read-only;
+  plan deletes nothing but is not read-only. An entry of an indexed root whose
+  records name no site is judged by the same record and margin, from the
+  modification times of everything in it (``website_withdrawal_site_index.lookup``,
+  ``older_than_site``);
 - every B2 object those pointers and the bound runs' registered remote result
   artifacts name, with each object version and delete marker listed through
   the existing artifact store client, every archived Atlas preview of the
@@ -195,6 +198,8 @@ _TOKEN = re.compile(rb"[A-Za-z0-9._-]+")
 _ID = rb"[A-Za-z0-9][A-Za-z0-9._-]{0,119}"
 _OTHER_SITE = re.compile(rb"scenes(?:/|\\/)+site-(" + _ID + rb")(?![A-Za-z0-9._-])"
                          rb"|\"(?:scene_id|sceneId)\"\s*:\s*\"site-(" + _ID + rb")\""
+                         # A launch receipt names its scene this way; an offload pointer retains that receipt.
+                         rb"|\"scene_identity\"\s*:\s*\{\s*\"id\"\s*:\s*\"site-(" + _ID + rb")\""
                          rb"|(?<![A-Za-z0-9._-])walkthrough-(" + _ID + rb")(?![A-Za-z0-9._-])")
 _PROVIDER = re.compile(rb"\"provider(?:_name|_kind)?\"\s*:\s*\"([A-Za-z0-9][A-Za-z0-9._-]{0,63})\"")
 _CHUNK, _OVERLAP = 1024 * 1024, 4096
@@ -915,9 +920,13 @@ def plan_withdrawal_deletion(*, capture_root: Path, run_roots: Sequence[Path] = 
             acknowledged = os.lstat(site / "website_withdrawal" / "tombstone.json").st_mtime
         except OSError:
             acknowledged = None
+        if site_record is None:
+            site_record = _site_record(site, identity)
         indexed = site_index.lookup(site_index_root, uncovered_roots, seeds=seeds,
                                     site_tokens={identity["scene_id"], identity["capture_id"]},
-                                    acknowledged_at_epoch=acknowledged)
+                                    acknowledged_at_epoch=acknowledged,
+                                    site_earliest_record_epoch=site_record["epoch"],
+                                    older_than_site_margin_seconds=PREDATES_SITE_MARGIN_SECONDS)
         for row in indexed:
             for entry in row["owned"]:
                 try:
@@ -971,6 +980,7 @@ def _remaining(plan: Mapping[str, Any], cloud_deleted: bool) -> list[dict[str, A
                          for path in plan["uncovered_pipeline_roots"])
     else:
         remaining.extend(site_index.blocking(plan["indexed_roots"]))
+        remaining.extend(site_index.kept(plan["indexed_roots"]))
     if plan.get("provider_copies") is not None:
         remaining.extend({"holder": "not_deleted_at_provider", **row}
                          for row in plan["provider_copies"]["not_deleted_at_provider"])

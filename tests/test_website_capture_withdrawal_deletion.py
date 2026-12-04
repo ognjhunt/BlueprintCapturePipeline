@@ -1059,6 +1059,44 @@ def _cleared(plan: dict) -> list[str]:
     return sorted(Path(row["path"]).name for row in plan["offloaded_runs_older_than_site"]["runs"])
 
 
+def _launch_receipt(scene_id: str, *, pretty: bool) -> str:
+    """The part of a launch receipt that names its scene, as the launch writes it and an offload pointer retains it."""
+
+    value = {"launch_id": "website-0123456789abcdef01234567-activation-auto-launch",
+             "scene_identity": {"id": scene_id, "version": "v1"}, "schema_version": "task_evaluation_launch_receipt.v1"}
+    return json.dumps(value, indent=2 if pretty else None, separators=None if pretty else (",", ":"), sort_keys=True)
+
+
+@pytest.mark.parametrize("pretty", [False, True])
+def test_a_later_offloaded_run_whose_retained_launch_receipt_names_another_site_is_that_sites(tmp_path, pretty):
+    world = _host_shaped(tmp_path)
+    receipt = base64.b64encode(_launch_receipt("site-itest-another", pretty=pretty).encode()).decode()
+    # Offloaded three days after the site came: its age settles nothing.
+    for name, digit, retained in (("website-run-of-another-site-activation-auto-launch", "6",
+                                   {"launch_receipt.json": receipt}),
+                                  ("website-run-naming-nobody-activation-auto-launch", "7", {})):
+        _older_pointer(world, world["launches"], name, world["first"] + 3 * 86400, digit,
+                       retained_receipt_bytes=retained)
+    plan = _host_plan(world)
+    # Only the run whose records name nobody is left undetermined.
+    assert _undetermined(plan) == ["website-run-naming-nobody-activation-auto-launch"]
+    assert _cleared(plan) == world["older"]
+    # Another site's run and its archive are not in this site's deletion.
+    assert not any("another-site" in run["name"] for run in plan["runs"])
+    other = world["older_uris"]["website-run-of-another-site-activation-auto-launch"]
+    assert other not in [row["uri"] for row in plan["objects"]]
+    assert (world["launches"] / "website-run-of-another-site-activation-auto-launch.offloaded.v1.json").is_file()
+
+
+def test_a_run_of_the_site_that_also_names_another_site_by_its_launch_receipt_stays_unresolved(tmp_path):
+    world = _host_shaped(tmp_path)
+    drill._write(world["site_runs"][0] / "launch_receipt.json",
+                 json.loads(_launch_receipt("site-itest-another", pretty=False)))
+    plan = _host_plan(world)
+    assert {"path": str(world["site_runs"][0]), "reason": "website_withdrawal_deletion_run_names_another_site"} \
+        in plan["unresolved"]
+
+
 def test_offloaded_runs_older_than_the_site_that_name_no_site_do_not_block_its_withdrawal(tmp_path):
     world = _host_shaped(tmp_path)
     plan = _host_plan(world)

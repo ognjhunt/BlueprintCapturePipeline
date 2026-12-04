@@ -1284,3 +1284,54 @@ def test_the_production_resolution_gives_the_bucket_client_the_units_own_key(mon
     monkeypatch.delenv(automatic.SOURCE_CREDENTIALS_ENV)
     automatic._production_resolution()
     assert made[-1] == ("capture-bucket", None)
+
+
+def test_entries_older_than_the_site_another_sites_staging_and_a_link_do_not_keep_the_receipt_open(harness):
+    """What kept a real withdrawal's receipt incomplete: none of it is the site's, all of it stays, each is named."""
+    import base64
+
+    from blueprint_pipeline import website_withdrawal_site_index as site_index
+
+    # The site's first record on the host, ten days ago.
+    first = float(int(harness.now) - 10 * 86400)
+    drill._write(harness.captures["req1"] / "pipeline_job_ledger.json", {
+        "schema_version": "pipeline_job_ledger.v1", "revision": 1, "status": "completed",
+        "started_at": _iso(first), "attempt_history": []})
+    old = harness.uncovered / "scene-old-preparation"
+    old.mkdir()
+    (old / ("0" * 64)).write_bytes(b"\x00 staged before the site came")
+    before = first - site_index.OLDER_THAN_SITE_MARGIN_SECONDS - HOUR
+    os.utime(old / ("0" * 64), (before, before))
+    os.utime(old, (before, before))
+    other = harness.uncovered / "website-other-preparation"
+    other.mkdir()
+    (other / ("1" * 64)).write_text(json.dumps({"scene_id": "site-itest-another"}))
+    (other / ("2" * 64)).write_bytes(b"\x00 another site's frame")
+    (harness.uncovered / "active-release").symlink_to(harness.uncovered / "releases" / "gone")
+    launches = harness.world["other_run"].parent
+    name = "website-run-of-another-site-activation-auto-launch"
+    uri = drill._uri("control-plane-evidence", "6", "evidence.tar")
+    harness.world["store"].put(uri, b"another site's archive")
+    receipt_bytes = json.dumps({"scene_identity": {"id": "site-itest-another", "version": "v1"}}).encode()
+    drill._write(launches / f"{name}.offloaded.v1.json", drill._sealed({
+        "schema_version": "control_plane_evidence_offload_pointer.v1", "status": "offloaded", "directory": name,
+        "terminal_receipt": "launch_receipt.json", "uri": uri, "digest": "sha256:" + "6" * 64, "size_bytes": 22,
+        "member_count": 0, "members": [], "evidence_deleted": False, "offloaded_at_epoch": first + 3 * 86400,
+        "retained_receipt_bytes": {"launch_receipt.json": base64.b64encode(receipt_bytes).decode()}},
+        "pointer_digest"))
+    harness.approve()
+    harness.run()
+    assert harness.state()["status"] == "applied", harness.state()
+    receipt = _receipt(harness)
+    assert receipt["incomplete_reasons"] == []
+    assert receipt["deletion_status"] in deletion.FINISHED_STATUSES
+    holders = {row["holder"]: row for row in receipt["remaining"]}
+    assert holders["pipeline_root_entries_older_than_site"]["count"] == 1
+    assert holders["pipeline_root_links"]["links"][0]["name"] == "active-release"
+    # Nothing that is not the site's was touched.
+    assert (old / ("0" * 64)).is_file() and (other / ("2" * 64)).is_file()
+    assert (harness.uncovered / "active-release").is_symlink()
+    assert (launches / f"{name}.offloaded.v1.json").is_file()
+    assert any(uri.endswith(key) for key in harness.world["store"].objects) and harness.world["store"].deleted
+    assert not any("6" * 64 in str(row) for row in harness.world["store"].deleted)
+    assert not (harness.uncovered / "site-entry").exists()
