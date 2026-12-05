@@ -294,3 +294,38 @@ def test_an_entry_larger_than_a_whole_pass_is_named_unknown_and_the_sweep_still_
     row = site_index.lookup(index_root, [root], **SITE)[0]
     assert row["status"] == "unknown" and row["unscanned"] == ["scene-huge"]
     assert site_index.blocking([row])[0]["holder"] == "pipeline_root_not_indexed"
+
+
+def test_a_pending_entry_whose_read_runs_out_of_the_pass_stays_queued_and_is_read_by_the_next_pass(roots):
+    """A deletion's changed entry, queued for a read, must not be dropped from the queue when a pass runs out of bytes."""
+    index_root, root = roots
+    _staged(root, "scene-a", {"a" * 64: b'{"scene_id": "site-other-0002"}' + b" " * 2000})
+    _staged(root, "scene-b", {"b" * 64: b'{"scene_id": "site-req1"}' + b" " * 2000})
+    site_index.advance(index_root, [root], now=time.time(), max_bytes=10000)
+    path = index_root / (root.name + ".json")
+    index = json.loads(path.read_text())
+    index["pending"] = ["scene-a", "scene-b"]
+    path.write_text(json.dumps(index))
+    assert site_index.advance(index_root, [root], now=time.time(), max_bytes=2500)[root.name] == "in_progress"
+    assert json.loads(path.read_text())["pending"] == ["scene-b"]  # scene-a read; scene-b still queued, not dropped
+    assert site_index.advance(index_root, [root], now=time.time(), max_bytes=2500)[root.name] == "swept"
+    assert json.loads(path.read_text())["pending"] == []
+    row = site_index.lookup(index_root, [root], **SITE)[0]
+    assert row["unscanned"] == [] and [item["name"] for item in row["owned"]] == ["scene-b"]
+
+
+def test_a_read_cut_short_by_the_pass_is_retried_and_only_a_whole_passes_entry_is_named_larger(monkeypatch):
+    """The rule for an entry whose read ran out: retried when the pass ended it (bytes or time), named when it
+    used a whole pass's bytes by itself."""
+    budget = site_index._Budget(10, 2500, time.monotonic() + 600)
+    spent = {"reason": "scan_budget_spent", "tokens": []}
+    budget.bytes = 400  # earlier entries of this pass used 2100 bytes
+    assert site_index._retry_next_pass(spent, 400, budget) is True           # its pass had bytes before it
+    budget.bytes = 0
+    assert site_index._retry_next_pass(spent, 2500, budget) is False          # nothing before it: it alone used the whole pass
+    assert site_index._relabel(spent)["reason"] == "entry_larger_than_pass_budget"
+    late = site_index._Budget(10, 2500, time.monotonic() - 1)                 # the pass's time is spent
+    assert site_index._retry_next_pass(spent, 2500, late) is True
+    assert site_index._retry_next_pass({"reason": None}, 2500, budget) is False
+
+
