@@ -1213,7 +1213,7 @@ them:
   site and that was complete more than 6 hours before the site's earliest
   record on the host (`older_than_site`, with `latest_change_epoch` and
   `name_stamp_epoch`). Three things must all say so: every directory in it by
-  its modification and its change time, every file by its modification time,
+  its modification and its change time, every file by its modification time (and its change time while it has one name),
   and the stamp in the entry's name. The directories carry the weight: staging
   makes them with `mkdir`, a hard-linked file can bring an older time into a
   new entry but a directory cannot, and a change time cannot be set back. The
@@ -1224,8 +1224,13 @@ them:
   judged this way; a newer entry needs records that name its owner. A
   recursive change of owner or mode under a root makes every entry there
   newer, and they block again.
-- `pipeline_root_links`: a top-level symbolic link (`links`, with its target).
-  It holds a path and no bytes.
+- `pipeline_root_links`: a top-level symbolic link whose target does not
+  exist (`links`, with its target). It holds a path and no bytes. A link that
+  leads somewhere keeps its root `pipeline_root_not_indexed`.
+
+An entry that names the site only in another form (`<scene id>-configured`
+alone, a file named after its capture) is `pipeline_root_owner_unknown` with
+reason `names_this_site_only_in_another_form`: kept, and it blocks.
 
 An offloaded run is another site's when its pointer or a receipt the pointer
 retains names that site as `scenes/site-<id>`, `"scene_id": "site-<id>"`,

@@ -1304,12 +1304,12 @@ def test_entries_older_than_the_site_another_sites_staging_and_a_link_do_not_kee
     (old / ("0" * 64)).write_bytes(b"\x00 staged before the site came")
     os.utime(old / ("0" * 64), (before, before))
     os.utime(old, (before, before))
-    # A directory's change time cannot be set on disk: this one reads as last changed when it was last modified.
+    # A change time cannot be set on disk: the entry and its file read as last changed when last modified.
     real = os.lstat
 
     def lstat(path, *args, **kwargs):
         info = real(path, *args, **kwargs)
-        if os.fspath(path) != str(old):
+        if os.fspath(path) not in (str(old), str(old / ("0" * 64))):
             return info
         return os.stat_result((*info[:9], int(before)), {"st_mtime": info.st_mtime, "st_ctime": before,
                                                          "st_mtime_ns": info.st_mtime_ns, "st_atime": info.st_atime})

@@ -55,7 +55,7 @@ def test_a_record_kept_under_its_digest_with_no_suffix_is_read(roots):
         "0" * 64: json.dumps({"scene_id": "site-req1", "status": "frozen"}).encode(),
         "1" * 64: b"\x89PNG\r\n a frame"})
     _staged(root, "website-bbbb-preparation", {
-        "2" * 64: b'\n  {"scene_id": "site-other-site", "status": "frozen"}', "3" * 64: b"\x00\x00 a video"})
+        "2" * 64: b'\n  {"scene_id": "site-other-0002", "status": "frozen"}', "3" * 64: b"\x00\x00 a video"})
     # Not JSON: bytes that happen to hold an id are not a record, and the entry names nobody.
     _staged(root, "website-cccc-preparation", {"4" * 64: b"\x00binary site-req1 \x00"})
     row = _look(roots)
@@ -71,7 +71,7 @@ def test_a_record_kept_under_its_digest_with_no_suffix_is_read(roots):
 def test_an_entry_naming_this_site_and_another_in_suffixless_records_is_shared_never_owned(roots):
     _, root = roots
     _staged(root, "website-dddd-preparation", {"5" * 64: b'{"scene_id": "site-req1"}',
-                                              "6" * 64: b'[{"scene_id": "site-other-site"}]'})
+                                              "6" * 64: b'[{"scene_id": "site-other-0002"}]'})
     row = _look(roots)
     assert row["owned"] == [] and row["shared"] == ["website-dddd-preparation"]
 
@@ -101,7 +101,7 @@ def _stamp(epoch: float) -> str:
 
 @pytest.fixture()
 def changed_at(monkeypatch):
-    """Directory change times, which no test can set on disk: a path named here reads as changed then."""
+    """Change times, which no test can set on disk: a path named here reads as changed then."""
 
     times: dict[str, float] = {}
     real = os.lstat
@@ -109,7 +109,7 @@ def changed_at(monkeypatch):
     def lstat(path, *args, **kwargs):
         info = real(path, *args, **kwargs)
         at = times.get(os.fspath(path))
-        if at is None or not os.path.isdir(path):
+        if at is None:
             return info
         return os.stat_result((*info[:9], int(at)), {"st_mtime": info.st_mtime, "st_ctime": at,
                                                      "st_mtime_ns": info.st_mtime_ns, "st_atime": info.st_atime})
@@ -130,8 +130,8 @@ def test_an_entry_naming_no_site_and_complete_before_the_site_came_does_not_bloc
             (made / "nested").mkdir()
             (made / "nested" / "blob").write_bytes(b"\x00 bytes")
         _aged(made, before)
-        for directory in (made, made / "nested"):
-            changed_at[str(directory)] = before
+        for path in (made, made / "nested", made / ("8" * 64), made / "nested" / "blob"):
+            changed_at[str(path)] = before
         return made
 
     older = entry(old)
@@ -206,3 +206,65 @@ def test_any_other_special_entry_still_keeps_the_root_unknown(roots):
     row = _look(roots)
     assert row["status"] == "unknown" and row["unscanned"] == ["a-pipe"] and row["links"] == []
     assert [item["holder"] for item in site_index.blocking([row])] == ["pipeline_root_not_indexed"]
+
+
+def test_a_link_that_leads_somewhere_keeps_the_root_unknown(roots, tmp_path):
+    _, root = roots
+    moved = tmp_path / "another-volume" / "website-moved-preparation"
+    moved.mkdir(parents=True)
+    (moved / ("c" * 64)).write_text(json.dumps({"scene_id": "site-req1"}))
+    (root / "website-moved-preparation").symlink_to(moved)
+    row = _look(roots)
+    assert row["status"] == "unknown" and row["unscanned"] == ["website-moved-preparation"] and row["links"] == []
+    assert [item["holder"] for item in site_index.blocking([row])] == ["pipeline_root_not_indexed"]
+    assert (moved / ("c" * 64)).is_file()
+
+
+def test_a_shared_store_that_is_itself_a_live_link_keeps_the_root_unknown(roots, tmp_path):
+    from blueprint_pipeline import website_withdrawal_content_blobs as content_blobs
+
+    _, root = roots
+    store = tmp_path / "another-volume" / "store"
+    store.mkdir(parents=True)
+    (store / "blob").write_bytes(b"\x00 a blob of the site")
+    (root / content_blobs.STORE_ENTRY).symlink_to(store)
+    row = _look(roots)
+    assert row["status"] == "unknown" and row["unscanned"] == [content_blobs.STORE_ENTRY]
+
+
+@pytest.mark.parametrize("record", [
+    {"output_identity": {"id": "site-req1-configured"}},
+    {"video": "walkthrough-req1.mov"},
+    {"path": "captures/walkthrough-req1-frames/0001.png"},
+])
+def test_an_entry_naming_the_site_only_in_another_form_blocks_and_is_never_deleted(roots, record):
+    _, root = roots
+    entry = _staged(root, "website-hhhh-20200101t000000z-preparation", {"d" * 64: json.dumps(record).encode()})
+    _aged(entry, time.time() - 400 * 86400)
+    row = _look(roots, seeds=SITE["seeds"], site_tokens={*SITE["site_tokens"], "site-req1-configured"},
+                site_earliest_record_epoch=time.time() - 86400)
+    assert row["owned"] == [] and row["older_than_site"] == []
+    assert row["owner_unknown"] == [{"name": entry.name, "reason": site_index.OTHER_FORM_REASON}]
+    assert [item["holder"] for item in site_index.blocking([row])] == ["pipeline_root_owner_unknown"]
+
+
+def test_a_python_install_path_is_not_an_id(roots):
+    _, root = roots
+    _staged(root, "website-iiii-preparation", {"e" * 64: b'{"path": "/opt/venv/lib/site-packages/usd"}'})
+    # Beside the site's id it does not make the entry shared.
+    _staged(root, "website-jjjj-preparation", {"f" * 64: b'{"scene_id": "site-req1", "p": "lib/site-packages/x"}'})
+    row = _look(roots)
+    assert row["owner_unknown"] == [{"name": "website-iiii-preparation", "reason": "no_site_named"}]
+    assert [item["name"] for item in row["owned"]] == ["website-jjjj-preparation"] and row["shared"] == []
+
+
+def test_a_file_rewritten_in_place_with_its_time_put_back_is_not_older_than_the_site(roots, changed_at):
+    _, root = roots
+    first = float(int(time.time()) - 10 * 86400)
+    before = first - site_index.OLDER_THAN_SITE_MARGIN_SECONDS - HOUR
+    entry = _staged(root, f"scene-kkkk-{_stamp(before - 86400)}-preparation", {"8" * 64: b"\x00 old bytes"})
+    _aged(entry, before)
+    changed_at[str(entry)] = before
+    # The file's change time is real and is now: this test wrote it, as a rewrite in place would.
+    row = _look(roots, site_earliest_record_epoch=first)
+    assert row["older_than_site"] == [] and [item["name"] for item in row["owner_unknown"]] == [entry.name]

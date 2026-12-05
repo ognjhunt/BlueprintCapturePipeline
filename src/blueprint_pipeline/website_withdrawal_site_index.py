@@ -35,18 +35,25 @@ every site that is looked up (``lookup``, ``kept``):
   (``older_than_site``), so it cannot hold the site's data. Three things must all say so
   (``latest_change``, ``name_stamp``):
   every directory in it, the entry included, by both its modification time and its change
-  time; every file by its modification time; and the stamp in the entry's own name.
+  time; every file by its modification time, and by its change time too while it has one name;
+  and the stamp in the entry's own name.
   The directories carry the weight. Staging makes each with ``mkdir`` and fills it by copying
   bytes or by hard-linking a file an earlier attempt staged, so a file can carry an older
   modification time into a new entry, but a directory cannot: adding any name to it sets its
-  times, and the kernel's change time cannot be set back. A file's change time is not read: a
-  later hard link to a shared blob moves it without touching the bytes. The stamp in the name
+  times, and the kernel's change time cannot be set back. A file with several names is read by
+  its modification time only: a later hard link to it moves its change time without touching
+  the bytes. The stamp in the name
   is the time of the release that staged the entry (``namespace_timestamp``), so the entry was
   made at or after it: a stamp inside the margin or later keeps the entry unknown whatever
   its times say. An entry with no stamp in its name, one holding a link or special file, or
   one the index could not read, is never judged this way;
-- a top-level symbolic link (``links``): it holds a path and no bytes. What it points at is
-  read under its own name when it lies in an indexed root.
+- a top-level symbolic link whose target does not exist (``links``): it holds a path and no
+  bytes. A link that leads somewhere keeps the root unknown, as any special entry does.
+
+An entry that names none of the site's ids exactly but one built on them (``<scene id>-configured``
+alone, ``walkthrough-<id>.mov``) is of unknown owner and blocks (``OTHER_FORM_REASON``): it is
+neither deleted nor taken for another site's. ``site-packages`` is not an id (``NOT_IDS``); any other
+``site-<word>`` still is, so an entry naming only such a word reads as another owner's, as before.
 
 The scan is $0 and read-only, runs in the hourly withdrawal unit
 (``website_capture_withdrawal_automatic``), is bounded per run (entries, bytes, a deadline)
@@ -81,6 +88,10 @@ _CHUNK, _OVERLAP = 1024 * 1024, 256
 _SUFFIXES = (".json", ".jsonl")
 #: Changes when what the index reads as a record changes: a sweep by an older reader is done again at once.
 READER = 2
+#: Words of an id's shape that name nobody: a Python install's directory appears in logged paths.
+NOT_IDS = frozenset({"site-packages"})
+#: Why an entry that names none of the site's ids exactly, but one built on them, is of unknown owner.
+OTHER_FORM_REASON = "names_this_site_only_in_another_form"
 #: The same margin as the deletion plan's offloaded runs (``PREDATES_SITE_MARGIN_SECONDS``).
 OLDER_THAN_SITE_MARGIN_SECONDS = 6 * 3600
 
@@ -139,10 +150,14 @@ def _record_files(entry: Path) -> list[Path]:
 
 
 def _link(entry: Path) -> dict[str, Any] | None:
-    """A top-level symbolic link as the index keeps it, or None for anything else."""
+    """A top-level symbolic link whose target does not exist, as the index keeps it; None for anything else.
+
+    A link that leads somewhere is not one of these: what it leads to may hold a site's data that no root's
+    index reads (an entry moved to another volume, a shared store that is itself a link), so it stays a
+    special entry and keeps the root unknown."""
 
     try:
-        if not stat.S_ISLNK(os.lstat(entry).st_mode):
+        if not stat.S_ISLNK(os.lstat(entry).st_mode) or os.path.exists(entry):
             return None
         return {"name": entry.name, "target": os.readlink(entry)}
     except OSError:
@@ -184,7 +199,9 @@ def latest_change(entry: Path) -> float | None:
                 if stat.S_ISDIR(info.st_mode):
                     latest = max(latest, info.st_mtime, info.st_ctime)
                 elif stat.S_ISREG(info.st_mode):
-                    latest = max(latest, info.st_mtime)
+                    # A file with one name was never hard-linked later, so its change time is its own too:
+                    # a rewrite in place with the modification time put back still moves it.
+                    latest = max(latest, info.st_mtime, info.st_ctime if info.st_nlink == 1 else info.st_mtime)
                 else:
                     return None
     except OSError:
@@ -232,7 +249,8 @@ def _scan_entry(entry: Path, budget: _Budget) -> dict[str, Any]:
             with path.open("rb") as stream:
                 while chunk := stream.read(_CHUNK):
                     window = tail + chunk
-                    tokens.update(_strip_site_suffix(match.group(1).decode()) for match in _TOKEN.finditer(window))
+                    tokens.update(token for token in (_strip_site_suffix(match.group(1).decode())
+                                                      for match in _TOKEN.finditer(window)) if token not in NOT_IDS)
                     tail = window[-_OVERLAP:]
             if len(tokens) > MAX_TOKENS_PER_ENTRY:
                 return {"status": "shared", "reason": "too_many_identifiers", "tokens": []}
@@ -497,6 +515,12 @@ def lookup(index_root: Path, roots: Iterable[Path], *, seeds: Iterable[str], sit
                     entry.name if others else {"name": entry.name, "path": entry.path, "mtime_ns": mtime})
                 if not others and record.get("links_complete", False):
                     verdicts[entry.name] = "site"
+            elif any(token in mine or token.startswith(tuple(base + mark for base in seeds | mine
+                                                             for mark in (".", "-"))) for token in tokens):
+                # It names the site only in another form (its configured scene, a file named after its capture):
+                # not proof enough to delete it, and never proof that it is someone else's.
+                row["owner_unknown"].append({"name": entry.name, "reason": OTHER_FORM_REASON})
+                verdicts[entry.name] = "unknown"
         if store_present:
             row["content_store"] = content_blobs.attribute(
                 index["entries"].get(content_blobs.STORE_ENTRY), index["entries"], verdicts=verdicts,
@@ -554,8 +578,7 @@ def kept(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
                                     "in the plan's indexed_roots)"})
         if row.get("links"):
             found.append({"holder": "pipeline_root_links", "path": row["root"], "links": row["links"],
-                          "reason": "kept: a symbolic link holds a path and no bytes; what it points at is read "
-                                    "under its own name where it lies in an indexed root"})
+                          "reason": "kept: a symbolic link whose target does not exist holds a path and no bytes"})
     return found
 
 
