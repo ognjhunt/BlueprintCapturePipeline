@@ -45,20 +45,18 @@ visit. It is a means, not the product.
 
 Who it is for:
 
-- **The site** is the user and pays nothing. It describes its job, and may
-  add a video, and gets a first look on paper, the deployment offers that fit
-  its job on paper, and the responses of deployment companies: who will take
-  the job, who will not, and why.
-- **The deployment company** is the customer. It gets qualified jobs it would
-  not otherwise see, in one format, each with the site's description and
-  answers, the site's video when it has one, and a simulation when it asks for
-  one on a job with a video, so it can tell whether a site visit is worth
-  making. It can publish up to three standing deployment offers, one per kind
-  of job, so that sites whose jobs fit can ask for one, and send the offer
-  that fits on a job. Deployment companies
-  will pay; how is not decided, and no price is stated anywhere. Each
-  introduction is recorded as a billable event. Nothing is charged and no
-  price is stated until the owner sets one.
+- **The site** describes its job, and may add a video, and gets a first look
+  on paper, the deployment offers that fit its job on paper, and the responses
+  of deployment companies: who will take the job, who will not, and why.
+- **The deployment company** gets qualified jobs it would not otherwise see,
+  in one format, each with the site's description and answers, the site's
+  video when it has one, and a simulation when it asks for one on a job with a
+  video, so it can tell whether a site visit is worth making. It can publish
+  up to three standing deployment offers, one per kind of job, so that sites
+  whose jobs fit can ask for one, and send the offer that fits on a job.
+- The service is free for sites and for deployment companies (owner,
+  2026-12-05). The business model is not decided and is worked out later; no
+  price is stated anywhere. Each introduction is recorded.
 - Later, and only if they show they want it: large multi-site buyers (an
   independent comparison across deployment companies) and robot-software
   makers (real commercial jobs to test against, only with the sites' rights).
@@ -186,19 +184,16 @@ the jobs they decline.
 The long-term vision is an independent proving ground where every job is
 tested against every robot: a site posts once and is told the moment a robot
 can do its job, and the backlog of jobs is a live map of real demand. It is a
-direction, not current work. The long-term business model that goes with it
-(a percentage of work paid through Blueprint, a subscription for each robot in
-a fleet, paid tools and demand data for large buyers, paid testing for robot
-makers) is in `VISION.md` under "Long-term business model". It is for later
-and changes nothing that is charged or said today.
+direction, not current work. The business model that goes with it is not
+decided (owner, 2026-12-05): the service is free while it is worked out.
 
 Words to use: "deployment company" (not vendor, integrator or OEM), "job" as
 the main word, "job packet", "first look", "simulation of your site",
 "responses", "deployment offer" (not pilot).
 
-The beta is free for sites. Blueprint pays for preparing each job, inside one
-fixed spending cap per job; at the cap the job ships what it has, flagged. No
-job is refused by task kind. The historical
+The beta is free for sites and for deployment companies. Blueprint pays for
+preparing each job, inside one fixed spending cap per job; at the cap the job
+ships what it has, flagged. No job is refused by task kind. The historical
 program identifier `free-beta-evaluated-pilot` stays readable on existing beta
 records.
 

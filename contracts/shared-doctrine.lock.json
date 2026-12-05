@@ -15,11 +15,11 @@
   "blocks": {
     "SHARED_PLATFORM_CONTEXT": {
       "file": "PLATFORM_CONTEXT.md",
-      "canonical_sha256": "f2654fe78074e9e97c2c433c52c412e62ebc935d89a69e70efa6f637f7c81daa"
+      "canonical_sha256": "237d2437456f7b402b2ca5dea48086872bee7f533faefe4d1ce8f14c5972207d"
     },
     "SHARED_VISION": {
       "file": "VISION.md",
-      "canonical_sha256": "6e2c71f58f290b726e5d506b43f14c6fff26ec9b82bc92611aa4b050b8e62846"
+      "canonical_sha256": "ad81ea483762f2b8685bd2aad1f75bf593316d8a35685dac240bcc3f34f3685b"
     },
     "SHARED_WORLD_MODEL_STRATEGY": {
       "file": "WORLD_MODEL_STRATEGY_CONTEXT.md",

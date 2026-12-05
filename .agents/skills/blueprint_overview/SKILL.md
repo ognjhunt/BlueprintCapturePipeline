@@ -12,7 +12,7 @@ Primary references:
 
 What Blueprint does (owner direction, 2026-11-12):
 - A site films one recurring job once. Blueprint turns the video into a job packet that any robot deployment company can evaluate without visiting, sends it to deployment companies Blueprint has approved, and tells the site who will take the job and on what evidence.
-- The site is the user and pays nothing. The deployment company is the customer; how it pays is not decided, and no price is stated anywhere. Each introduction is recorded as a billable event. Nothing is charged and no price is stated until the owner sets one.
+- The service is free for sites and for deployment companies (owner, 2026-12-05). The business model is decided later, and no price is stated anywhere. Each introduction is recorded.
 - The job packet: the site's own sentence for the job and its constraints; the video with the site's rights recorded; the first look on paper; the simulation of the site with the job's object in it; the success rule; and, where one exists, the result and a clip of Blueprint's early trial of openly available robot software.
 - The site's answer is the responses of deployment companies. Until they exist the site sees the first look and the simulation, and is told plainly where the job stands.
 - `Blueprint-WebApp` is the site side. `BlueprintCapturePipeline` is the packet factory. `BlueprintCapture` is kept only for its `extractFrames` upload hand-off; its phone apps are not in use.
