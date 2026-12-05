@@ -1192,7 +1192,9 @@ The nine roots with no per-site binding (`UNCOVERED_ROOTS` in
 (`website_withdrawal_site_index.py`), in the hourly pass, at most 500 entries,
 512 MiB and 10 minutes a pass, resumed from a cursor, swept again daily. It
 keeps, for each top-level entry, the site ids its JSON records name (`site-`,
-`walkthrough-`, scene intent ids). It is under
+`walkthrough-`, scene intent ids). A record is a `.json` or `.jsonl` file, or
+a file with no suffix that starts as JSON does: scene preparation staging
+keeps its records under their content digests. It is under
 `/var/lib/blueprint/pipeline-control-plane/website-withdrawal-deletion/site-index/`.
 For a withdrawn site:
 
@@ -1204,7 +1206,39 @@ For a withdrawn site:
 | `provider_copies_not_deleted` | A provider delete failed or is pending; retried next pass. |
 | `provider_copy_id_not_recorded` | The provider offers a delete, but no id was recorded for an upload, so it cannot be deleted. |
 
-Entries naming only this site are deleted, checked unchanged first.
+Entries naming only this site are deleted, checked unchanged first. The site's
+configured scene, `<scene id>-configured`, is the site's own id there.
+
+Two kinds of entry are kept and do not keep the receipt open. The plan lists
+each under its root in `indexed_roots`, and the receipt's `remaining` counts
+them:
+
+- `pipeline_root_entries_older_than_site`: an entry whose records name no
+  site and that was complete more than 6 hours before the site's earliest
+  record on the host (`older_than_site`, with `latest_change_epoch` and
+  `name_stamp_epoch`). Three things must all say so: every directory in it by
+  its modification and its change time, every file by its modification time (and its change time while it has one name),
+  and the stamp in the entry's name. The directories carry the weight: staging
+  makes them with `mkdir`, a hard-linked file can bring an older time into a
+  new entry but a directory cannot, and a change time cannot be set back. The
+  stamp is the time of the release that staged the entry, so it only ever
+  keeps an entry blocking. The margin is that of
+  `offloaded_runs_older_than_site`. An entry with no stamp in its name, one
+  holding a link or special file, or one the index could not read, is never
+  judged this way; a newer entry needs records that name its owner. A
+  recursive change of owner or mode under a root makes every entry there
+  newer, and they block again.
+- `pipeline_root_links`: a top-level symbolic link whose target does not
+  exist (`links`, with its target). It holds a path and no bytes. A link that
+  leads somewhere keeps its root `pipeline_root_not_indexed`.
+
+An entry that names the site only in another form (`<scene id>-configured`
+alone, a file named after its capture) is `pipeline_root_owner_unknown` with
+reason `names_this_site_only_in_another_form`: kept, and it blocks.
+
+An offloaded run is another site's when its pointer or a receipt the pointer
+retains names that site as `scenes/site-<id>`, `"scene_id": "site-<id>"`,
+`walkthrough-<id>` or a launch receipt's `"scene_identity": {"id": "site-<id>"}`.
 
 ### Shared content stores
 

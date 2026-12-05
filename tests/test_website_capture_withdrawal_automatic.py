@@ -1284,3 +1284,86 @@ def test_the_production_resolution_gives_the_bucket_client_the_units_own_key(mon
     monkeypatch.delenv(automatic.SOURCE_CREDENTIALS_ENV)
     automatic._production_resolution()
     assert made[-1] == ("capture-bucket", None)
+
+
+def test_entries_older_than_the_site_another_sites_staging_and_a_link_do_not_keep_the_receipt_open(harness,
+                                                                                                   monkeypatch):
+    """What kept a real withdrawal's receipt incomplete: none of it is the site's, all of it stays, each is named."""
+    import base64
+
+    from blueprint_pipeline import website_withdrawal_site_index as site_index
+
+    # The site's first record on the host, ten days ago.
+    first = float(int(harness.now) - 10 * 86400)
+    drill._write(harness.captures["req1"] / "pipeline_job_ledger.json", {
+        "schema_version": "pipeline_job_ledger.v1", "revision": 1, "status": "completed",
+        "started_at": _iso(first), "attempt_history": []})
+    before = first - site_index.OLDER_THAN_SITE_MARGIN_SECONDS - HOUR
+    old = harness.uncovered / time.strftime("scene-old-%Y%m%dt%H%M%Sz-preparation", time.gmtime(before - HOUR))
+    old.mkdir()
+    (old / ("0" * 64)).write_bytes(b"\x00 staged before the site came")
+    os.utime(old / ("0" * 64), (before, before))
+    os.utime(old, (before, before))
+    # A change time cannot be set on disk: the entry and its file read as last changed when last modified.
+    real = os.lstat
+
+    def lstat(path, *args, **kwargs):
+        info = real(path, *args, **kwargs)
+        if os.fspath(path) not in (str(old), str(old / ("0" * 64))):
+            return info
+        return os.stat_result((*info[:9], int(before)), {"st_mtime": info.st_mtime, "st_ctime": before,
+                                                         "st_mtime_ns": info.st_mtime_ns, "st_atime": info.st_atime})
+
+    monkeypatch.setattr(site_index.os, "lstat", lstat)
+    other = harness.uncovered / "website-other-preparation"
+    other.mkdir()
+    (other / ("1" * 64)).write_text(json.dumps({"scene_id": "site-itest-another"}))
+    (other / ("2" * 64)).write_bytes(b"\x00 another site's frame")
+    (harness.uncovered / "active-release").symlink_to(harness.uncovered / "releases" / "gone")
+    launches = harness.world["other_run"].parent
+    name = "website-run-of-another-site-activation-auto-launch"
+    uri = drill._uri("control-plane-evidence", "6", "evidence.tar")
+    harness.world["store"].put(uri, b"another site's archive")
+    receipt_bytes = json.dumps({"scene_identity": {"id": "site-itest-another", "version": "v1"}}).encode()
+    drill._write(launches / f"{name}.offloaded.v1.json", drill._sealed({
+        "schema_version": "control_plane_evidence_offload_pointer.v1", "status": "offloaded", "directory": name,
+        "terminal_receipt": "launch_receipt.json", "uri": uri, "digest": "sha256:" + "6" * 64, "size_bytes": 22,
+        "member_count": 0, "members": [], "evidence_deleted": False, "offloaded_at_epoch": first + 3 * 86400,
+        "retained_receipt_bytes": {"launch_receipt.json": base64.b64encode(receipt_bytes).decode()}},
+        "pointer_digest"))
+    harness.approve()
+    harness.run()
+    assert harness.state()["status"] == "applied", harness.state()
+    receipt = _receipt(harness)
+    assert receipt["incomplete_reasons"] == []
+    assert receipt["deletion_status"] in deletion.FINISHED_STATUSES
+    holders = {row["holder"]: row for row in receipt["remaining"]}
+    assert holders["pipeline_root_entries_older_than_site"]["count"] == 1
+    assert holders["pipeline_root_links"]["links"][0]["name"] == "active-release"
+    # Nothing that is not the site's was touched.
+    assert (old / ("0" * 64)).is_file() and (other / ("2" * 64)).is_file()
+    assert (harness.uncovered / "active-release").is_symlink()
+    assert (launches / f"{name}.offloaded.v1.json").is_file()
+    assert any(uri.endswith(key) for key in harness.world["store"].objects) and harness.world["store"].deleted
+    assert not any("6" * 64 in str(row) for row in harness.world["store"].deleted)
+    assert not (harness.uncovered / "site-entry").exists()
+
+
+def test_the_sites_own_staging_entry_with_records_under_their_digests_is_deleted(harness):
+    """Staging keeps its records with no suffix and names the site's configured scene beside the site."""
+    mine = harness.uncovered / "website-mine-preparation"
+    mine.mkdir()
+    (mine / ("3" * 64)).write_text(json.dumps({"scene_id": "site-req1", "status": "frozen"}))
+    (mine / ("4" * 64)).write_text(json.dumps({"output_identity": {"id": "site-req1-configured", "version": "v1"}}))
+    (mine / ("5" * 64)).write_bytes(b"\x00 a frame of the site's video")
+    both = harness.uncovered / "website-both-preparation"
+    both.mkdir()
+    (both / ("6" * 64)).write_text(json.dumps({"scene_id": "site-req1", "also": "site-itest-another-configured"}))
+    harness.approve()
+    harness.run()
+    receipt = _receipt(harness)
+    assert str(mine) in receipt["deleted"]["indexed_root_entries"] and not mine.exists()
+    # Another site's configured scene is another owner: kept, named, and the receipt stays open.
+    holders = {row["holder"]: row for row in receipt["incomplete_reasons"]}
+    assert holders["pipeline_root_shared_entries"]["entries"] == ["website-both-preparation"]
+    assert (both / ("6" * 64)).is_file() and receipt["deletion_status"] == "incomplete"
