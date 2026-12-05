@@ -268,3 +268,29 @@ def test_a_file_rewritten_in_place_with_its_time_put_back_is_not_older_than_the_
     # The file's change time is real and is now: this test wrote it, as a rewrite in place would.
     row = _look(roots, site_earliest_record_epoch=first)
     assert row["older_than_site"] == [] and [item["name"] for item in row["owner_unknown"]] == [entry.name]
+
+
+def test_an_entry_that_runs_out_of_one_passes_budget_is_read_by_the_next_pass(roots):
+    """The sweep must not pass an entry whose read ran out of the pass's bytes: it is read first by the next pass."""
+    index_root, root = roots
+    _staged(root, "scene-a", {"a" * 64: b'{"scene_id": "site-other-0002"}' + b" " * 2000})
+    _staged(root, "scene-b", {"b" * 64: b'{"scene_id": "site-req1"}' + b" " * 2000})
+    # scene-a uses most of the pass's 2500 bytes; scene-b fits a pass of its own, not the rest of this one.
+    assert site_index.advance(index_root, [root], now=time.time(), max_bytes=2500)[root.name] == "in_progress"
+    assert site_index.advance(index_root, [root], now=time.time(), max_bytes=2500)[root.name] == "complete"
+    row = site_index.lookup(index_root, [root], **SITE)[0]
+    assert row["unscanned"] == [] and [item["name"] for item in row["owned"]] == ["scene-b"]
+
+
+def test_an_entry_larger_than_a_whole_pass_is_named_unknown_and_the_sweep_still_finishes(roots):
+    index_root, root = roots
+    _staged(root, "scene-huge", {"c" * 64: b'{"scene_id": "site-req1"}' + b" " * 9000})
+    _staged(root, "scene-small", {"d" * 64: b'{"scene_id": "site-other-0002"}'})
+    site_index.advance(index_root, [root], now=time.time(), max_bytes=2500)
+    report = site_index.advance(index_root, [root], now=time.time(), max_bytes=2500)
+    assert report[root.name] == "complete"
+    record = json.loads((index_root / (root.name + ".json")).read_text())
+    assert record["entries"]["scene-huge"]["reason"] == "entry_larger_than_pass_budget"
+    row = site_index.lookup(index_root, [root], **SITE)[0]
+    assert row["status"] == "unknown" and row["unscanned"] == ["scene-huge"]
+    assert site_index.blocking([row])[0]["holder"] == "pipeline_root_not_indexed"

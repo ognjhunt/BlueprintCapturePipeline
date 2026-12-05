@@ -99,6 +99,7 @@ OLDER_THAN_SITE_MARGIN_SECONDS = 6 * 3600
 class _Budget:
     def __init__(self, entries: int, read_bytes: int, deadline: float):
         self.entries, self.bytes, self.deadline = entries, read_bytes, deadline
+        self.pass_bytes = read_bytes  # what this pass may read in all; a new pass starts with all of it
 
     def spent(self) -> bool:
         return self.entries <= 0 or self.bytes <= 0 or time.monotonic() >= self.deadline
@@ -422,8 +423,18 @@ def _advance_root(index_root: Path, root: Path, *, now: float, budget: _Budget) 
             mtime = os.lstat(entry.path).st_mtime_ns
         except OSError:
             continue
-        index["entries"][entry.name] = {**_scan_entry(Path(entry.path), budget), "mtime_ns": mtime,
-                                        "scanned_at_epoch": now}
+        before = budget.bytes
+        row = _scan_entry(Path(entry.path), budget)
+        if row.get("reason") == "scan_budget_spent" and before < budget.pass_bytes:
+            # Earlier entries of this pass used its bytes: this one is read first by the next pass, with all of
+            # its budget. The cursor stays before it, so the sweep does not pass it unread.
+            index["entries"].pop(entry.name, None)
+            write_json(_index_path(index_root, root), index)
+            return "in_progress"
+        if row.get("reason") == "scan_budget_spent":
+            # Larger than a whole pass's budget: it cannot be read by any pass, so it is named as such and kept unknown.
+            row = {**row, "reason": "entry_larger_than_pass_budget"}
+        index["entries"][entry.name] = {**row, "mtime_ns": mtime, "scanned_at_epoch": now}
         sweep["cursor"] = entry.name
         write_json(_index_path(index_root, root), index)
     index["entries"] = {name: row for name, row in index["entries"].items() if name in present}
