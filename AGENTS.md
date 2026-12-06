@@ -47,6 +47,14 @@ Owner direction, 2026-11-29: a job is posted from its description; a video is
 optional, a company can ask for one, and the simulation is built when a company
 asks and a video exists.
 
+Owner direction, 2026-12-06, who we mean by a deployment company: companies
+that put AI robots to work at a site, meaning robots run by a learned policy:
+fixed arms, wheeled arms, humanoids, wheeled humanoids. The checked list is
+`docs/reference/ai-robot-deployment-companies.md` in the `Blueprint-WebApp`
+checkout; use it for research, examples and criteria. Traditional automation
+is contrast. This is a focus for our own work, not a rule about who may post a
+job or apply.
+
 Blueprint no longer runs robot software in the simulation. The owner dropped
 the early trial of openly available robot software on 2026-11-14: its timer is
 retired, no release arms it, and the job packet has no trial section. A

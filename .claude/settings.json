@@ -14,5 +14,18 @@
     "allow": [
       "Bash(python3 scripts/operator_door.py deploy:*)"
     ]
+  },
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "grep -qiE 'deployment compan|deployment offer|robot(ics)? compan|robot team|integrator|outreach|traditional automation|automation compan|humanoid|mecka' && echo 'Blueprint focus (owner, 2026-12-06): a deployment company here means one that puts AI robots (run by a learned policy: fixed arms, wheeled arms, humanoids, wheeled humanoids) to work at a site, such as Mecka. Traditional automation is contrast, not the subject. Before research, criteria, examples or findings about deployment companies, read Blueprint-WebApp/docs/reference/ai-robot-deployment-companies.md and test against the companies in it. This is a focus for our own work, not a rule about who may post a job or apply.'; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
   }
 }

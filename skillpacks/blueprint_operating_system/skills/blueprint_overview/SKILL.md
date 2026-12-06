@@ -11,6 +11,7 @@ Primary references:
 - `BlueprintCapturePipeline/docs/SYSTEM_MAP.md`
 
 What Blueprint does (owner direction, 2026-11-12):
+- Who we mean by a deployment company (owner, 2026-12-06): companies that put AI robots to work at a site, meaning robots run by a learned policy: fixed arms, wheeled arms, humanoids, wheeled humanoids, such as Mecka. The checked list is `docs/reference/ai-robot-deployment-companies.md` in the `Blueprint-WebApp` checkout; read it before research, criteria, examples or findings about deployment companies, and test against the companies in it. Traditional automation is contrast, not the subject. This is a focus for our own work, not a rule about who may post a job or apply.
 - A site films one recurring job once. Blueprint turns the video into a job packet that any robot deployment company can evaluate without visiting, sends it to deployment companies Blueprint has approved, and tells the site who will take the job and on what evidence.
 - The service is free for sites and for deployment companies (owner, 2026-12-05). The business model is decided later, and no price is stated anywhere. Each introduction is recorded.
 - The job packet: the site's own sentence for the job and its constraints; the video with the site's rights recorded; the first look on paper; the simulation of the site with the job's object in it; the success rule; and, where one exists, the result and a clip of Blueprint's early trial of openly available robot software.
