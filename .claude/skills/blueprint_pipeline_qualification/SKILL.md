@@ -1,6 +1,6 @@
 # Blueprint Pipeline Packet Factory
 
-Use when work touches how this repository turns a site's video into its part of the job packet: the simulation of the site with the job's object in it, the success rule, and, where one exists, the early trial.
+Use when work touches how this repository turns a site's video into its part of the job packet: the job's sound-free clip and, when a deployment company asks for it and the job has a video, the simulation of the site with the job's object in it and the success rule.
 
 Primary references:
 - The shared block of `BlueprintCapturePipeline/PLATFORM_CONTEXT.md`
@@ -8,9 +8,9 @@ Primary references:
 - `BlueprintCapturePipeline/docs/SYSTEM_MAP.md`
 
 Required behavior:
-- Treat `BlueprintCapturePipeline` as the packet factory: video in, a simulation of the site with the job's object in it, and the success rule out.
+- Treat `BlueprintCapturePipeline` as the packet factory for a job's video: video in, the job's sound-free clip out, and, when a deployment company asks for it, a simulation of the site with the job's object in it and the success rule.
 - Treat the simulation as a means, not the product.
-- Label Blueprint's own test "an early trial of openly available robot software". It is supporting evidence in the packet, never the site's answer.
+- Blueprint no longer runs robot software in the simulation: the owner dropped the early trial on 2026-11-14 and the job packet has no trial section.
 - Keep the only hard stops: privacy, rights and money. Flag everything else and keep going.
 
 Do not:
