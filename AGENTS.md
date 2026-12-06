@@ -35,7 +35,8 @@ first: a website job's room step ships the room as filmed, flagged, for
 anything else, and a stuck job retries by itself.
 
 Owner direction, 2026-11-28: the goal is more deployments. A deployment
-company publishes one standing deployment offer; a site asks for it with one
+company publishes up to three standing deployment offers, one per kind of job
+(owner, 2026-11-30); a site asks for the one that fits with one
 press, or the company sends it on a job that fits and the site accepts
 (WebApp). The pages say "deployment", never "pilot", and "job" stays the main
 word. The simulation of a site is built when an approved deployment
