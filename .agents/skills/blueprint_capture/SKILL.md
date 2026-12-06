@@ -3,7 +3,7 @@
 Use when work touches how site video is captured, the upload contract, or the delivery records the Pipeline starts from.
 
 How capture works today (owner, 2026-11-11; see "How Capture Works" in `PLATFORM_CONTEXT.md`):
-- A person who works at the site films the job with their own smartphone camera and uploads it in the browser, through the WebApp's onboarding and site-task flow.
+- A video is optional (owner, 2026-11-29). When a site adds one, a person who works at the site films the job with their own smartphone camera and uploads it in the browser, through the WebApp's onboarding and site-task flow.
 - No capture app is in use. Nobody else films for a site: no outside capturers, no Blueprint filming visits, no capturer marketplace and no capturer payouts.
 - The `BlueprintCapture` repository is kept only because its cloud function `extractFrames` still receives every website upload and writes the delivery records the Pipeline starts from. Its phone apps are not in use.
 
