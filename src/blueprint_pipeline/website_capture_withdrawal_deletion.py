@@ -1305,9 +1305,35 @@ def _apply_withdrawal_deletion(*, capture_root: Path, expected_plan_digest: str,
     if authorization is not None:
         receipt["authorization"] = json.loads(json.dumps(dict(authorization)))
     receipt["digest"] = canonical_digest(receipt, digest_field="digest")
-    withdrawal._persist(Path(plan["site_root"]) / "website_withdrawal" / "deletion_receipts"
-                        / f"{plan['digest'][7:]}.json", receipt)
+    receipt_path = Path(plan["site_root"]) / "website_withdrawal" / "deletion_receipts" / f"{plan['digest'][7:]}.json"
+    standing = _standing_receipt(receipt_path, plan)
+    if standing is not None:
+        # The same plan, applied again: its receipt stands. A new one under the same name would differ only in its
+        # time, and the write-once receipt refuses that as a conflict.
+        return standing
+    withdrawal._persist(receipt_path, receipt)
     return receipt
+
+
+def _standing_receipt(path: Path, plan: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The sealed receipt already written for this plan digest, or None. Anything else there is left to ``_persist``."""
+
+    if not path.is_file() or path.is_symlink():
+        return None
+    value = _read_json_object(path)
+    if (value and value.get("schema_version") == RECEIPT_SCHEMA and value.get("plan_digest") == plan["digest"]
+            and value.get("tombstone_digest") == plan["tombstone_digest"]
+            and value.get("digest") == canonical_digest(value, digest_field="digest")):
+        return value
+    return None
+
+
+def _read_json_object(path: Path) -> dict[str, Any] | None:
+    try:
+        value = json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def _apply_indexed(rows: Sequence[Mapping[str, Any]], *, seeds: set[str], site_tokens: set[str], journal: Path

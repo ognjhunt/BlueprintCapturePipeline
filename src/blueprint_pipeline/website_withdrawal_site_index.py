@@ -99,6 +99,7 @@ OLDER_THAN_SITE_MARGIN_SECONDS = 6 * 3600
 class _Budget:
     def __init__(self, entries: int, read_bytes: int, deadline: float):
         self.entries, self.bytes, self.deadline = entries, read_bytes, deadline
+        self.pass_bytes = read_bytes  # what this pass may read in all; a new pass starts with all of it
 
     def spent(self) -> bool:
         return self.entries <= 0 or self.bytes <= 0 or time.monotonic() >= self.deadline
@@ -351,6 +352,24 @@ def advance(index_root: Path, roots: Sequence[Path], *, now: float, max_entries:
     return report
 
 
+def _retry_next_pass(row: Mapping[str, Any], before: float, budget: _Budget) -> bool:
+    """True when an entry's read was cut short by this pass, not by the entry itself: the pass had bytes or time
+    left before it (or its bytes were already spent by earlier entries), so the next pass reads it with its own budget.
+    """
+
+    if row.get("reason") != "scan_budget_spent":
+        return False
+    return before < budget.pass_bytes or time.monotonic() >= budget.deadline
+
+
+def _relabel(row: Mapping[str, Any]) -> dict[str, Any]:
+    """An entry that used a whole pass's bytes by itself cannot be read by any pass: it is named so, and kept unknown."""
+
+    if row.get("reason") == "scan_budget_spent":
+        return {**row, "reason": "entry_larger_than_pass_budget"}
+    return dict(row)
+
+
 def _advance_root(index_root: Path, root: Path, *, now: float, budget: _Budget) -> str:
     index = read_index(index_root, root) or {
         "schema_version": INDEX_SCHEMA, "root": str(root), "entries": {},
@@ -391,7 +410,13 @@ def _advance_root(index_root: Path, root: Path, *, now: float, budget: _Budget) 
                 mtime = os.lstat(path).st_mtime_ns
             except OSError:
                 mtime = None
-            index["entries"][name] = {**_scan_entry(path, budget), "mtime_ns": mtime, "scanned_at_epoch": now}
+            before = budget.bytes
+            row = _scan_entry(path, budget)
+            if _retry_next_pass(row, before, budget):
+                # Still queued: the next pass reads it first, with all of its budget.
+                write_json(_index_path(index_root, root), index)
+                return "in_progress"
+            index["entries"][name] = {**_relabel(row), "mtime_ns": mtime, "scanned_at_epoch": now}
         index["pending"] = [item for item in index["pending"] if item != name]
         write_json(_index_path(index_root, root), index)
     if rest:
@@ -422,8 +447,15 @@ def _advance_root(index_root: Path, root: Path, *, now: float, budget: _Budget) 
             mtime = os.lstat(entry.path).st_mtime_ns
         except OSError:
             continue
-        index["entries"][entry.name] = {**_scan_entry(Path(entry.path), budget), "mtime_ns": mtime,
-                                        "scanned_at_epoch": now}
+        before = budget.bytes
+        row = _scan_entry(Path(entry.path), budget)
+        if _retry_next_pass(row, before, budget):
+            # Cut short by this pass (its bytes or its time): the next pass reads it first, with all of its budget.
+            # The cursor stays before it, so the sweep does not pass it unread.
+            index["entries"].pop(entry.name, None)
+            write_json(_index_path(index_root, root), index)
+            return "in_progress"
+        index["entries"][entry.name] = {**_relabel(row), "mtime_ns": mtime, "scanned_at_epoch": now}
         sweep["cursor"] = entry.name
         write_json(_index_path(index_root, root), index)
     index["entries"] = {name: row for name, row in index["entries"].items() if name in present}
