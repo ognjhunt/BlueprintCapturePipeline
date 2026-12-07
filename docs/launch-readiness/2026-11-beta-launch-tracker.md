@@ -404,6 +404,17 @@ Intended design: every upload is written to one record before it is sent, and st
   - Every email went only to the internal test inbox. The provider accepted each; inbox placement is for the inbox's owner to see.
 - **Not done here:** no simulation was asked for, so the paid simulation path did not run.
 
+## Deploy on 2026-12-07 (15:00 UTC window, D-08), the withdrawal receipt fixes
+
+- **Why:** a withdrawn site's receipt was still `incomplete` after the 2026-12-05 deploy, then `failed` (`lifecycle_artifact_conflict`, failure_count 4) on 2026-12-06 and 12-07. The fix is [#3791](https://github.com/ognjhunt/BlueprintCapturePipeline/pull/3791) (the ownership index reads an entry its pass ran out of budget for on the next pass; a queued entry stays queued; a plan whose receipt stands is not written again), merged as `4540c71`, on the owner's word ("merge if still needed", 2026-12-07).
+- **Bandit gate:** `main` failed the Bandit gate on `4540c71` because seven reviewed-medium triage entries in `docs/bandit_triage.json` expired on 2026-12-06. The owner re-accepted them for 30 days in [#3794](https://github.com/ognjhunt/BlueprintCapturePipeline/pull/3794), merged as `e933d82`.
+- **Before, 15:05Z (door status):** active release `763a404`, no hold, no paid-launch lock held, no failed units, door requests empty.
+- **15:55:58Z, `e933d82`:** request `20261207T155558Z-deploy-7a77a2ac`; receipt `iteration_e933d8216a81_door.json`, deployed. Main CI on `e933d82` green at the request, the supply-chain contract included.
+- **After, 16:08Z:** active release `e933d82`, no failed units, no paid-launch lock held.
+- **What the release carries since `763a404`:** #3791 and #3794 (triage dates only), plus the docs-only merges on main.
+- **Deletes by itself after this release:** the hourly withdrawal pass, under the standing approval, as before. The site's next retry is 2026-12-08 06:13Z; the expected change is that the pass now reads the staging entry it could not read before and can finish the receipt.
+- **Spends by itself after this release:** nothing new.
+
 ## Deploy on 2026-12-02 at 19:35Z (outside the D-08 window, money fix), the spend guard
 
 - **Why outside the window:** a money fix (D-08 exception), on the owner's word ("open the pipeline PR and deploy it"). The GPU spend guard had exited 2 on every run since 2026-11-13 because the retired RunPod key's inventory query fails, so `blueprint-gpu-spend-guard.service` stayed a failed unit and a new failure of a live provider (a Vast query, a failed reap, the fleet cap) could not page.
