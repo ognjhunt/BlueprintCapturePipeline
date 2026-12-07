@@ -1367,3 +1367,26 @@ def test_the_sites_own_staging_entry_with_records_under_their_digests_is_deleted
     holders = {row["holder"]: row for row in receipt["incomplete_reasons"]}
     assert holders["pipeline_root_shared_entries"]["entries"] == ["website-both-preparation"]
     assert (both / ("6" * 64)).is_file() and receipt["deletion_status"] == "incomplete"
+
+
+def test_applying_a_plan_whose_receipt_stands_again_does_not_conflict(harness):
+    """Once a withdrawal has been applied, the plan it leaves behind is the same on every later pass. Applying that
+    plan again must not write its receipt again with a new time: the receipt that names the plan stands, and the
+    pass is not a failure (production: lifecycle_artifact_conflict on the same plan digest, three times in a row)."""
+    resolution = {key: value for key, value in harness.resolution.items() if key != "site_index_root"}
+    capture = harness.captures["req1"]
+    authorization = {"kind": "standing_owner_approval", "approval_path": "synthetic", "approval_source": "release",
+                     "approval_digest": "sha256:" + "0" * 64, "unit": "test", "authorized_at_epoch": harness.now}
+
+    def apply(plan):
+        return deletion.apply_withdrawal_deletion(capture_root=capture, expected_plan_digest=plan["digest"],
+                                                  authorize_complete_deletion=True, authorization=authorization,
+                                                  **resolution)
+
+    apply(deletion.plan_withdrawal_deletion(capture_root=capture, **resolution))
+    steady = deletion.plan_withdrawal_deletion(capture_root=capture, **resolution)
+    receipt = apply(steady)
+    again = deletion.plan_withdrawal_deletion(capture_root=capture, **resolution)
+    assert again["digest"] == steady["digest"]
+    standing = apply(again)  # must not raise a conflict
+    assert standing["digest"] == receipt["digest"]
