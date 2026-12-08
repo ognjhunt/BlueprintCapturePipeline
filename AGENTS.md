@@ -150,6 +150,10 @@ uploads it through the WebApp.
 That repository is kept for its `extractFrames` upload hand-off; see "How
 Capture Works" in `PLATFORM_CONTEXT.md`.
 
+The owner's ideas for later, if AI robots become quick to deploy, are in
+`docs/strategy/later-if-robots-get-easy-to-deploy.md` in the `Blueprint-WebApp`
+checkout. They are not for now and change nothing here.
+
 ## Cloud Sessions
 
 Cloud sessions reach the control-plane host through the operator door
