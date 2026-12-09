@@ -42,15 +42,15 @@
     },
     {
       "path": "src/blueprint_pipeline/control_plane_scratch_lifetime.py",
-      "sha256": "bc1e569f1e2b5e8a072118b0d1f3e844d9b8b0fcaf26f90405a3f962090a7d02",
+      "sha256": "e1b04cf58db45d9bc393bfbcf327a03b7d10c66766c5e537dfcc0698bc95557e",
       "responsibility": "constructor",
       "output_class": "lane_scratch",
-      "admission_method": "optional protocol publication under root lock and retained shared inode lifetime before first output access",
+      "admission_method": "retained shared inode lifetime under root lock before first output access; publication is the lane-scratch constructor's",
       "characterization_tests": [
         "tests/test_leased_scratch_lifetime.py",
         "tests/test_lane_reference_collection.py"
       ],
-      "review_reference": "2026-09-28: independent ROOT SPEC approval then independent plan12_full_suite_triage QUALITY approval of implementation df6cb19ed47b0d28959a4f3dbf041cf04ffccab8, including this source SHA256 bc1e569f1e2b5e8a072118b0d1f3e844d9b8b0fcaf26f90405a3f962090a7d02; ordered handoff evidence: 12d6-independent-renewed-spec-approval-df6cb19e-20260928.md and 12d6-independent-final-quality-approval-df6cb19e-20260928.md; review-reference-only final head confirmation and exact hosted CI remain separate merge gates",
+      "review_reference": "2026-12-09: removes only LeasedScratchUse.create (the G1 pair's evidence constructor), LeasedScratchUse.inherited and worker_output_lifetime, which lost every caller with the G1 experiment pair; the root lock is now always opened read-only because only create made it. open, probe, refresh, mkdir, borrow, check and close are byte-identical. Source sha256 e1b04cf58db45d9bc393bfbcf327a03b7d10c66766c5e537dfcc0698bc95557e. Independent review is a separate gate. Prior reference retained: 2026-09-28: independent ROOT SPEC approval then independent plan12_full_suite_triage QUALITY approval of implementation df6cb19ed47b0d28959a4f3dbf041cf04ffccab8, including this source SHA256 bc1e569f1e2b5e8a072118b0d1f3e844d9b8b0fcaf26f90405a3f962090a7d02; ordered handoff evidence: 12d6-independent-renewed-spec-approval-df6cb19e-20260928.md and 12d6-independent-final-quality-approval-df6cb19e-20260928.md; review-reference-only final head confirmation and exact hosted CI remain separate merge gates",
       "historical_exceptions": [
         "Unknown initial descriptor identity aborts with explicitly unresolved cleanup; legacy, Arena, external policy-server, containers and unknown descendants do not claim participation."
       ]

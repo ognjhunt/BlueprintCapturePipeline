@@ -141,3 +141,23 @@ def test_experiment_enablement_requires_actual_bool(field, bad) -> None:
 
     with pytest.raises(DoorConfigError):
         config_from_mapping({field: bad})
+
+
+def test_checkpoint_cache_and_gc_environment_keys_still_load() -> None:
+    # An older door.json may set these; experiment_gc_environment_file is still read by the spool runner.
+    from operator_door.config import config_from_mapping
+
+    config = config_from_mapping({
+        "state_root": "/state",
+        "needed_checkpoint_cache_creation_enabled": True,
+        "needed_checkpoint_cache_inventory_file": "/srv/inventory.json",
+        "experiment_gc_environment_file": "/srv/gc.env",
+    })
+    assert config.needed_checkpoint_cache_creation_enabled is True
+    assert config.needed_checkpoint_cache_inventory_file == "/srv/inventory.json"
+    assert config.experiment_gc_environment_file == "/srv/gc.env"
+    assert config.needed_checkpoint_cache_record_store == "/state/requests/needed-checkpoint-cache-records"
+    assert config.needed_checkpoint_cache_registration_root == "/state/needed-checkpoint-cache-registration"
+    assert config.needed_checkpoint_cache_authority_root == "/state/needed-checkpoint-cache-registration/authority"
+    with pytest.raises(DoorConfigError):
+        config_from_mapping({"experiment_gc_environment_file": "relative.env"})
