@@ -343,7 +343,7 @@ from blueprint_pipeline.production_blender_runtime import (  # noqa: E402
     ARCHIVE_NAME as BLENDER_ARCHIVE_NAME,
     DEFAULT_ROOT as BLENDER_INSTALL_ROOT,
 )
-from blueprint_pipeline.task_evaluation_configured_controls_autostart import (  # noqa: E402
+from blueprint_pipeline.task_evaluation_configured_controls_autostart_validation import (  # noqa: E402
     configured_controls_autostart_registry_name,
     validate_configured_controls_autostart_intent,
 )
@@ -2446,7 +2446,7 @@ def _install_configured_controls_autostart_registry(
             )
         adoption = value["configuration_adoption"]
         if adoption["mode"] == "explicit_terminal_adoption":
-            from blueprint_pipeline.task_evaluation_configured_controls_autostart import (
+            from blueprint_pipeline.task_evaluation_configured_controls_autostart_validation import (
                 configured_controls_autostart_adoption_registry_name,
             )
 

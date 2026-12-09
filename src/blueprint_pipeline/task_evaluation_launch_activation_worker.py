@@ -35,7 +35,7 @@ from .task_evaluation_configured_scene_revision import (
 )
 from . import task_evaluation_launch_activation_destination as destination_activation
 from . import release_preparation_adoption as adoption_rule
-from .task_evaluation_configured_controls_autostart import (
+from .task_evaluation_configured_controls_autostart_validation import (
     configured_controls_autostart_registry_name,
     validate_configured_controls_autostart_intent,
 )

@@ -463,12 +463,12 @@ def run_rigid_robot_free_probe_allocator_lane(args: Any, control_context: tuple[
                                               ) -> int:
     """Admit, fund and run one capped probe session, or refuse before any provider mutation."""
 
-    from .native_task_arena_vast import (
+    from .native_task_arena_vast_constants import (
         DEFAULT_KEY_PREFIX,
-        MINIMUM_DRIVER_VERSION,
         NATIVE_TASK_ARENA_ALLOWED_GEOLOCATION_COUNTRY_CODES,
         NO_POLICY_PREFERRED_GPU_KEYWORDS,
     )
+    from .native_task_isaaclab_launch import NATIVE_TASK_ARENA_MINIMUM_DRIVER_VERSION as MINIMUM_DRIVER_VERSION
 
     control_blockers, control_identity = control_context
     if not getattr(args, "admission_out", None) or not getattr(args, "adapter_output", None):
