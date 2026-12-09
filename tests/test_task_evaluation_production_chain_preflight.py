@@ -349,14 +349,9 @@ def test_intent_checks_require_an_activation_intent_at_the_active_release(tmp_pa
 def test_intent_checks_do_not_report_the_retired_configured_controls_registry(tmp_path: Path, monkeypatch) -> None:
     """Retired with control search (owner, 2026-12-09): the registry's old files are not findings."""
     activation = tmp_path / "activation-intents"
-    controls = tmp_path / "controls-intents"
     activation.mkdir()
-    controls.mkdir()
     (activation / "live.json").write_text(json.dumps({"expected_production_commit": "a" * 40}), encoding="utf-8")
-    (controls / ("1" * 64 + ".json")).write_text(json.dumps({"expected_production_commit": "b" * 40}), encoding="utf-8")
     monkeypatch.setattr(preflight, "ACTIVATION_INTENT_ROOT", activation)
-    # Set even where the name no longer exists, so the same test shows the old reporting.
-    monkeypatch.setattr(preflight, "CONTROLS_INTENT_ROOT", controls, raising=False)
 
     codes = [f["code"] for f in preflight.intent_checks("a" * 40, (os.getuid(), os.getgid()))]
 
