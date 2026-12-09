@@ -141,57 +141,10 @@ credential flow; do not place tokens in robot manifests, model URLs, logs or
 bundles. Registration of other delivery modes is not proof that their runtime
 is admitted. Fixed-base reach screening does not prove a collision-free grasp.
 
-A public HTTPS model URL remains supported. Proprietary models can instead use
-an already approved private object in existing company-controlled GCS storage.
-Keep the manifest's `model.url` a stable, credential-free locator:
-`https://storage.googleapis.com/approved-bucket/team-models/robot.usd`.
-This URL does not need public access when the operator pins the mapping below.
-Do not publish a proprietary model or add signed-query credentials to make the
-anonymous download path work.
-
-In the existing protected `BLUEPRINT_TEAM_CANDIDATE_QUICK10_REGISTRY`, set
-`private_robot_models` on the capture's explicit profile or operator
-`derived_profiles.defaults`. Scene-derived rows cannot supply this authority.
-The example is a schema illustration, not an admitted artifact:
-
-```json
-{
-  "private_robot_models": {
-    "canonical_uri_prefixes": ["gs://approved-bucket/team-models/"],
-    "artifacts": [{
-      "team_id": "exact-team-id",
-      "checkpoint_id": "exact-checkpoint-id",
-      "model_url": "https://storage.googleapis.com/approved-bucket/team-models/robot.usd",
-      "sha256": "sha256:<64 lowercase hexadecimal characters>",
-      "uri": "gs://approved-bucket/team-models/robot.usd",
-      "generation": "123456789",
-      "size_bytes": 123456
-    }]
-  }
-}
-```
-
-Use the actual existing object generation, byte size and SHA; refresh the
-registry's existing canonical digest. The team/checkpoint and URL/SHA must match
-the request exactly. The control plane uses its existing ADC identity only for
-that selected generation, checks remote size/generation, bounds the actual
-download, then verifies SHA and the existing USD structure/stance contract.
-Private-selection errors never fall back to an anonymous fetch. No customer
-field can choose GCS access, request headers or a credential.
-
-This code grants no storage rights and performs no upload or bucket mutation.
-If the approved object or current read authorization is missing, preserve the
-model locally and report that exact gap. Use the existing approved transfer and
-rights process; do not create a bucket, widen IAM or transfer private bytes to
-an unapproved destination. The team licence-to-run and provider-use rights
-remain separate prerequisites.
-
-The job retains `team_robot_model_delivery.json` with the selected canonical
-URI, generation, size and hash, plus the verified model bytes and embodiment
-binding. These are portable JSON/USD records in the existing job evidence
-location. Recover with authorized generation-specific GCS access and recheck the
-hash; a stored URI alone is not proof that remote recovery succeeded. No key or
-token belongs in this receipt.
+A public HTTPS model URL remains supported. There is no private-storage model
+route. Do not publish a proprietary model or add signed-query credentials to
+make the anonymous download path work; do not create a bucket, widen IAM or
+transfer private bytes to an unapproved destination.
 
 ## Complete and inspect the result
 

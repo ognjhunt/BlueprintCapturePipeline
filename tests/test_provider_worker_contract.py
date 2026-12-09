@@ -68,9 +68,9 @@ def test_provider_worker_contract_allows_http_worker_endpoint() -> None:
     assert classification["provider_instance_launch_per_inference"] is False
 
 
-def test_provider_worker_contract_classifies_http_worker_adapter_command() -> None:
+def test_provider_worker_contract_classifies_persistent_backend_client_command() -> None:
     classification = classify_policy_worker_command(
-        "blueprint-provider-worker-policy-command-adapter"
+        "blueprint-unitree-unifolm-vla-server-bridge"
     )
 
     assert classification["status"] == "compatible"

@@ -23,20 +23,16 @@ from .native_task_arena_paid_authority import (
 )
 from .paid_resource_admission import PaidResourceAdmissionGrant
 from .native_task_isaaclab_launch import NATIVE_TASK_ARENA_MINIMUM_DRIVER_VERSION as MINIMUM_DRIVER_VERSION
+from .native_task_arena_vast_constants import (
+    DEFAULT_KEY_PREFIX,
+    NATIVE_TASK_ARENA_ALLOWED_GEOLOCATION_COUNTRY_CODES,
+    NO_POLICY_PREFERRED_GPU_KEYWORDS,
+)
 
 
 PROBE_KIND = "native-task-arena-construction"
 RESULT_SCHEMA_VERSION = "native_task_arena_vast_run.v1"
-DEFAULT_KEY_PREFIX = "blueprint/arm-decision-proof-v1/native-task-arena"
 NO_POLICY_MIN_GPU_RAM_MB = 24_000
-NO_POLICY_PREFERRED_GPU_KEYWORDS = ("L40S", "RTX 6000 Ada", "RTX 4090")
-# Runtime layers and evidence are served from Blueprint's US object store.
-# A soft geolocation preference selected Chile and North Macedonia twice,
-# consuming most of a 30-minute render probe before the 4.09 GB layer arrived.
-# Keep every native-task allocation in the same country as those immutable
-# inputs; the state-level regex remains a ranking preference inside this hard
-# boundary.
-NATIVE_TASK_ARENA_ALLOWED_GEOLOCATION_COUNTRY_CODES = ("US",)
 def _run_native_task_arena_bounded_vast(
     *,
     job_dir: str | Path,

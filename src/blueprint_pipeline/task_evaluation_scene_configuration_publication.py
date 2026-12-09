@@ -48,6 +48,18 @@ MAX_TASK_THUMBNAIL_SIZE_BYTES = 16 * 1024 * 1024
 
 Publisher = Callable[..., Mapping[str, Any]]
 RESULT_SCHEMA_VERSION = "task_evaluation_scene_configuration_publication.v1"
+# The scenario families the preparation record names, in this order. The value
+# matches the one the retired policy-run contract held, so records are unchanged.
+SCENARIO_REQUIREMENT_FAMILIES = (
+    "canonical_anchor",
+    "placement_approach",
+    "illumination",
+    "camera_sensor",
+    "bounded_physics",
+    "admitted_object_material_cousin",
+    "pairwise_stress",
+    "held_out_composition",
+)
 
 
 class TaskEvaluationSceneConfigurationPublicationError(RuntimeError):
@@ -736,7 +748,6 @@ def publish_configured_scene_revision(
     scene = request["scene"]
     task = request["task"]
     from .scene_placement.robot_profile import preparation_robot_profiles
-    from .task_evaluation_policy_run_contract import REQUIRED_FAMILIES
     preparation = {
         "artifact_purpose": "evaluation_preparation",
         "status": "prepared_for_separate_team_evaluation",
@@ -748,7 +759,7 @@ def publish_configured_scene_revision(
         "scoring_authority": "prepared_definition_not_customer_confirmed_criteria",
         "scenario_requirements": [
             {"family": family, "parameters": None, "status": "bounds_and_owner_review_required"}
-            for family in REQUIRED_FAMILIES
+            for family in SCENARIO_REQUIREMENT_FAMILIES
         ],
         "allowed_environmental_changes": None,
         "environmental_change_authority": "task_owner_confirmation_required",

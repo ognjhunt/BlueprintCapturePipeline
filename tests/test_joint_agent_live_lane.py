@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -329,3 +330,23 @@ def test_catalog_still_refuses_tampered_joint_agent_lineage_when_files_exist(
         ),
     ):
         build_catalog_payload(profile_dir)
+
+
+def test_output_zip_inspection_recognizes_joint_agent_runtime_result(
+    tmp_path: Path,
+) -> None:
+    from blueprint_pipeline.wam_provider_output import (
+        inspect_provider_runtime_output_zip,
+    )
+
+    output_zip = tmp_path / "vast_provider_runtime_output.zip"
+    with zipfile.ZipFile(output_zip, "w") as archive:
+        archive.writestr(
+            "adp_joint_agent_result.json",
+            json.dumps({"status": "completed", "blockers": []}),
+        )
+
+    inspection = inspect_provider_runtime_output_zip(output_zip)
+
+    assert inspection["runtime_result_present"] is True
+    assert inspection["runtime_result_status"] == "completed"

@@ -1,10 +1,6 @@
-"""Phase 4: Site-grounded view synthesis.
+"""Cosmos-Predict2.5 wrappers kept for the ML stack installer.
 
-Pipeline: capture → retrieval index → frame alignment → synthesis
-
-  retrieval_query   — K-NN lookup in site reference index by pose or embedding
-  plucker_rays      — 6-channel Plücker ray maps from T_world_camera + intrinsics
-  depth_splat       — depth-based forward splatting: warp reference → target viewpoint
-  cosmos_inference  — Cosmos-Predict2.5-2B Image2World wrapper (zero-FT)
-  synthesize        — top-level orchestrator and CLI
+  cosmos_inference              — Image2World wrapper and model prewarm
+  cosmos_worker                 — subprocess worker that cosmos_inference runs
+  cosmos_vast_training_wrapper  — training command the installer writes as its default
 """

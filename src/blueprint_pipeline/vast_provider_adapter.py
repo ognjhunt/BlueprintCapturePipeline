@@ -202,6 +202,10 @@ from .vast_provider_bundle_digest_guard import DOWNLOAD_REPORT_OPTION, provider_
 
 NATIVE_G1_REMOVED_BUNDLE_KINDS = frozenset({
     "native_g1_development_campaign", "native_g1_team_policy", "native_g1_beta_screening"})
+# Retired lanes whose launch wrapper and guards are gone. Launch refuses the kind
+# before any provider step; stored bundles, outputs and receipts of the kind stay
+# readable, so it stays in VAST_PROVIDER_BUNDLE_KINDS and the reader kind sets.
+RETIRED_LAUNCH_BUNDLE_KINDS = frozenset({"adp_joint_agent"})
 VAST_RUNTIME_DISCOVERY_SCHEMA_VERSION = "vast_runtime_discovery.v1"
 VAST_PROVIDER_PLAN_SCHEMA_VERSION = "vast_provider_plan.v1"
 VAST_OFFER_SELECTION_SCHEMA_VERSION = "vast_offer_selection_manifest.v1"
@@ -7069,6 +7073,8 @@ def run_vast_provider_adapter(
 ) -> dict[str, Any]:
     if provider_bundle_kind not in VAST_PROVIDER_BUNDLE_KINDS:
         raise ValueError(f"unsupported_provider_bundle_kind:{provider_bundle_kind}")
+    if provider_bundle_kind in RETIRED_LAUNCH_BUNDLE_KINDS:
+        raise ValueError(f"provider_bundle_kind_retired:{provider_bundle_kind}")
     if retain_native_task_arena_warm_session and provider_bundle_kind != "native_task_arena":
         raise ValueError("native_task_arena_warm_retention_bundle_kind_invalid")
     if (

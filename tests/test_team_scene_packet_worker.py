@@ -28,6 +28,7 @@ from blueprint_pipeline.team_candidate_quick10_registry import (
     profile_for_capture,
     scene_facts,
 )
+from blueprint_pipeline.team_candidate_registry_reader import DERIVED_FIELDS, OPERATOR_FIELDS
 from blueprint_pipeline.team_scene_packet import read_team_scene_inputs
 from tests.test_team_scene_packet import _scene
 
@@ -941,3 +942,13 @@ def test_a_job_no_profile_models_is_compiled_with_its_rule_withheld_only_on_its_
         assert "task_success_contract" not in record and "owner_success_assumption" not in record
     else:
         assert "rule_withheld" not in record and record["task_success_contract"]["contract_digest"]
+
+
+def test_derived_profile_cannot_choose_private_model_authority():
+    assert "private_robot_models" in OPERATOR_FIELDS
+    assert "private_robot_models" not in DERIVED_FIELDS
+
+
+def test_prepared_paths_are_operator_only():
+    assert "prepared_robot_models" in OPERATOR_FIELDS
+    assert "prepared_robot_models" not in DERIVED_FIELDS

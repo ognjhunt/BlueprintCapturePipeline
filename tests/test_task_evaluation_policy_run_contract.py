@@ -623,7 +623,8 @@ def test_launch_catalog_projects_validated_setup_for_webapp_server(tmp_path) -> 
     assert validate_public_launch_profile_descriptor(descriptor) == []
 
 
-def test_worker_seals_policy_plan_into_existing_preparation_queue(tmp_path) -> None:
+def test_worker_refuses_a_complete_policy_run_request_as_retired(tmp_path) -> None:
+    """Policy runs were retired on 2026-11-14: a valid request is refused, not run."""
     setup_value = setup()
     selected = selection(setup_value)
     expanded = expand_policy_run_preparation_request(
@@ -659,25 +660,31 @@ def test_worker_seals_policy_plan_into_existing_preparation_queue(tmp_path) -> N
     queue = tmp_path / "queue"
     stage_launch_preparation_request(value=value, queue_root=queue, submitted_by="blueprint-webapp")
 
+    fetched: list[str] = []
+
+    def recording_fetcher(uri, *args, **kwargs):
+        fetched.append(uri)
+        return fetcher(payloads)(uri, *args, **kwargs)
+
     run = process_launch_preparation_queue(
         queue_root=queue,
         input_root=tmp_path / "inputs",
         allowed_uri_prefixes=["s3://blueprint-production-inputs/"],
         service_account=SERVICE_ACCOUNT,
         source_commit=value["expected_production_commit"],
-        fetcher=fetcher(payloads),
+        fetcher=recording_fetcher,
         adapter_materializer=fake_adapter,
         episode_compilation_queue_root=tmp_path / "episode-compilation",
     )
 
     result = run["results"][0]
-    assert result["status"] == "queued_for_production_episode_compilation", result
-    assert (
-        result["policy_run_plan"]["configuration_digest"]
-        == value["policy_run_configuration"]["configuration_digest"]
-    )
-    assert result["policy_run_plan"]["provider_mutation_performed"] is False
+    assert result["status"] == "blocked", result
+    assert result["blockers"] == ["launch_preparation_policy_runs_retired_2026_11_14"]
+    assert "policy_run_plan" not in result
     assert result["paid_execution_requested"] is False
+    assert result["provider_mutation_performed"] is False
+    assert fetched == []
+    assert not (tmp_path / "episode-compilation").exists()
 
 
 def test_terminal_projection_requires_complete_lossless_evidence_for_decision() -> None:

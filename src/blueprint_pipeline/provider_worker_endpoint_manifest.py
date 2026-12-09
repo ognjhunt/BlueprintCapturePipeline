@@ -139,13 +139,10 @@ def build_provider_worker_endpoint_manifest(
             "worker_url_env": "BLUEPRINT_PROVIDER_POLICY_WORKER_URL",
             "ready_url_env": "BLUEPRINT_PROVIDER_POLICY_WORKER_READY_URL",
             "auth_token_file_env": "BLUEPRINT_PROVIDER_POLICY_WORKER_AUTH_TOKEN_FILE",
-            "policy_command_adapter": "blueprint-provider-worker-policy-command-adapter",
-            "session_runner": "blueprint-run-provider-worker-session",
         },
         "provider_runtime_must_write": [
             "provider_worker_endpoint_manifest.json",
             "worker_readyz_probe.json",
-            "provider_worker_session_run.json",
             "provider_teardown_manifest.json",
         ],
         "provider_request_summary": {

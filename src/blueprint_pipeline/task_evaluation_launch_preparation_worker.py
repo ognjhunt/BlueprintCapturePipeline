@@ -60,11 +60,6 @@ from .task_evaluation_launch_preparation_contract import (
     collect_preparation_references,
     validate_recipe_request_binding,
 )
-from .task_evaluation_policy_run_contract import (
-    TaskEvaluationPolicyRunContractError,
-    build_policy_run_plan,
-    validate_policy_run_setup,
-)
 from .task_evaluation_configured_scene_revision import (
     TaskEvaluationConfiguredSceneRevisionError,
     validate_configured_scene_revision,
@@ -732,6 +727,31 @@ def materialize_recipe_supplemental_destination_references(
     return rows
 
 
+#: Blueprint no longer runs robot software in the simulation (the early trial
+#: was dropped on 2026-11-14). A request that still asks for a policy run is
+#: refused before anything is fetched; it never runs as a plain preparation.
+POLICY_RUN_FIELDS = (
+    "policy_run_configuration",
+    "policy_run_setup",
+    "policy_run_selection",
+)
+POLICY_RUNS_RETIRED_BLOCKER = "launch_preparation_policy_runs_retired_2026_11_14"
+
+
+def _refuse_retired_policy_run(path: Path) -> None:
+    """Refuse a queued request that carries any policy-run field."""
+
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return  # _load_envelope records the unreadable envelope.
+    request = value.get("request") if isinstance(value, Mapping) else None
+    if isinstance(request, Mapping) and any(
+        request.get(field) is not None for field in POLICY_RUN_FIELDS
+    ):
+        raise TaskEvaluationLaunchPreparationWorkerError(POLICY_RUNS_RETIRED_BLOCKER)
+
+
 def _load_envelope(path: Path) -> dict[str, Any]:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
@@ -1124,6 +1144,7 @@ def process_launch_preparation_queue(
         terminal_state = "materialized"
         disk_reservations: list[DiskReservation] = []
         try:
+            _refuse_retired_policy_run(claimed)
             envelope = _load_envelope(claimed)
             from .task_evaluation_scene_retirement_cache import enroll_preparation_storage
             enroll_preparation_storage(queue_path=claimed,input_root=input_root)
@@ -1172,24 +1193,6 @@ def process_launch_preparation_queue(
             references_by_path = {
                 row["contract_path"]: row for row in result["references"]
             }
-            policy_run_configuration = envelope["request"].get(
-                "policy_run_configuration"
-            )
-            if policy_run_configuration is not None:
-                try:
-                    setup = validate_policy_run_setup(
-                        envelope["request"]["policy_run_setup"]
-                    )
-                    policy_run_plan = build_policy_run_plan(
-                        policy_run_configuration, setup=setup
-                    )
-                except (
-                    TaskEvaluationPolicyRunContractError,
-                ) as exc:
-                    raise TaskEvaluationLaunchPreparationWorkerError(
-                        f"launch_preparation_policy_run_setup_invalid:{exc}"
-                    ) from exc
-                result["policy_run_plan"] = policy_run_plan
             construction_mode = envelope["request"]["construction"]["mode"]
             runtime_source = references_by_path.get(
                 "execution_adapter.runtime_source_bundle"

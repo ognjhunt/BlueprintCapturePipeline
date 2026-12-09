@@ -24,8 +24,7 @@ Mirrored the other way, as code: the WebApp's rules for a several-object job's `
 ``server/utils/taskEvaluationSceneIntake.ts`` and ``server/utils/websiteSceneSponsorship.ts``) and the Pipeline's copy
 in ``task_evaluation_scene_intent_contracts`` (``ADDITIONAL_OBJECTS_*``), compared by their literals.
 
-Not mirrored from here: the WebApp's ``contracts/pipeline/decision-evidence-router.v1.json`` (its legacy public-reader
-schema, with no Pipeline source) and ``contracts/shared-doctrine.lock.json`` (generated from ``doctrine/``, checked
+Not mirrored from here: the WebApp's ``contracts/shared-doctrine.lock.json`` (generated from ``doctrine/``, checked
 by its own lock).
 """
 from __future__ import annotations

@@ -22,7 +22,6 @@ SCHEMA = "lane_scratch_writer_manifest.v1"
 REQUIRED_SOURCES = (
     "src/blueprint_pipeline/control_plane_lane_scratch.py",
     "src/blueprint_pipeline/control_plane_leased_scratch.py",
-    "src/blueprint_pipeline/control_plane_arena_scratch.py",
     "src/blueprint_pipeline/native_g1_development_pair.py",
     "scripts/install_live_pipeline_control_plane.sh",
 )

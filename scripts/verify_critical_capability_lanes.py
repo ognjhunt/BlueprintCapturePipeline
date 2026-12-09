@@ -6,10 +6,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import math
 import re
 import sys
-import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Mapping, cast
@@ -22,11 +20,9 @@ LANE_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
 REPOSITORY_SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
 ARTIFACT_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 RAW_DIGEST_PATTERN = re.compile(r"^[0-9a-f]{64}$")
-IMAGE_URI_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:([0-9a-f]{64})$")
 EXPECTED_LANE_SCOPES = {
     "cpu_full": KNOWN_SCOPES,
     "container_production": KNOWN_SCOPES,
-    "gpu_provider_canary": {"SC3", "PAID", "LIVE"},
     "pubsub_emulator_integration": {"PAID", "LIVE"},
     "native_lerobot_export": {"PTDP", "SC3", "PAID", "LIVE"},
 }
@@ -67,23 +63,6 @@ LANE_FIELDS = {
         "production_runtime_smoke_passed",
         "development_runtime_smoke_passed",
     },
-    "gpu_provider_canary": {
-        "image_uri",
-        "approved_image_uri",
-        "image_digest",
-        "canary_result_schema_version",
-        "canary_status",
-        "spend_limits",
-        "result_contract",
-        "estimated_cost_usd",
-        "selected_machine_id",
-        "selected_gpu_ram_mb",
-        "selected_hourly_rate_usd",
-        "actual_live_runtime_seconds",
-        "raw_artifact_digests",
-        "source_manifest_digest",
-        "source_bundle_digest",
-    },
     "pubsub_emulator_integration": {
         "emulator_loopback_only",
         "published_message_id",
@@ -118,31 +97,12 @@ EXPECTED_ARTIFACT_KEYS = {
         "production_runtime_smoke",
         "development_runtime_smoke",
     },
-    "gpu_provider_canary": {
-        "vast_unitree_groot_sonic_image_canary_result.json",
-        "vast_unitree_groot_sonic_image_canary_safe_summary.json",
-        "vast_provider_adapter_result.json",
-        "vast_startup_probe_manifest.json",
-        "vast_gpu_sanity_report.json",
-        "vast_provider_command_result.json",
-        "vast_teardown_manifest.json",
-        "vast_budget_ledger.json",
-        "vast_provider_runtime_output.json",
-    },
     "pubsub_emulator_integration": {"pubsub_emulator_round_trip_source.json"},
     "native_lerobot_export": {"native_lerobot_export_source_manifest.json"},
 }
-GPU_RAW_ARTIFACT_KEYS = (
-    EXPECTED_ARTIFACT_KEYS["gpu_provider_canary"] - {"vast_provider_runtime_output.json"}
-) | {"vast_provider_runtime_output.zip"}
-GPU_SOURCE_MANIFEST_NAME = "gpu-canary-source-manifest.json"
-GPU_SOURCE_BUNDLE_NAME = "gpu-provider-canary-sanitized-evidence.zip"
 CONTAINER_SOURCE_DIR_NAME = "container-production-sources"
 MAX_EVIDENCE_AGE = timedelta(hours=24)
 MAX_CLOCK_SKEW = timedelta(minutes=5)
-MAX_SANITIZED_SOURCE_SIZE = 4 * 1024 * 1024
-MAX_SANITIZED_BUNDLE_SIZE = 40 * 1024 * 1024
-MAX_RAW_GPU_SOURCE_SIZE = 64 * 1024 * 1024
 PUBSUB_SOURCE_NAME = "pubsub_emulator_round_trip_source.json"
 PUBSUB_SOURCE_SCHEMA = "blueprint.pubsub_emulator_round_trip_source.v1"
 MAX_PUBSUB_SOURCE_SIZE = 64 * 1024
@@ -352,283 +312,6 @@ def _validate_container(row: Mapping[str, Any]) -> list[str]:
     ):
         if row.get(name) is not True:
             blockers.append(f"critical_lane_container_check_not_passed:{name}")
-    return blockers
-
-
-def _finite_number(value: object) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    number = float(value)
-    return number if math.isfinite(number) else None
-
-
-def _validate_gpu_source_bundle(row: Mapping[str, Any], *, evidence_dir: Path) -> list[str]:
-    blockers: list[str] = []
-    raw_digests = row.get("raw_artifact_digests")
-    if not isinstance(raw_digests, Mapping) or set(raw_digests) != GPU_RAW_ARTIFACT_KEYS:
-        blockers.append("critical_lane_gpu_raw_digest_keys_invalid")
-    else:
-        for name, value in raw_digests.items():
-            if ARTIFACT_DIGEST_PATTERN.fullmatch(str(value or "")) is None:
-                blockers.append(f"critical_lane_gpu_raw_digest_invalid:{name}")
-
-    source_manifest_digest = str(row.get("source_manifest_digest") or "")
-    source_bundle_digest = str(row.get("source_bundle_digest") or "")
-    if ARTIFACT_DIGEST_PATTERN.fullmatch(source_manifest_digest) is None:
-        blockers.append("critical_lane_gpu_source_manifest_digest_invalid")
-    if ARTIFACT_DIGEST_PATTERN.fullmatch(source_bundle_digest) is None:
-        blockers.append("critical_lane_gpu_source_bundle_digest_invalid")
-    manifest_path = evidence_dir / GPU_SOURCE_MANIFEST_NAME
-    bundle_path = evidence_dir / GPU_SOURCE_BUNDLE_NAME
-    manifest_file = _file_sha256(manifest_path, max_size=MAX_SANITIZED_SOURCE_SIZE)
-    bundle_file = _file_sha256(bundle_path, max_size=MAX_SANITIZED_BUNDLE_SIZE)
-    if manifest_file is None:
-        blockers.append("critical_lane_gpu_source_manifest_missing_or_unsafe")
-        return blockers
-    if bundle_file is None:
-        blockers.append("critical_lane_gpu_source_bundle_missing_or_unsafe")
-        return blockers
-    if manifest_file[0] != source_manifest_digest:
-        blockers.append("critical_lane_gpu_source_manifest_digest_mismatch")
-    if bundle_file[0] != source_bundle_digest:
-        blockers.append("critical_lane_gpu_source_bundle_digest_mismatch")
-    try:
-        manifest_value = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError):
-        blockers.append("critical_lane_gpu_source_manifest_malformed")
-        return blockers
-    manifest = _mapping(manifest_value)
-    if set(manifest) != {
-        "schema_version",
-        "sanitized_artifact_digests",
-        "sanitized_artifact_sizes",
-        "raw_artifact_digests",
-        "raw_artifact_sizes",
-        "claim_boundary",
-    }:
-        blockers.append("critical_lane_gpu_source_manifest_fields_invalid")
-    if manifest.get("schema_version") != "blueprint.gpu_canary_sanitized_source_manifest.v1":
-        blockers.append("critical_lane_gpu_source_manifest_schema_invalid")
-    sanitized_digests = _mapping(manifest.get("sanitized_artifact_digests"))
-    sanitized_sizes = _mapping(manifest.get("sanitized_artifact_sizes"))
-    if sanitized_digests != _mapping(row.get("artifact_digests")):
-        blockers.append("critical_lane_gpu_manifest_sanitized_digests_mismatch")
-    if sanitized_sizes != _mapping(row.get("artifact_sizes")):
-        blockers.append("critical_lane_gpu_manifest_sanitized_sizes_mismatch")
-    if _mapping(manifest.get("raw_artifact_digests")) != _mapping(raw_digests):
-        blockers.append("critical_lane_gpu_manifest_raw_digests_mismatch")
-    raw_sizes = manifest.get("raw_artifact_sizes")
-    if not isinstance(raw_sizes, Mapping) or set(raw_sizes) != GPU_RAW_ARTIFACT_KEYS:
-        blockers.append("critical_lane_gpu_manifest_raw_sizes_invalid")
-    else:
-        for name, value in raw_sizes.items():
-            if type(value) is not int or not 0 < value <= MAX_RAW_GPU_SOURCE_SIZE:
-                blockers.append(f"critical_lane_gpu_manifest_raw_size_invalid:{name}")
-    if _mapping(manifest.get("claim_boundary")) != {
-        "sanitized_projection_retained": True,
-        "raw_signed_urls_and_commands_excluded": True,
-        "manifest_does_not_prove_policy_inference": True,
-    }:
-        blockers.append("critical_lane_gpu_source_manifest_boundary_invalid")
-
-    source_payloads: dict[str, dict[str, Any]] = {}
-    for name in sorted(EXPECTED_ARTIFACT_KEYS["gpu_provider_canary"]):
-        path = evidence_dir / name
-        actual = _file_sha256(path, max_size=MAX_SANITIZED_SOURCE_SIZE)
-        if actual is None:
-            blockers.append(f"critical_lane_gpu_sanitized_source_missing_or_unsafe:{name}")
-            continue
-        if actual[0] != sanitized_digests.get(name):
-            blockers.append(f"critical_lane_gpu_sanitized_source_digest_mismatch:{name}")
-        if actual[1] != sanitized_sizes.get(name):
-            blockers.append(f"critical_lane_gpu_sanitized_source_size_mismatch:{name}")
-        try:
-            value = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, json.JSONDecodeError):
-            blockers.append(f"critical_lane_gpu_sanitized_source_malformed:{name}")
-        else:
-            source_payloads[name] = _mapping(value)
-
-    expected_bundle_names = EXPECTED_ARTIFACT_KEYS["gpu_provider_canary"] | {
-        GPU_SOURCE_MANIFEST_NAME
-    }
-    try:
-        with zipfile.ZipFile(bundle_path) as archive:
-            infos = archive.infolist()
-            names = [info.filename for info in infos]
-            if len(names) != len(set(names)) or set(names) != expected_bundle_names:
-                blockers.append("critical_lane_gpu_source_bundle_members_invalid")
-            for info in infos:
-                if (
-                    info.is_dir()
-                    or info.file_size <= 0
-                    or info.file_size > MAX_SANITIZED_SOURCE_SIZE
-                ):
-                    blockers.append(
-                        f"critical_lane_gpu_source_bundle_member_size_invalid:{info.filename}"
-                    )
-                    continue
-                content = archive.read(info)
-                if info.filename == GPU_SOURCE_MANIFEST_NAME:
-                    try:
-                        manifest_bytes = manifest_path.read_bytes()
-                    except OSError:
-                        manifest_bytes = b""
-                    if content != manifest_bytes:
-                        blockers.append("critical_lane_gpu_source_bundle_manifest_mismatch")
-                elif info.filename in EXPECTED_ARTIFACT_KEYS["gpu_provider_canary"]:
-                    digest = f"sha256:{hashlib.sha256(content).hexdigest()}"
-                    if digest != sanitized_digests.get(info.filename):
-                        blockers.append(
-                            f"critical_lane_gpu_source_bundle_digest_mismatch:{info.filename}"
-                        )
-                    if len(content) != sanitized_sizes.get(info.filename):
-                        blockers.append(
-                            f"critical_lane_gpu_source_bundle_size_mismatch:{info.filename}"
-                        )
-    except (OSError, zipfile.BadZipFile, RuntimeError):
-        blockers.append("critical_lane_gpu_source_bundle_malformed")
-
-    raw_result = source_payloads.get("vast_unitree_groot_sonic_image_canary_result.json", {})
-    expected_source_values = {
-        "schema_version": row.get("canary_result_schema_version"),
-        "status": row.get("canary_status"),
-        "public_image": row.get("image_uri"),
-        "selected_hourly_rate_usd": row.get("selected_hourly_rate_usd"),
-        "actual_live_runtime_seconds": row.get("actual_live_runtime_seconds"),
-        "estimated_cost_usd": row.get("estimated_cost_usd"),
-        "continuing_spend_from_this_run": False,
-        "blocker_count": 0,
-        "raw_secret_values_recorded": False,
-    }
-    for name, expected in expected_source_values.items():
-        if raw_result.get(name) != expected:
-            blockers.append(f"critical_lane_gpu_retained_result_mismatch:{name}")
-    selected_offer = _mapping(raw_result.get("selected_offer"))
-    if selected_offer != {
-        "machine_id": row.get("selected_machine_id"),
-        "gpu_ram_mb": row.get("selected_gpu_ram_mb"),
-        "hourly_rate_usd": row.get("selected_hourly_rate_usd"),
-    }:
-        blockers.append("critical_lane_gpu_retained_offer_mismatch")
-    for name, expected in _mapping(row.get("result_contract")).items():
-        if raw_result.get(name) != expected:
-            blockers.append(f"critical_lane_gpu_retained_contract_mismatch:{name}")
-
-    provider_output = source_payloads.get("vast_provider_runtime_output.json", {})
-    if provider_output.get("schema_version") != (
-        "unitree_groot_n17_sonic_policy_provider_output.v1"
-    ):
-        blockers.append("critical_lane_gpu_retained_provider_output_schema_invalid")
-    if provider_output.get("status") != "completed":
-        blockers.append("critical_lane_gpu_retained_provider_output_status_invalid")
-    if (
-        provider_output.get("canary_only") is not True
-        or provider_output.get("canary_marker")
-        != "BLUEPRINT_UNITREE_GROOT_N17_SONIC_VAST_IMAGE_CANARY_OK"
-    ):
-        blockers.append("critical_lane_gpu_retained_provider_output_marker_invalid")
-    if provider_output.get("blocker_count") != 0:
-        blockers.append("critical_lane_gpu_retained_provider_output_blocked")
-    for name in (
-        "unitree_groot_n17_sonic_model_executed",
-        "unitree_groot_n17_sonic_policy_action_command_ran",
-        "policy_action_model_command_ran",
-        "raw_credentials_written_to_artifacts",
-        "secret_hashes_written_to_artifacts",
-    ):
-        if provider_output.get(name) is not False:
-            blockers.append(f"critical_lane_gpu_retained_provider_boundary_invalid:{name}")
-    for name in ("python", "nvidia_smi"):
-        check = _mapping(_mapping(provider_output.get("checks")).get(name))
-        if check.get("returncode") != 0 or _finite_number(check.get("duration_seconds")) is None:
-            blockers.append(f"critical_lane_gpu_retained_provider_check_invalid:{name}")
-    return blockers
-
-
-def _validate_gpu_canary(
-    row: Mapping[str, Any], *, expected_image_uri: str | None, evidence_dir: Path
-) -> list[str]:
-    blockers: list[str] = []
-    image_uri = str(row.get("image_uri") or "")
-    approved_image_uri = str(row.get("approved_image_uri") or "")
-    image_match = IMAGE_URI_PATTERN.fullmatch(image_uri)
-    if image_match is None:
-        blockers.append("critical_lane_gpu_image_invalid")
-    if approved_image_uri != image_uri:
-        blockers.append("critical_lane_gpu_image_not_approved")
-    if expected_image_uri is None:
-        blockers.append("critical_lane_gpu_expected_image_missing")
-    elif image_uri != expected_image_uri:
-        blockers.append("critical_lane_gpu_wrong_expected_image")
-    expected_digest = f"sha256:{image_match.group(1)}" if image_match else None
-    if row.get("image_digest") != expected_digest:
-        blockers.append("critical_lane_gpu_image_digest_mismatch")
-    if row.get("canary_result_schema_version") != ("unitree_groot_n17_sonic_vast_image_canary.v1"):
-        blockers.append("critical_lane_gpu_result_schema_invalid")
-    if row.get("canary_status") != "completed":
-        blockers.append("critical_lane_gpu_canary_not_completed")
-    limits = _mapping(row.get("spend_limits"))
-    hourly_limit = _finite_number(limits.get("max_hourly_rate_usd"))
-    target = _finite_number(limits.get("target_spend_usd"))
-    hard_cap = _finite_number(limits.get("hard_cap_usd"))
-    live_minutes = limits.get("max_live_minutes")
-    timeout_seconds = limits.get("startup_timeout_seconds")
-    if hourly_limit is None or not 0 < hourly_limit <= 1.0:
-        blockers.append("critical_lane_gpu_hourly_limit_invalid")
-    if target is None or hard_cap is None or not 0 < target <= hard_cap <= 1.0:
-        blockers.append("critical_lane_gpu_spend_limits_invalid")
-    if type(live_minutes) is not int or not 1 <= live_minutes <= 30:
-        blockers.append("critical_lane_gpu_live_minutes_invalid")
-    if (
-        hourly_limit is not None
-        and hard_cap is not None
-        and type(live_minutes) is int
-        and live_minutes > 0
-        and hourly_limit * live_minutes / 60.0 > hard_cap
-    ):
-        blockers.append("critical_lane_gpu_projected_cost_exceeds_hard_cap")
-    if (
-        type(timeout_seconds) is not int
-        or not 60 <= timeout_seconds <= 1800
-        or type(live_minutes) is not int
-        or timeout_seconds > live_minutes * 60
-    ):
-        blockers.append("critical_lane_gpu_timeout_invalid")
-    result_contract = _mapping(row.get("result_contract"))
-    required_true = {
-        "heartbeat_completed",
-        "gpu_sanity_completed",
-        "provider_bundle_downloaded_and_ran",
-        "provider_output_upload_ok",
-        "provider_runtime_output_zip_produced",
-        "canary_marker_observed",
-    }
-    for name in required_true:
-        if result_contract.get(name) is not True:
-            blockers.append(f"critical_lane_gpu_result_not_true:{name}")
-    if result_contract.get("continuing_spend_from_this_run") is not False:
-        blockers.append("critical_lane_gpu_continuing_spend")
-    hourly = _finite_number(row.get("selected_hourly_rate_usd"))
-    duration = _finite_number(row.get("actual_live_runtime_seconds"))
-    cost = _finite_number(row.get("estimated_cost_usd"))
-    if hourly is None or hourly_limit is None or not 0 < hourly <= hourly_limit:
-        blockers.append("critical_lane_gpu_selected_hourly_rate_invalid")
-    if duration is None or type(live_minutes) is not int or not 0 < duration <= live_minutes * 60:
-        blockers.append("critical_lane_gpu_runtime_invalid")
-    if cost is None or hard_cap is None or not 0 <= cost <= hard_cap:
-        blockers.append("critical_lane_gpu_cost_invalid")
-    elif hourly is not None and duration is not None:
-        if abs(cost - (hourly * duration / 3600.0)) > 0.00001:
-            blockers.append("critical_lane_gpu_cost_runtime_mismatch")
-    if type(row.get("selected_machine_id")) is not int:
-        blockers.append("critical_lane_gpu_machine_invalid")
-    if (
-        type(row.get("selected_gpu_ram_mb")) is not int
-        or int(row.get("selected_gpu_ram_mb") or 0) < 48000
-    ):
-        blockers.append("critical_lane_gpu_ram_invalid")
-    blockers.extend(_validate_gpu_source_bundle(row, evidence_dir=evidence_dir))
     return blockers
 
 
@@ -870,7 +553,6 @@ def _validate_lane_payload(
     lane_id: str,
     row: Mapping[str, Any],
     *,
-    expected_gpu_image_uri: str | None,
     evidence_dir: Path,
     repository_sha: str,
     now: datetime,
@@ -913,14 +595,6 @@ def _validate_lane_payload(
                 repository_sha=repository_sha,
             )
         )
-    elif lane_id == "gpu_provider_canary":
-        blockers.extend(
-            _validate_gpu_canary(
-                row,
-                expected_image_uri=expected_gpu_image_uri,
-                evidence_dir=evidence_dir,
-            )
-        )
     elif lane_id == "pubsub_emulator_integration":
         blockers.extend(
             _validate_pubsub(
@@ -947,7 +621,6 @@ def evaluate_scope(
     scope: str,
     evidence_dir: Path,
     repository_sha: str,
-    expected_gpu_image_uri: str | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     blockers = validate_policy(root=root, policy=policy)
@@ -967,14 +640,6 @@ def evaluate_scope(
         for lane_id, raw_lane in lanes.items()
         if scope in (_mapping(raw_lane).get("required_for_scopes") or [])
     ]
-    normalized_expected_gpu_image = (
-        expected_gpu_image_uri.strip() if expected_gpu_image_uri else None
-    )
-    if "gpu_provider_canary" in required and (
-        normalized_expected_gpu_image is None
-        or IMAGE_URI_PATTERN.fullmatch(normalized_expected_gpu_image) is None
-    ):
-        blockers.append("critical_lane_expected_gpu_image_invalid")
     evidence_rows: list[dict[str, Any]] = []
     for lane_id in required:
         path = evidence_dir / f"{lane_id}.json"
@@ -1013,7 +678,6 @@ def evaluate_scope(
             _validate_lane_payload(
                 lane_id,
                 row,
-                expected_gpu_image_uri=normalized_expected_gpu_image,
                 evidence_dir=evidence_dir,
                 repository_sha=repository_sha,
                 now=evaluation_time,
@@ -1025,7 +689,6 @@ def evaluate_scope(
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "scope": scope,
         "repository_sha": repository_sha,
-        "expected_gpu_image_uri": normalized_expected_gpu_image,
         "status": "passed" if not blockers else "blocked",
         "required_lane_ids": sorted(required),
         "evidence": evidence_rows,
@@ -1046,10 +709,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--scope")
     parser.add_argument("--evidence-dir", type=Path)
     parser.add_argument("--repository-sha")
-    parser.add_argument(
-        "--expected-gpu-image-uri",
-        help="Required exact approved @sha256 image URI for SC3/PAID/LIVE evaluation.",
-    )
     parser.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
     try:
@@ -1085,7 +744,6 @@ def main(argv: list[str] | None = None) -> int:
             scope=scope,
             evidence_dir=args.evidence_dir.resolve(),
             repository_sha=repository_sha,
-            expected_gpu_image_uri=args.expected_gpu_image_uri,
         )
     if args.output is not None:
         args.output.parent.mkdir(parents=True, exist_ok=True)
