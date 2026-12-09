@@ -62,14 +62,35 @@ def test_a_lane_that_seals_where_its_evidence_is_would_pass(tmp_path: Path) -> N
     assert receipt["paid_resource_allocated"] is False
 
 
-def test_the_nested_attempt_lane_is_rehearsed_where_it_actually_writes(
-    tmp_path: Path,
-) -> None:
-    """SimReady numbers its attempts; the rehearsal has to follow it there."""
+def _lane_module(tmp_path: Path, monkeypatch, *, provider_run_parent: str) -> str:
+    """A lane module whose only layout fact is where it puts its provider run.
 
+    The rehearsal reads the lane's own source for that fact. A synthetic lane
+    keeps these tests on the reader rather than on whichever paid lane happens
+    to lay itself out that way today.
+    """
+
+    lanes = tmp_path / "lanes"
+    lanes.mkdir(exist_ok=True)
+    module = f"rehearsal_{provider_run_parent}_lane_vast.py"
+    (lanes / module).write_text(
+        "from blueprint_pipeline.task_evaluation_artifact_manifest import PROVIDER_RUN_DIRNAME\n"
+        f"provider_run = {provider_run_parent} / PROVIDER_RUN_DIRNAME\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(rehearsal, "SOURCE_ROOT", lanes)
+    return module
+
+
+def test_the_nested_attempt_lane_is_rehearsed_where_it_actually_writes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A lane that numbers its attempts; the rehearsal has to follow it there."""
+
+    lane = _lane_module(tmp_path, monkeypatch, provider_run_parent="attempt_root")
     receipt = rehearsal.rehearse_lane_terminal_contract(
         profile_path=_profile(tmp_path),
-        lane_module="public_scene_simready_isaac_vast.py",
+        lane_module=lane,
     )
 
     assert receipt["seals_under_nested_attempt"] is True
@@ -77,13 +98,14 @@ def test_the_nested_attempt_lane_is_rehearsed_where_it_actually_writes(
 
 
 def test_a_root_alias_and_shared_provider_run_constant_are_not_nested(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch
 ) -> None:
-    """Semantic teacher seals directly under its normalized job-dir root."""
+    """A lane that seals directly under its normalized job-dir root."""
 
+    lane = _lane_module(tmp_path, monkeypatch, provider_run_parent="root")
     receipt = rehearsal.rehearse_lane_terminal_contract(
         profile_path=_profile(tmp_path),
-        lane_module="semantic_teacher_image_edit_vast.py",
+        lane_module=lane,
     )
 
     assert receipt["seals_under_nested_attempt"] is False
@@ -101,6 +123,7 @@ def test_the_rehearsal_reproduces_the_defect_that_cost_a_gpu_run(
     same artifacts the live launch named after the money was spent.
     """
 
+    lane = _lane_module(tmp_path, monkeypatch, provider_run_parent="attempt_root")
     # Force the layout question to answer the way the broken lane behaved: the
     # evidence goes under a numbered attempt, the sealer is pointed at the job.
     monkeypatch.setattr(
@@ -115,7 +138,7 @@ def test_the_rehearsal_reproduces_the_defect_that_cost_a_gpu_run(
 
     receipt = rehearsal.rehearse_lane_terminal_contract(
         profile_path=_profile(tmp_path),
-        lane_module="public_scene_simready_isaac_vast.py",
+        lane_module=lane,
     )
 
     assert receipt["status"] == "would_block"

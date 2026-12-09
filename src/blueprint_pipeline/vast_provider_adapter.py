@@ -205,7 +205,7 @@ NATIVE_G1_REMOVED_BUNDLE_KINDS = frozenset({
 # Retired lanes whose launch wrapper and guards are gone. Launch refuses the kind
 # before any provider step; stored bundles, outputs and receipts of the kind stay
 # readable, so it stays in VAST_PROVIDER_BUNDLE_KINDS and the reader kind sets.
-RETIRED_LAUNCH_BUNDLE_KINDS = frozenset({"adp_joint_agent"})
+RETIRED_LAUNCH_BUNDLE_KINDS = frozenset({"adp_joint_agent", "adp_simready_isaac"})
 VAST_RUNTIME_DISCOVERY_SCHEMA_VERSION = "vast_runtime_discovery.v1"
 VAST_PROVIDER_PLAN_SCHEMA_VERSION = "vast_provider_plan.v1"
 VAST_OFFER_SELECTION_SCHEMA_VERSION = "vast_offer_selection_manifest.v1"

@@ -10857,3 +10857,45 @@ def test_retired_joint_agent_kind_stays_readable_in_stored_record_readers() -> N
     assert "adp_joint_agent" in vpa.VAST_PROVIDER_BUNDLE_KINDS
     assert "adp_joint_agent" in vpa.RETIRED_LAUNCH_BUNDLE_KINDS
     assert "adp_joint_agent_result.json" in RUNTIME_RESULT_FILENAMES
+
+
+@pytest.mark.parametrize("mode", ["dry-run", "template-discovery", "live-startup-probe"])
+def test_retired_simready_isaac_kind_is_refused_before_any_provider_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    # The exact SimReady Isaac lane's launch wrapper, attempt-authority issuer
+    # and profile builder are gone; a stored bundle of that kind must not start
+    # a paid machine through the adapter.
+    monkeypatch.delenv(vpa.VAST_API_GATE_ENV, raising=False)
+    monkeypatch.delenv(vpa.VAST_INSTANCE_LAUNCH_GATE_ENV, raising=False)
+
+    def no_network(*_args, **_kwargs):
+        raise AssertionError("provider network call attempted")
+
+    monkeypatch.setattr(vpa.urllib.request, "urlopen", no_network)
+    hook_calls: list[str] = []
+    job_dir = tmp_path / "job"
+
+    with pytest.raises(ValueError, match="provider_bundle_kind_retired:adp_simready_isaac"):
+        vpa.run_vast_provider_adapter(
+            job_dir=job_dir,
+            mode=mode,
+            allow_vast_api_call=True,
+            allow_instance_launch=True,
+            enable_blueprint_bundle=True,
+            enable_isaac_smoke=True,
+            provider_bundle_kind="adp_simready_isaac",
+            pre_provider_mutation_hook=lambda: hook_calls.append("hook") or {},
+        )
+
+    assert hook_calls == []
+    assert not job_dir.exists()
+
+
+def test_retired_simready_isaac_kind_stays_readable_in_stored_record_readers() -> None:
+    from blueprint_pipeline.same_goal_spend_reconciliation import SUPPORTED_LANES
+
+    assert "adp_simready_isaac" in vpa.VAST_PROVIDER_BUNDLE_KINDS
+    assert "adp_simready_isaac" in vpa.RETIRED_LAUNCH_BUNDLE_KINDS
+    # Stored SimReady terminal results still reconcile against billing.
+    assert "simready_isaac" in SUPPORTED_LANES
