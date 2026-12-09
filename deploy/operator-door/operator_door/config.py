@@ -65,6 +65,8 @@ class DoorConfig:
     owner_census_decisions_enabled: int = 0
     experiment_creation_enabled: bool = False
     experiment_retirement_enabled: bool = False
+    # Read by nothing since the historical-generation command was removed (owner, 2026-12-09); kept so
+    # an older door.json that sets it still loads (an unknown key refuses the whole configuration).
     historical_generation_actions_enabled: bool = False
     experiment_gc_environment_file: str = "/etc/blueprint/pipeline-control-plane.env"
     needed_checkpoint_cache_creation_enabled: bool = False

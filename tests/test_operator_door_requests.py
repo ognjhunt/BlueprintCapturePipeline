@@ -694,6 +694,14 @@ def test_the_owner_success_confirmation_kind_is_gone():
                           "apply_ack": "", "ack": "confirm-owner-success-contract"})
 
 
+def test_the_removed_historical_generation_command_is_refused_like_an_unknown_kind():
+    """The historical-generation command was removed (owner, 2026-12-09); the door never admitted it."""
+    from operator_door.requests import RequestRefused, validate_request
+    for kind in ("historical-generation-action", "blueprint-historical-generation-action", "no-such-kind"):
+        with pytest.raises(RequestRefused, match=r"\Akind_unknown\Z"):
+            validate_request({"kind": kind, "action_id": "a" * 32})
+
+
 def test_a_retired_kinds_written_requests_stay_readable(config: DoorConfig) -> None:
     """Retiring a kind keeps the outcomes its requests already wrote listable and showable."""
     request_id = "20261103T150000Z-confirm-owner-success-contract-0000abcd"
