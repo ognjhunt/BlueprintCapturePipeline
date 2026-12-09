@@ -1,7 +1,7 @@
 """Beta-launch blockers PIPE-01, PIPE-03, PIPE-04.
 
-Privacy/rights fail-open gates in the capture pipeline. See
-docs/beta-launch-audit-2026-07-03/blueprint-capture-pipeline/SPECS.md.
+Privacy/rights fail-open gates in the capture pipeline, from the 2026-07-03
+beta-launch audit (kept in git history).
 
 PIPE-01 — raw un-redacted walkthrough must not reach a buyer-facing "launchable"
           artifact; runtime status must fail closed on privacy/rights not cleared,

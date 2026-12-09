@@ -72,12 +72,8 @@ workspace/
 tmp/
 live_pipeline_setup_manifest.json
 
-# Operational city-launch evidence is security-sensitive, mutable, and expires.
-# Store it under BLUEPRINT_CITY_LAUNCH_OUTPUT_ROOT (outside the checkout).
+# Local operational output stays outside the checkout.
 /ops/*
-!/ops/city-launch-runs/
-/ops/city-launch-runs/*
-!/ops/city-launch-runs/README.md
 
 # Terraform local provider/cache data
 .terraform/
