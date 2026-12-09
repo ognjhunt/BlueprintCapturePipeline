@@ -172,8 +172,7 @@ def _registered_roots():
 
 def is_registered_checkpoint_path(path):
     """Refuse alias spellings of a registered G1 checkpoint folder as an ordinary input."""
-    from .control_plane_lane_experiment_consumer import _canonical_reader_path
-    from .control_plane_lane_owner_target_versions import OwnerTargetVersionError
+    from .control_plane_lane_owner_target_versions import OwnerTargetVersionError, _canonical_reader_path
     try:
         value = _canonical_reader_path(Path(path))
     except OwnerTargetVersionError:

@@ -20,8 +20,10 @@ from . import control_plane_lane_scratch as scratch
 from . import control_plane_lane_scratch_decisions as retained
 from .control_plane_lane_experiment_authority import _current, _read
 from .control_plane_lane_experiment_publication import _BirthFiles
-from .control_plane_lane_owner_target_versions import OwnerTargetVersionError, _epoch, _require, _valid_digest
-from .control_plane_reference_budget import ReferenceCollectionBudget, ReferenceCollectionBudgetError
+from .control_plane_lane_owner_target_versions import (
+    OwnerTargetVersionError, _canonical_reader_path, _epoch, _require, _valid_digest,
+)
+from .control_plane_reference_budget import ReferenceCollectionBudget
 from .control_plane_scratch_lifetime import LANE_ROOTS, LeasedScratchUse
 from .decision_evidence_contracts import canonical_digest
 
@@ -37,41 +39,6 @@ def _blueprint_gid():
         return grp.getgrnam("blueprint").gr_gid
     except KeyError:
         raise OwnerTargetVersionError("experiment_account_missing") from None
-
-
-def _canonical_reader_path(value, *, _budget=None):
-    """Reject unsafe spellings before payload access, without resolving a link.
-
-    Named no-follow metadata is finite pre-call evidence, never permission or
-    an atomic fence against another thread changing pathname components.
-    """
-    budget = _budget if _budget is not None else ReferenceCollectionBudget(values_limit=10000)
-    try:
-        budget.tick()
-        _require(isinstance(value, Path) and len(value.parts) <= 64 and '..' not in value.parts,
-                 'experiment_consumer_path_unsafe')
-        text = str(value)
-        _require(len(text) <= 4096 and len(text.encode('utf-8')) <= 4096,
-                 'experiment_consumer_path_unsafe')
-        budget.charge('raw_bytes', len(text.encode('utf-8')))
-        absolute = value if value.is_absolute() else Path.cwd() / value
-        _require(len(absolute.parts) <= 64, 'experiment_consumer_path_unsafe')
-        parent = Path(absolute.anchor)
-        for component in absolute.parts[1:]:
-            budget.charge('values')
-            parent = parent / component
-            try:
-                info = os.stat(parent, follow_symlinks=False)
-            except FileNotFoundError:
-                break
-            _require(not stat.S_ISLNK(info.st_mode), 'experiment_consumer_path_unsafe')
-        budget.tick()
-        return absolute
-    except (OSError, ReferenceCollectionBudgetError):
-        raise OwnerTargetVersionError('experiment_consumer_path_unsafe') from None
-    finally:
-        if _budget is None:
-            budget.close()
 
 
 def registered_target(output, roots, *, _budget=None):
