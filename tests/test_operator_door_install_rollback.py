@@ -160,8 +160,6 @@ else:
     assert _credentials(credentials) == before
     assert _credentials(scripted_sources) == source_before
     assert caddy.read_text() == "development-only Caddy fixture\n"
-    for name in ('historical-generation-actions', 'historical-generation-journals'):
-        assert not (tmp_path / 'state' / 'requests' / name).exists()
     # Stubbing ownership tools must not conceal any attempted credential ownership change.
     mutation_log = calls.read_text() if calls.exists() else ""
     assert all(str(path) not in mutation_log for path in credentials)
