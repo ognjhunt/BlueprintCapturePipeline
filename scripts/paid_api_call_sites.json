@@ -223,12 +223,6 @@
       "via": "src/blueprint_pipeline/meta_sam31.py::require_paid_resource_admission_grant",
       "admission": "src/blueprint_pipeline/meta_sam31.py::reserve_website_sam_spend"
     },
-    "src/blueprint_pipeline/nvidia_nim_model_preflight.py::<module>::nvidia_nim_api_url": {
-      "provider": "nvidia_nim",
-      "class": "not_automatic",
-      "entry_point": "src/blueprint_pipeline/nvidia_nim_model_preflight.py::main",
-      "reason": "no automatic entry point (systemd unit, Cloud Run job, Cloud Function) reaches it on the static call graph; operator CLI and the ADP joint-agent lane's operator preflight"
-    },
     "src/blueprint_pipeline/openai_credential_preflight.py::<module>::openai_api_url": {
       "provider": "openai",
       "class": "not_paid",
