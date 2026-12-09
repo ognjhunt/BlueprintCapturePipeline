@@ -36,7 +36,6 @@ from blueprint_pipeline.task_evaluation_launch_preparation_worker import (
     process_launch_preparation_queue,
 )
 from blueprint_pipeline.task_evaluation_configured_controls_autostart import (
-    TaskEvaluationConfiguredControlsAutostartError,
     configured_controls_autostart_registry_name,
     materialize_configured_controls_autostart_intent,
 )
@@ -914,9 +913,6 @@ def test_activation_builds_robot_neutral_scene_configuration_context(
         standing_authorization_dir=tmp_path / "authorizations",
         service_account=SERVICE_ACCOUNT,
         service_group=SERVICE_ACCOUNT,
-        configured_controls_autostart_intent_root=(
-            _configured_controls_intent_root(tmp_path, preparation)
-        ),
     )
 
     assert context["lane"] == "task_evaluation_scene_configuration"
@@ -980,9 +976,6 @@ def test_activation_builds_robot_neutral_scene_configuration_context(
         standing_authorization_dir=tmp_path / "authorizations",
         service_account=SERVICE_ACCOUNT,
         service_group=SERVICE_ACCOUNT,
-        configured_controls_autostart_intent_root=(
-            _configured_controls_intent_root(tmp_path, preparation)
-        ),
     )
     assert provider_context["reference_bindings"][
         "raw_interiorgs_bytes_authorized_for_provider"
@@ -1049,9 +1042,6 @@ def test_scene_configuration_context_binds_the_manifest_without_hashing_the_tool
             standing_authorization_dir=tmp_path / "authorizations",
             service_account=SERVICE_ACCOUNT,
             service_group=SERVICE_ACCOUNT,
-            configured_controls_autostart_intent_root=(
-                _configured_controls_intent_root(tmp_path, preparation)
-            ),
         )
     finally:
         producers._sha256 = original_sha256
@@ -1738,10 +1728,8 @@ def test_worker_blocks_wrong_window_before_preparer(tmp_path) -> None:
     ]
 
 
-def _scene_configuration_context(
-    tmp_path: Path, *, intent_root: Path
-) -> dict[str, object]:
-    """Build one scene-configuration activation context against an intent root."""
+def _scene_configuration_context(tmp_path: Path) -> dict[str, object]:
+    """Build one scene-configuration activation context."""
 
     preparation = test_configuration_request()
     activation = activation_request(lane="task_evaluation_scene_configuration")
@@ -1782,70 +1770,89 @@ def _scene_configuration_context(
         standing_authorization_dir=tmp_path / "authorizations",
         service_account=SERVICE_ACCOUNT,
         service_group=SERVICE_ACCOUNT,
-        configured_controls_autostart_intent_root=intent_root,
     )
 
 
-def test_first_configuration_is_admitted_before_any_controls_continuation(
+def test_scene_configuration_binds_no_controls_intent_even_when_one_is_registered(
     tmp_path: Path,
 ) -> None:
-    """A scene with no authorized continuation may still be configured.
+    """Money proof: a matching registry intent is no longer bound (owner, 2026-12-09).
 
-    The continuation binds a trajectory plan authored against a published
-    configured revision, so demanding it first is an ordering no scene's first
-    run can satisfy.
+    Binding the intent is what made the paid-lane preparation run the autostart
+    step. With a valid, matching intent in the registry the context still names
+    none, and the lane plan built from that context has no autostart step and
+    passes no intent to the profile.
     """
 
-    empty_root = tmp_path / "intents"
-    empty_root.mkdir()
-
-    context = _scene_configuration_context(tmp_path, intent_root=empty_root)
-
-    assert context["lane"] == "task_evaluation_scene_configuration"
-    assert (
-        context["operations"]["configured_controls_autostart_intent_source"] == ""
-    )
-    assert (
-        context["operations"]["configured_controls_autostart_intent_artifacts"]
-        == ""
-    )
-
-
-def test_provisioned_continuation_is_still_bound_exactly(tmp_path: Path) -> None:
-    """A provisioned intent is bound, so absence is the only relaxed case."""
+    from scripts import prepare_paid_lane_launch as lane
 
     preparation = test_configuration_request()
-    root = _configured_controls_intent_root(tmp_path, preparation)
+    registry = _configured_controls_intent_root(tmp_path, preparation)
+    assert any(registry.glob("*.json"))
 
-    context = _scene_configuration_context(tmp_path, intent_root=root)
+    context = _scene_configuration_context(tmp_path)
 
-    source = context["operations"]["configured_controls_autostart_intent_source"]
-    assert source != ""
-    assert Path(source).is_file()
-    assert context["operations"][
-        "configured_controls_autostart_intent_artifacts"
-    ].endswith("task_evaluation_configured_controls_autostart_intent.v1.json")
+    operations = context["operations"]
+    assert operations["configured_controls_autostart_intent_source"] == ""
+    assert operations["configured_controls_autostart_intent_artifacts"] == ""
+    assert str(registry) not in json.dumps(context)
+    steps = lane.LANES["task_evaluation_scene_configuration"]
+    assert "configured_controls_autostart_intent" not in [step.step_id for step in steps]
+    assert not [
+        step for step in steps
+        if any("autostart" in part for part in (*step.argv, *(flag for pair in step.repeated_argv for flag in pair)))
+    ]
+    assert "task_evaluation_configured_controls_autostart" not in Path(worker.__file__).read_text(encoding="utf-8")
 
 
-def test_present_but_foreign_continuation_still_refuses(tmp_path: Path) -> None:
-    """Only an absent intent is admitted; a malformed one stays fail-closed."""
+@pytest.mark.parametrize("intent_root", ["unset", "missing", "with_files"])
+def test_worker_starts_and_runs_whatever_the_retired_intent_root_variable_says(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, intent_root: str
+) -> None:
+    """Installed units still set the retired variable; the worker ignores it."""
 
-    preparation = test_configuration_request()
-    root = _configured_controls_intent_root(tmp_path, preparation)
-    registry = root / configured_controls_autostart_registry_name(
-        team_namespace=str(preparation["team_namespace"]),
-        scene_id=str(preparation["scene"]["identity"]["id"]),
-        task_id=str(preparation["task"]["identity"]["id"]),
-    )
-    registry.chmod(0o640)
-    registry.write_text('{"schema_version":"not-an-intent"}\n', encoding="utf-8")
+    variable = "BLUEPRINT_TASK_EVALUATION_CONFIGURED_CONTROLS_AUTOSTART_INTENT_ROOT"
+    if intent_root == "unset":
+        monkeypatch.delenv(variable, raising=False)
+    elif intent_root == "missing":
+        monkeypatch.setenv(variable, str(tmp_path / "absent-intents"))
+    else:
+        registry = _configured_controls_intent_root(tmp_path, test_configuration_request())
+        (registry / ("adoption-" + "2" * 64 + ".json")).write_text("{}\n", encoding="utf-8")
+        monkeypatch.setenv(variable, str(registry))
+    roots = {name: tmp_path / name for name in (
+        "queue", "preparations", "inputs", "episodes", "episode-outputs", "constructions",
+        "toolchain", "policy-dispatch", "activations", "profiles", "authorizations")}
+    for name, path in roots.items():
+        path.mkdir()
+    calls: list[dict[str, object]] = []
+    real = worker.process_launch_activation_queue
 
-    with pytest.raises(
-        (
-            worker.TaskEvaluationLaunchActivationWorkerError,
-            TaskEvaluationConfiguredControlsAutostartError,
-        )
-    ) as excinfo:
-        _scene_configuration_context(tmp_path, intent_root=root)
+    def spy(**kwargs):
+        calls.append(kwargs)
+        return real(**kwargs)
 
-    assert "configured_controls_autostart_intent_invalid" in str(excinfo.value)
+    monkeypatch.setattr(worker, "process_launch_activation_queue", spy)
+    monkeypatch.setattr(worker, "running_worker_source_commit", lambda: "a" * 40)
+    code = worker.main([
+        "--queue-root", str(roots["queue"]),
+        "--preparation-queue-root", str(roots["preparations"]),
+        "--preparation-input-root", str(roots["inputs"]),
+        "--episode-compilation-queue-root", str(roots["episodes"]),
+        "--episode-compilation-output-root", str(roots["episode-outputs"]),
+        "--scene-construction-queue-root", str(roots["constructions"]),
+        "--scene-configuration-toolchain-root", str(roots["toolchain"]),
+        "--policy-canary-dispatch-queue-root", str(roots["policy-dispatch"]),
+        "--activation-root", str(roots["activations"]),
+        "--allowed-uri-prefixes-json", json.dumps(["s3://blueprint-production-inputs/"]),
+        "--repository-root", str(tmp_path),
+        "--destination-prefix", "s3://blueprint-production-inputs/activated",
+        "--release-window-prefix", "s3://blueprint-production-inputs/coordinator-release-windows/",
+        "--profile-dir", str(roots["profiles"]),
+        "--webapp-catalog", str(tmp_path / "catalog.json"),
+        "--standing-authorization-dir", str(roots["authorizations"]),
+    ])
+
+    assert code == 0
+    assert len(calls) == 1
+    assert not [name for name in calls[0] if "configured_controls" in name]

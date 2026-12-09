@@ -1,14 +1,9 @@
-"""A scene reaches its first configuration before controls can continue it.
+"""A scene configuration is admitted with no configured-controls intent.
 
-The configured-controls continuation binds a trajectory plan, and that plan is
-only authored against a published configured revision.  Requiring the
-continuation intent *before* admitting the configuration is therefore an
-ordering the first run of any scene can never satisfy.
-
-Admitting a configuration without one is not fail-open: the progression worker
-skips every profile that carries no continuation intent, so controls still
-cannot start until one is authorized.  An intent that is present but malformed
-or bound elsewhere stays a refusal.
+Configured-controls intents are no longer bound or staged (retired with control
+search, owner 2026-12-09): the scene-configuration lane has no intent step and
+the profile step names none. The lane's conditional-step mechanism stays, and
+its validator still refuses a genuinely incomplete context.
 """
 
 from __future__ import annotations
@@ -47,41 +42,37 @@ def _scene_configuration_step(lane_module: Any, step_id: str) -> Any:
     raise AssertionError(f"scene configuration lane has no {step_id} step")
 
 
-def test_intent_step_declares_the_context_it_exists_to_consume(
+def _conditional_step(lane_module: Any) -> Any:
+    """A step that runs only when its context input is supplied."""
+
+    return lane_module.LaneStep(
+        step_id="optional_input",
+        argv=("{python}", "-m", "fixture", "--input", "{optional_input_source}"),
+        produces="{set_root}/optional_input.json",
+        requires_context=("optional_input_source",),
+    )
+
+
+def test_scene_configuration_lane_has_no_controls_intent_step(lane_module: Any) -> None:
+    """Configured-controls intents are no longer staged (owner, 2026-12-09)."""
+
+    steps = lane_module.LANES["task_evaluation_scene_configuration"]
+
+    assert "configured_controls_autostart_intent" not in [step.step_id for step in steps]
+    assert all(step.requires_context == () for step in steps)
+
+
+def test_step_is_skipped_when_its_context_input_is_absent(
     lane_module: Any,
 ) -> None:
-    """The continuation step is conditional on a provisioned intent."""
+    """An empty conditional context removes the step from the lane run."""
 
-    step = _scene_configuration_step(
-        lane_module, "configured_controls_autostart_intent"
-    )
-
-    assert step.requires_context == (
-        "configured_controls_autostart_intent_source",
-    )
-
-
-def test_step_is_skipped_when_no_continuation_is_provisioned(
-    lane_module: Any,
-) -> None:
-    """An empty continuation context removes the step from the lane run."""
-
-    step = _scene_configuration_step(
-        lane_module, "configured_controls_autostart_intent"
-    )
+    step = _conditional_step(lane_module)
 
     assert lane_module.step_is_active(step, {}) is False
+    assert lane_module.step_is_active(step, {"optional_input_source": ""}) is False
     assert (
-        lane_module.step_is_active(
-            step, {"configured_controls_autostart_intent_source": ""}
-        )
-        is False
-    )
-    assert (
-        lane_module.step_is_active(
-            step,
-            {"configured_controls_autostart_intent_source": "/etc/blueprint/i.json"},
-        )
+        lane_module.step_is_active(step, {"optional_input_source": "/fixture/i.json"})
         is True
     )
 
@@ -95,23 +86,15 @@ def test_unconditional_steps_stay_unconditional(lane_module: Any) -> None:
     assert lane_module.step_is_active(step, {}) is True
 
 
-def test_profile_binds_the_continuation_only_when_one_exists(
+def test_profile_step_passes_no_controls_intent(
     lane_module: Any,
 ) -> None:
-    """The profile omits the flag rather than naming an unwritten path.
-
-    Passing ``--configured-controls-autostart-intent`` with a path the skipped
-    step never produced would make the profile builder fail on a file that was
-    correctly never created.
-    """
+    """The profile step names no configured-controls intent, and empty optional values add no argv."""
 
     step = _scene_configuration_step(lane_module, "live_profile")
 
     assert "--configured-controls-autostart-intent" not in step.argv
-    assert (
-        "--configured-controls-autostart-intent",
-        "configured_controls_autostart_intent_artifacts",
-    ) in step.repeated_argv
+    assert not [flag for flag, _key in step.repeated_argv if "autostart" in flag]
     assert lane_module._repeated_values("") == ()
     assert lane_module._repeated_values(None) == ()
     assert lane_module._repeated_values("/etc/blueprint/i.json") == (
@@ -159,34 +142,3 @@ def test_validator_still_refuses_a_genuinely_incomplete_context(
         )
 
     assert "paid_lane_context_incomplete" in str(excinfo.value)
-
-
-def test_activation_names_the_artifact_the_lane_actually_writes(
-    lane_module: Any, tmp_path: Path
-) -> None:
-    """The context value and the step's output must stay the same file.
-
-    The profile now learns the intent path from the activation context instead
-    of the lane's own argv, so nothing inside the lane would notice if the two
-    drifted apart -- the flag would simply point at a file no step wrote.
-    """
-
-    from blueprint_pipeline import task_evaluation_launch_activation_worker
-
-    step = _scene_configuration_step(
-        lane_module, "configured_controls_autostart_intent"
-    )
-    activation_root = tmp_path / "activation"
-    rendered = step.produces.format(set_root=str(activation_root / "launch-set"))
-
-    source = Path(
-        task_evaluation_launch_activation_worker.__file__
-    ).read_text(encoding="utf-8")
-    assert (
-        "task_evaluation_configured_controls_autostart_intent.v1.json" in source
-    )
-    assert rendered == str(
-        activation_root
-        / "launch-set"
-        / "task_evaluation_configured_controls_autostart_intent.v1.json"
-    )
