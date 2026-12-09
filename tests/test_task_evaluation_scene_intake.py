@@ -290,3 +290,22 @@ def test_invalid_or_expanded_authority_rejected(tmp_path, field, value):
     payload["execution"][field] = value
     with pytest.raises(SceneIntakeError):
         stage(tmp_path, payload)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("evaluation_source", {"evaluation_run_id": "eval-1", "source_launch_id": "delivered-scene",
+                           "source_profile_digest": "sha256:" + "a" * 64,
+                           "configured_scene_revision_digest": "sha256:" + "b" * 64}),
+    ("robot_binding_id", "selected-arm"),
+    ("robot_binding_digest", "sha256:" + "9" * 64),
+])
+def test_configured_controls_request_is_refused_before_anything_is_written(tmp_path, field, value):
+    """Retired with control search (owner, 2026-12-09): no folder, no intent, no lock file."""
+    refused = request()
+    refused["task"][field] = value
+    root = tmp_path / "intents"
+    with pytest.raises(SceneIntakeError, match="^scene_intake_configured_controls_retired_2026_12_09$"):
+        stage(root, refused)
+    assert not root.exists()
+    # A request without the field still passes intake.
+    assert stage(root)["status"] == "accepted"

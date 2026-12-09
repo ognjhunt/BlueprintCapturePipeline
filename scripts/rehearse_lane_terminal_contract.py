@@ -239,7 +239,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--lane-module",
         required=True,
-        help="The lane's module filename, e.g. public_scene_simready_isaac_vast.py",
+        help="The lane's module filename, e.g. adp_content_agents_vast.py",
     )
     parser.add_argument("--lane", help="Lane name recorded in the artifact manifest.")
     parser.add_argument("--receipt-out")

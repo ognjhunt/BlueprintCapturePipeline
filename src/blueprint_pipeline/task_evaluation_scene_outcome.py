@@ -168,6 +168,8 @@ BLOCKER_REASONS: dict[str, str] = {
     "completed_3d_scene_result_required": "source_kind_unsupported",
     "metric_workcell_capture_and_object_geometry_required": "source_kind_unsupported",
     "scene_policy_checkpoint_capability_unavailable": "policy_capability_unavailable",
+    # Scene progression's refusal of a stored configured-controls intent (retired, owner, 2026-12-09).
+    "configured_controls_retired_2026_12_09": "policy_capability_unavailable",
     "website_task_family_unknown": "task_family_unsupported",
 }
 

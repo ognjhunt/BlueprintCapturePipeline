@@ -15,6 +15,7 @@ from blueprint_pipeline import task_evaluation_team_run_controller as controller
 from tests.test_task_evaluation_controls_autoprovision import setup, COMMIT
 from tests.test_task_evaluation_scene_intake import request
 from tests.test_robot_free_probe_gate import scored_probe_receipt
+from tests.stored_scene_intent_fixture import stage_stored_intent
 
 
 def _put(path, value):
@@ -58,7 +59,7 @@ def _case(tmp_path, monkeypatch):
         value['task']['evaluation_source'] = {'evaluation_run_id':run_id,'source_launch_id':run.name,
             'source_profile_digest':profile['profile_digest'],
             'configured_scene_revision_digest':terminal['configured_scene_revision_digest']}
-        return intake.stage_scene_intent(value=value, queue_root=root, authenticated_client='webapp',
+        return stage_stored_intent(value=value, queue_root=root, authenticated_client='webapp',
             trusted_clients={'webapp'}, now=args['now'])
     return args, config, original_path, selected
 

@@ -744,6 +744,9 @@ def owner_authority_blocker(config_path: str | Path, *, scene_intent_digest: str
 
 
 def main() -> int:
+    # Retired with control search (owner, 2026-12-09): it reserves controls rows and installs intents.
+    from .task_evaluation_scene_intent_contracts import CONFIGURED_CONTROLS_RETIRED_BLOCKER
+    raise SystemExit(CONFIGURED_CONTROLS_RETIRED_BLOCKER)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default=os.getenv(CONFIG_ENV), required=not os.getenv(CONFIG_ENV))
     parser.add_argument("--expected-production-commit", required=True)

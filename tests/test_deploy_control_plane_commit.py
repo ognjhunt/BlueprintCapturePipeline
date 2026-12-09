@@ -1224,6 +1224,32 @@ def test_conflicting_controls_intent_refuses_before_any_host_action(tmp_path, mo
         )
 
 
+def test_configured_controls_intent_staging_is_refused_before_any_step(tmp_path, monkeypatch, capsys):
+    """Retired with control search (owner, 2026-12-09); the staging code stays until a later change."""
+    monkeypatch.setattr(deploy.subprocess, "run", lambda *_args, **_kwargs: pytest.fail("host action"))
+    monkeypatch.setattr(deploy, "_validate_retired_trigger_units", lambda: pytest.fail("deploy step"))
+    with pytest.raises(deploy.ControlPlaneDeployError,
+                       match="^deploy_configured_controls_autostart_intent_retired_2026_12_09$"):
+        deploy.deploy_control_plane_commit(
+            source_repo=tmp_path, source_commit="a" * 40,
+            release_root=tmp_path / "releases", state_root=tmp_path / "state",
+            active_link=tmp_path / "active",
+            configured_controls_autostart_intent_sources=(str(tmp_path / "intent.json"),),
+        )
+    monkeypatch.setattr(deploy, "trusted_deploy_source", lambda path: pytest.fail("source check"))
+    monkeypatch.setattr(deploy, "deploy_control_plane_commit", lambda **kwargs: pytest.fail("deploy ran"))
+    with pytest.raises(SystemExit) as refused:
+        deploy.main([
+            "--source-repo", str(tmp_path), "--source-commit", "a" * 40,
+            "--release-root", str(tmp_path / "releases"), "--state-root", str(tmp_path / "state"),
+            "--active-link", str(tmp_path / "active"),
+            "--configured-controls-autostart-intent", str(tmp_path / "intent.json"),
+        ])
+    assert refused.value.code == 2
+    assert "deploy_configured_controls_autostart_intent_retired_2026_12_09" in capsys.readouterr().err
+    assert not (tmp_path / "releases").exists() and not (tmp_path / "state").exists()
+
+
 def test_cli_forwards_explicit_controls_state_preservation(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(deploy, "trusted_deploy_source", lambda path: True)

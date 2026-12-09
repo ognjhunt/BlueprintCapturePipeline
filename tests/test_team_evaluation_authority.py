@@ -8,6 +8,7 @@ from blueprint_pipeline import task_evaluation_scene_intake as intake
 from blueprint_pipeline import task_evaluation_scene_policy_binding as policy
 from blueprint_pipeline import task_evaluation_team_run_authority as authority
 from tests.test_task_evaluation_scene_intake import request
+from tests.stored_scene_intent_fixture import stage_stored_intent
 
 
 def _case(tmp_path, monkeypatch):
@@ -38,7 +39,7 @@ def _evaluation(root, source, profile, now, run_id='eval-one', **changes):
                'configured_scene_revision_digest':'sha256:'+'a'*64}
     value['task']['evaluation_source'] = binding
     value.update(changes)
-    staged = intake.stage_scene_intent(value=value, queue_root=root, authenticated_client='webapp', trusted_clients={'webapp'}, now=now)
+    staged = stage_stored_intent(value=value, queue_root=root, authenticated_client='webapp', trusted_clients={'webapp'}, now=now)
     return {**binding, 'scene_intent_digest':staged['intent_digest']}, staged
 
 
