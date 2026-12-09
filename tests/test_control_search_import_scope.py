@@ -54,6 +54,15 @@ def _run_time_imports(module: str) -> set[str]:
                 names.add(node.module)
             else:
                 names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            # The same modules named in full: ``from blueprint_pipeline.x import y``.
+            if node.module == "blueprint_pipeline":
+                names.update(alias.name for alias in node.names)
+            elif node.module.startswith("blueprint_pipeline."):
+                names.add(node.module.split(".", 1)[1])
+        elif isinstance(node, ast.Import):
+            names.update(alias.name.split(".", 1)[1] for alias in node.names
+                         if alias.name.startswith("blueprint_pipeline."))
     return {name for name in names if (PACKAGE / f"{name}.py").is_file()}
 
 
