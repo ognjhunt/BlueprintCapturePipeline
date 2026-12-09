@@ -149,6 +149,7 @@
     "tests/fixtures/arm_decision_proof_v1/manifests/third_scene_840920_task_a_simready_graph_asset_static_qualification.v1.json",
     "tests/fixtures/arm_decision_proof_v1/manifests/third_scene_840920_task_b_simready_graph_asset_receipt.v1.json",
     "tests/fixtures/arm_decision_proof_v1/manifests/third_scene_840920_task_b_simready_graph_asset_static_qualification.v1.json",
+    "tests/test_gaussian_suppression_render.py",
     "tests/test_host_resident_launch_inputs.py",
     "tests/test_issue_retained_scene_render_paid_attempt_authority.py",
     "tests/test_nurec_volume_codec.py",
