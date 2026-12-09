@@ -96,6 +96,19 @@ def test_readonly_admission_sees_deploy_and_all_slots_without_changing_records(t
     assert {p: p.read_bytes() for p in before} == before
 
 
+def test_the_lock_file_env_names_the_canonical_provider_semaphore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    canonical_lock = tmp_path / "provider-locks" / "vast_paid_launch.lock"
+    monkeypatch.setenv(vpa.VAST_LAUNCH_LOCK_FILE_ENV, str(canonical_lock))
+
+    assert vpa.vast_launch_lock_paths() == [
+        canonical_lock,
+        canonical_lock.with_name("vast_paid_launch.slot1.lock"),
+        canonical_lock.with_name("vast_paid_launch.slot2.lock"),
+    ]
+
+
 def test_the_env_override_cannot_widen_past_the_compiled_policy(monkeypatch) -> None:
     """A typo in a unit file must not authorize more concurrent spend."""
 

@@ -4,42 +4,20 @@ import json
 
 import pytest
 
-from blueprint_pipeline import native_task_arena_vast as native
 from scripts import gpu_spend_guard as guard
 
 
-# The retired runtime-preflight producer named its instances with this prefix; a retained
-# instance still carries it, so the guard's owner lookup is checked against it unchanged.
-RETIRED_RUNTIME_PREFLIGHT_PREFIX = "blueprint-task-evaluation-native-arena-preflight-"
+# The retired runtime-preflight and construction producers named their instances with these
+# prefixes; a retained instance still carries one, so the guard's owner lookup is checked against
+# each unchanged.
+RETIRED_PRODUCER_PREFIXES = {
+    "runtime_preflight": "blueprint-task-evaluation-native-arena-preflight-",
+    "construction_canary": "blueprint-task-evaluation-native-arena-construction-",
+}
 
 
-def prefix_from_producer(tmp_path, monkeypatch, lane="runtime_preflight"):
-    if lane == "runtime_preflight":
-        return RETIRED_RUNTIME_PREFLIGHT_PREFIX
-    observed = {}
-    monkeypatch.setattr(
-        native, "run_arena_native_control_vast", lambda **kwargs: observed.update(kwargs) or {}
-    )
-    native.run_native_task_arena_vast(
-        job_dir=tmp_path,
-        execute=False,
-        prepared_bundle={
-            "schema_version": "native_task_arena_provider_bundle.v1",
-            "execution_mode": lane,
-            "policy_candidate_id": None,
-            "candidate_policy_queried": False,
-            "expected_output_filename": ("native_task_arena_construction_result.v1.json"
-                                         if lane == "construction_canary"
-                                         else "native_task_arena_runtime_preflight.v1.json"),
-            "container_image": "test",
-        },
-        paid_resource_admission_grant=None,
-        hard_cap_usd=0.75,
-        hard_ttl_seconds=1800,
-        max_hourly_rate_usd=0.8,
-    )
-    assert observed["hard_cap_usd"] == 0.75 and observed["hard_ttl_seconds"] == 1800
-    return observed["instance_label_prefix"]
+def prefix_from_producer(lane="runtime_preflight"):
+    return RETIRED_PRODUCER_PREFIXES[lane]
 
 
 @pytest.mark.parametrize("lane", ["runtime_preflight", "construction_canary"])
@@ -50,7 +28,7 @@ def prefix_from_producer(tmp_path, monkeypatch, lane="runtime_preflight"):
 def test_retained_v28b_owner_lookup_preserves_orphan_rule(tmp_path, monkeypatch, fault, lane):
     # Retained V28b ID/deadline/prefix suffix and observed age at the reaper event.
     # Its live armed state is reconstructed offline; terminal records stay untouched.
-    prefix = prefix_from_producer(tmp_path, monkeypatch, lane) + "20260910t233211093709000-"
+    prefix = prefix_from_producer(lane) + "20260910t233211093709000-"
     if fault == "old_prefix":
         prefix = "blueprint-native-task-arena-preflight-20260910t233211093709000-"
     root = tmp_path / "allocator/attempts/attempt_001/independent_vast_watchdog"
@@ -108,8 +86,8 @@ def test_real_watchdog_subprocess_arms_is_owned_and_cancels_without_allocation(
     from pathlib import Path
     from blueprint_pipeline import vast_independent_watchdog_control as control
 
-    prefix = prefix_from_producer(tmp_path, monkeypatch, lane)
-    monkeypatch.setenv("PYTHONPATH", str(Path(native.__file__).resolve().parents[1]))
+    prefix = prefix_from_producer(lane)
+    monkeypatch.setenv("PYTHONPATH", str(Path(control.__file__).resolve().parents[1]))
     monkeypatch.delenv("INVOCATION_ID", raising=False)
     handoff, handle = control.arm_independent_vast_watchdog(
         job_dir=tmp_path / "real-process",

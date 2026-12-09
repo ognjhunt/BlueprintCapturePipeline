@@ -47,12 +47,9 @@ from blueprint_pipeline.task_evaluation_launch_dispatcher import _terminal_evide
 
 SCHEMA_VERSION = "lane_terminal_contract_rehearsal.v1"
 SOURCE_ROOT = Path(__file__).resolve().parents[1] / "src" / "blueprint_pipeline"
-LANE_LAYOUT_DELEGATES = {
-    # The native Task Arena construction/controls/policy adapters all call the
-    # same shared transport; provider evidence is laid out by that transport,
-    # not by the thin candidate adapter.
-    "native_task_arena_vast.py": "adp_isaac_lab_arena_vast.py",
-}
+#: A thin lane adapter whose provider evidence is laid out by a shared
+#: transport maps here to that transport's module.
+LANE_LAYOUT_DELEGATES: dict[str, str] = {}
 
 #: A result shaped like one a lane produces after a provider actually ran. The
 #: cost is what tells the sealer this was not a dry run -- the distinction the
