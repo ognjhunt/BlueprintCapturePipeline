@@ -9,6 +9,7 @@ import os
 import re
 import shlex
 import sys
+import tomllib
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -24,7 +25,6 @@ from .paid_resource_admission import (
 )
 from .provider_worker_endpoint_manifest import write_provider_worker_endpoint_manifest
 from . import safe_outbound_http
-from .toml_compat import load_toml
 
 
 RUNPOD_PROVIDER_ADAPTER_RESULT_SCHEMA_VERSION = "runpod_provider_adapter_result.v1"
@@ -189,7 +189,7 @@ def _read_runpod_api_key() -> tuple[str, dict[str, Any]]:
             "api_key_config_file_configured": False,
         }
     try:
-        payload = load_toml(config_file)
+        payload = tomllib.loads(config_file.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         return "", {
             "api_key_configured": False,
