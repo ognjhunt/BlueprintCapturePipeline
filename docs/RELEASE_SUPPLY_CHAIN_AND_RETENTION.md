@@ -46,8 +46,9 @@ retention date blocks.
 
 For the legacy `PTDP` evidence-export scope, SC3, paid, or live scopes, assemble the additional groups declared in
 `docs/release_evidence_retention_policy.json` with
-`scripts/build_release_evidence_bundle.py`; absent provider, restore, Pub/Sub,
-native LeRobot, or deployment evidence remains a scope-specific blocker.
+`scripts/build_release_evidence_bundle.py`; absent restore, Pub/Sub,
+native LeRobot, or deployment evidence remains a scope-specific blocker. No
+scope asks for a GPU canary group (owner, 2026-12-09).
 SC3 retention includes the same sim-only gate required by the SC3 release
 evidence graph; omitting it cannot yield a scope-complete archive.
 
