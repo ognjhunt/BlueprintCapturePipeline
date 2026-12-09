@@ -21,16 +21,9 @@ from typing import Any
 from .common import ensure_dir, utc_now_iso, write_json
 from .decision_evidence_contracts import canonical_digest
 from .vast_evidence_contracts import valid_vast_provider_zero_api_call
-from .paid_attempt_authority import (
-    normalize_active_instance_allowlist,
-    validate_bound_lane_prior_spend,
-)
-from .project_spend_reconciliation import validate_project_spend_reconciliation
-from .native_task_arena_spend_ceiling import rolling_aggregate_spend_ceiling_usd
 from .spend_authority_consumption_root import prepare_consumption_root
 from .native_task_arena_pre_spend_evidence import validate_pre_spend_original_evidence
 from .native_task_arena_paid_authority_io import (
-    bound_record_matches_observed as _bound_record_matches_observed,
     lexical_absolute_path as _lexical_absolute_path,
     lower_hex as _lower_hex,
     read as _read,
@@ -55,15 +48,7 @@ PREALLOCATION_TEARDOWN_SCHEMA_VERSION = (
 PREALLOCATION_CLOSEOUT_KIND = "independent_watchdog_not_armed_before_allocation"
 PRE_SPEND_CLOSEOUT_KIND = "pre_spend_preflight_blocked_before_allocation"
 MAX_PREALLOCATION_API_ZERO_AGE_SECONDS = 300
-MAX_INITIAL_PROVIDER_ZERO_AGE_SECONDS = 900
 CONSUMPTION_SCHEMA_VERSION = "native_task_arena_authority_consumption.v1"
-# Historical authorities remain immutable and therefore retain the fixed
-# aggregate ceilings that were current when they were issued.  New authority
-# has no fixed campaign ceiling: the owner authorizes one bounded attempt at a
-# time, so its aggregate ceiling is the reconciled prior total plus only that
-# attempt's hard cap.  This keeps cumulative spend measured without making an
-# unrelated historical total a permanent refusal.
-LEGACY_AGGREGATE_GOAL_SPEND_CAPS_USD = (50.0, 52.0)
 MAX_HARD_CAP_USD = 2.0
 MIN_TTL_SECONDS = 1_800
 MAX_TTL_SECONDS = 14_400
@@ -107,46 +92,6 @@ def native_task_arena_attempt_budget_blockers(
         if not math.isfinite(projected_cost) or projected_cost > cap:
             blockers.append("native_task_arena_runtime_cost_exceeds_hard_cap")
     return tuple(blockers)
-
-
-def _terminal_feedback_adoption_is_bundle_bound(
-    prepared_bundle: Mapping[str, Any],
-) -> bool:
-    """True only when the immutable construction bundle contains feedback."""
-
-    inputs = prepared_bundle.get("bound_runtime_inputs")
-    if not isinstance(inputs, list):
-        return False
-    matches = [
-        item
-        for item in inputs
-        if isinstance(item, Mapping)
-        and item.get("relative_path")
-        == "runtime_inputs/native_construction_terminal_feedback_adoption.v1.json"
-    ]
-    if len(matches) != 1:
-        return False
-    match = matches[0]
-    digest = str(match.get("sha256") or "")
-    size = match.get("size_bytes")
-    return (
-        digest.startswith("sha256:")
-        and _lower_hex(digest.removeprefix("sha256:"), length=64)
-        and isinstance(size, int)
-        and not isinstance(size, bool)
-        and size > 0
-    )
-
-
-def _control_search_warm_continuation_is_bundle_bound(
-    prepared_bundle: Mapping[str, Any],
-) -> bool:
-    digest = str(prepared_bundle.get("control_search_authority_digest") or "")
-    return bool(
-        prepared_bundle.get("execution_mode") == "construction_canary"
-        and prepared_bundle.get("warm_control_search_continuation_requested") is True
-        and _lower_hex(digest.removeprefix("sha256:"), length=64)
-    )
 
 
 def _bound_record(value: Any, code: str) -> tuple[Path, dict[str, Any]]:
@@ -810,253 +755,6 @@ def validate_terminal_spend_chain(
             "provider_zero": _record(zero_file),
         },
     }
-
-
-def validate_native_task_arena_paid_attempt_authority(
-    authority: Mapping[str, Any],
-    *,
-    prepared_bundle: Mapping[str, Any],
-    max_hourly_rate_usd: float,
-    hard_cap_usd: float,
-    hard_ttl_seconds: int,
-    allowed_active_instance_ids: Sequence[int] = (),
-    retain_warm_session: bool = False,
-) -> dict[str, Any]:
-    value = dict(authority)
-    feedback_adoption_bound = _terminal_feedback_adoption_is_bundle_bound(
-        prepared_bundle
-    )
-    control_search_continuation_bound = _control_search_warm_continuation_is_bundle_bound(
-        prepared_bundle
-    )
-    expected_allowlist = {
-        "external_provider_owned": tuple(sorted(set(allowed_active_instance_ids))),
-        "same_goal_concurrent": (),
-    }
-    observed_allowlist = normalize_active_instance_allowlist(value.get("active_instance_allowlist"))
-    errors = list(
-        native_task_arena_attempt_budget_blockers(
-            max_hourly_rate_usd=max_hourly_rate_usd,
-            hard_cap_usd=hard_cap_usd,
-            hard_ttl_seconds=hard_ttl_seconds,
-        )
-    )
-    expected = {
-        "schema_version": AUTHORITY_SCHEMA_VERSION,
-        "purpose": "one_shot_native_task_arena_execution",
-        "provider": "vast",
-        "paid_compute_authorized": True,
-        "maximum_paid_attempts": 1,
-        "maximum_provider_allocations": 1,
-        "maximum_automatic_retries": 0,
-        "automatic_paid_retry_authorized": False,
-        "zero_retry": True,
-        "bundle_sha256": prepared_bundle.get("bundle_sha256"),
-        "bundle_input_digest": prepared_bundle.get("input_digest"),
-        "packet_receipt_digest": prepared_bundle.get("packet_receipt_digest"),
-        "runtime_source_packet_receipt_digest": (
-            prepared_bundle.get("runtime_source_packet") or {}
-        ).get("receipt_digest"),
-        "execution_mode": prepared_bundle.get("execution_mode"),
-        "policy_candidate_id": prepared_bundle.get("policy_candidate_id"),
-        "blueprint_commit": prepared_bundle.get("implementation_commit"),
-        "container_image": prepared_bundle.get("container_image"),
-        "hard_attempt_spend_cap_usd": hard_cap_usd,
-        "maximum_hourly_rate_usd": max_hourly_rate_usd,
-        "maximum_single_resource_ttl_seconds": hard_ttl_seconds,
-        "raw_nonredistributable_bytes_uploaded": False,
-        "canonical_interiorgs_uploaded_or_mutated": False,
-        "simulator_output_is_not_physical_evidence": True,
-    }
-    errors.extend(
-        f"{key}_mismatch" for key, expected_value in expected.items() if value.get(key) != expected_value
-    )
-    observed_retain = value.get("retain_warm_session", False)
-    if not isinstance(observed_retain, bool) or observed_retain != retain_warm_session:
-        errors.append("retain_warm_session_mismatch")
-    if value.get("authorization_digest") != canonical_digest(
-        value, digest_field="authorization_digest"
-    ):
-        errors.append("digest_invalid")
-    if observed_allowlist != expected_allowlist:
-        errors.append("active_instance_allowlist_mismatch")
-    actual_after: float | None = None
-    try:
-        _receipt_path, receipt_record = _bound_record(
-            value.get("bundle_receipt"), "bundle_receipt_unbound"
-        )
-        expected_receipt_path = (
-            Path(str(prepared_bundle.get("bundle_path"))).parent
-            / "native_task_arena_provider_bundle_receipt.v1.json"
-        )
-        recorded_receipt_path = Path(
-            os.path.abspath(str(Path(str(receipt_record.get("path") or "")).expanduser()))
-        )
-        if recorded_receipt_path != expected_receipt_path:
-            errors.append("bundle_receipt_path_mismatch")
-        lineage_kind = value.get("lineage_kind", "terminal_predecessor")
-        if lineage_kind in {
-            "project_spend_genesis",
-            "project_spend_feedback_continuation",
-            "project_spend_control_search_continuation",
-        }:
-            if (
-                value.get("prior_terminal_attempt") is not None
-                or value.get("prior_spend_reconciliation") is not None
-                or value.get("prior_terminal_attempts") != []
-                or (
-                    retain_warm_session
-                    and (
-                        (
-                            lineage_kind
-                            == "project_spend_feedback_continuation"
-                            and not feedback_adoption_bound
-                        )
-                        or (
-                            lineage_kind
-                            == "project_spend_control_search_continuation"
-                            and not control_search_continuation_bound
-                        )
-                        or lineage_kind == "project_spend_genesis"
-                    )
-                )
-                or allowed_active_instance_ids
-                or value.get("policy_campaign_binding") is not None
-            ):
-                raise ValueError("genesis_shape_invalid")
-            project_path, project_record = _bound_record(
-                value.get("project_spend_reconciliation"),
-                "project_spend_reconciliation_unbound",
-            )
-            project_spend, observed_project_record = (
-                validate_project_spend_reconciliation(project_path)
-            )
-            zero_path, zero_record = _bound_record(
-                value.get("initial_provider_zero"),
-                "initial_provider_zero_unbound",
-            )
-            initial_zero = _validated_api_provider_zero(zero_path)
-            authorized_time = _aware_time(
-                value.get("authorized_on"),
-                "native_task_arena_initial_authorized_time_invalid",
-            )
-            zero_time = _aware_time(
-                initial_zero.get("observed_at_utc"),
-                "native_task_arena_initial_provider_zero_time_invalid",
-            )
-            actual_after = round(float(project_spend["total_cost_usd"]), 6)
-            if (
-                not _bound_record_matches_observed(
-                    project_record, observed_project_record
-                )
-                or zero_record.get("provider_zero_digest")
-                != initial_zero.get("provider_zero_digest")
-                or zero_time > authorized_time
-                or (authorized_time - zero_time).total_seconds()
-                > MAX_INITIAL_PROVIDER_ZERO_AGE_SECONDS
-                or value.get("prior_actual_provider_spend_usd") != actual_after
-                or value.get("aggregate_goal_spend_before_attempt_usd")
-                != actual_after
-                or (
-                    lineage_kind == "project_spend_feedback_continuation"
-                    and not feedback_adoption_bound
-                )
-                or (
-                    lineage_kind
-                    == "project_spend_control_search_continuation"
-                    and not control_search_continuation_bound
-                )
-            ):
-                errors.append("project_spend_genesis_mismatch")
-        elif lineage_kind == "terminal_predecessor":
-            predecessor = value.get("prior_terminal_attempt")
-            if not isinstance(predecessor, Mapping):
-                raise ValueError("predecessor_invalid")
-            paths = {
-                key: _bound_record(predecessor.get(key), "predecessor_unbound")[0]
-                for key in ("authority", "terminal_result", "provider_zero")
-            }
-            prior = validate_terminal_spend_chain(
-                authority_path=paths["authority"],
-                result_path=paths["terminal_result"],
-                provider_zero_path=paths["provider_zero"],
-            )
-            reconciled = validate_bound_lane_prior_spend(
-                value, lane="native_task_arena"
-            )
-            main_result_sha256 = prior["records"]["terminal_result"]["sha256"]
-            main_rows = [
-                row
-                for row in reconciled["prior_terminal_attempts"]
-                if (
-                    row.get("result_sha256")
-                    or (row.get("result") or {}).get("sha256")
-                )
-                == main_result_sha256
-            ]
-            if len(main_rows) != 1:
-                raise ValueError("primary_predecessor_reconciliation_invalid")
-            main_actual_provider_charge = main_rows[0].get(
-                "actual_provider_charge_usd"
-            )
-            if main_actual_provider_charge is None:
-                if len(reconciled["prior_terminal_attempts"]) != 1:
-                    raise ValueError("primary_predecessor_reconciliation_invalid")
-                main_actual_provider_charge = reconciled["actual_total_usd"]
-            terminal_actual_after = round(
-                prior["aggregate_goal_spend_before_attempt_usd"]
-                + reconciled["actual_total_usd"],
-                6,
-            )
-            actual_after = terminal_actual_after
-            project_record_value = value.get("project_spend_reconciliation")
-            if project_record_value is not None:
-                project_path, project_record = _bound_record(
-                    project_record_value,
-                    "project_spend_reconciliation_unbound",
-                )
-                project_spend, observed_project_record = (
-                    validate_project_spend_reconciliation(project_path)
-                )
-                project_total = round(float(project_spend["total_cost_usd"]), 6)
-                if (
-                    not _bound_record_matches_observed(
-                        project_record, observed_project_record
-                    )
-                    or project_total < terminal_actual_after
-                ):
-                    raise ValueError("project_spend_continuation_mismatch")
-                actual_after = project_total
-            if (
-                predecessor.get("authority_digest") != prior["authority_digest"]
-                or predecessor.get("attempt_cost_usd") != prior["attempt_cost_usd"]
-                or predecessor.get("actual_provider_charge_usd")
-                != main_actual_provider_charge
-                or value.get("aggregate_goal_spend_before_attempt_usd")
-                != actual_after
-            ):
-                errors.append("prior_terminal_spend_mismatch")
-        else:
-            raise ValueError("lineage_kind_invalid")
-        declared_aggregate_cap = value.get("aggregate_goal_spend_cap_usd")
-        rolling_aggregate_cap = rolling_aggregate_spend_ceiling_usd(
-            prior_spend_usd=value.get("aggregate_goal_spend_before_attempt_usd"),
-            authorized_increment_usd=hard_cap_usd,
-        )
-        legacy_cap_valid = (
-            declared_aggregate_cap in LEGACY_AGGREGATE_GOAL_SPEND_CAPS_USD
-            and rolling_aggregate_cap <= declared_aggregate_cap
-        )
-        if declared_aggregate_cap != rolling_aggregate_cap and not legacy_cap_valid:
-            errors.append("aggregate_goal_spend_mismatch")
-    except ValueError:
-        errors.append("prior_terminal_spend_invalid")
-    if value.get("policy_campaign_binding") is not None:
-        # The policy campaign lane is retired: an authority that binds a campaign is refused.
-        errors.append("policy_campaign_binding_invalid")
-    if errors:
-        raise ValueError("native_task_arena_authority_invalid:" + ",".join(sorted(set(errors))))
-    return value
 
 
 def consume_native_task_arena_authority_once(authority: Mapping[str, Any]) -> dict[str, Any]:
@@ -1862,6 +1560,5 @@ __all__ = [
     "materialize_native_task_arena_pre_spend_closeout",
     "materialize_native_task_arena_preallocation_closeout",
     "materialize_native_task_arena_provider_zero",
-    "validate_native_task_arena_paid_attempt_authority",
     "validate_terminal_spend_chain",
 ]
