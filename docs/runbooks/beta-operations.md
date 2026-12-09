@@ -647,7 +647,19 @@ Only the owner, with SSH from the owner's Mac, can do these (WebApp
 - Repair the door: run `install.sh --upgrade` as root, from a commit on `main`
   ([`../OPERATOR_DOOR.md#install-tokens-upgrade-removal`](../OPERATOR_DOOR.md#install-tokens-upgrade-removal)).
   If the health check fails, the installer restores the previous door.
-- Edit `/etc/blueprint` config or env files, and rotate provider keys.
+- Edit `/etc/blueprint` config or env files, and rotate provider keys
+  (Vast, Lambda, DigitalOcean; never write a key value into a record):
+  1. Rotate the key in the provider console and keep a record URI for it (a
+     secret-manager version or a ticket). Replace the key file
+     (`vast_api_key`, `lambda_api_key`, `digitalocean_api_token`, or the file
+     `VAST_API_KEY_FILE` and the like name) and `chmod 600` it.
+  2. Mark it rotated: `python -m blueprint_pipeline.gpu_provider_key_rotation
+     --mark-rotated vast --rotation-record-uri <uri> --owner platform-security
+     --output output/provider-security/gpu_provider_key_rotation_manifest.json`
+     (`lambda`, `digitalocean` likewise).
+  3. Check: the same command without `--mark-rotated`, with `--fail-on-blocked`.
+     It fails on a missing key or a rotation older than 90 days
+     (`--max-age-days`). It checks local files and the ledger, not a live call.
 - Debug a process (py-spy, gdb), or SSH into a GPU machine.
 - Record a break-glass note for each change ([`break-glass.md`](break-glass.md)).
 

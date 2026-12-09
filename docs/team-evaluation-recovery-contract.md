@@ -66,8 +66,7 @@ remain in force. Terminal settlement requires provider-zero evidence.
 The internal authored diagnostic has no fabricated WebApp claim. It uses its
 immutable owner approval, the earlier of approval expiry and a fixed sixteen-hour
 deadline, and the same founder hold. Its real passed probe is now required before
-staging or issuing the diagnostic token. See the
-[diagnostic runbook](runbooks/internal_team_evaluation_diagnostic.md).
+staging or issuing the diagnostic token.
 
 ## Outcome accounting
 

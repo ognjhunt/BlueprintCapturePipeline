@@ -77,15 +77,6 @@ bytes, their dependency/source closure, the exact body manifest and an existing
 scoped rights record. It only retains the manifest. It does not change the
 operator registry or launch resources.
 
-The [fixed `install-scripted-robot-baselines` operation](scripted_robot_baseline_registration.md)
-registers every supported body from one exact retained preparation publication,
-binding fixed Blueprint script/profile IDs, the installed release's code inventory
-and the current registry digest. It reuses service-user validation plus the
-privileged compare-and-replace/audit path, preserving an individual reason for
-each unavailable body. A Blueprint-owned MIT script is not a grant for
-third-party robot assets: the importer retains those source licenses. Capture
-consent, source revocation checks and site budget authority remain unchanged.
-
 The implementation tests use explicit development fixtures and fake physics
 to exercise transforms, measured TCP progression, motor mapping, independent
 scoring and sealed transport plumbing. They are not native GPU results.

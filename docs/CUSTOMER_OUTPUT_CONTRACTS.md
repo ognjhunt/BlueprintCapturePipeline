@@ -1,9 +1,6 @@
 # Customer output contracts and generated-media privacy
 
-This document covers the third group of changes, following
-`EVALUATOR_ATTRIBUTION_AND_PUBLIC_ANCHOR.md` and
-`EXECUTION_COST_AND_ARCHITECTURE_GATES.md`. Where those concerned what Blueprint
-can honestly claim internally, this concerns what a customer actually receives —
+This document concerns what a customer actually receives —
 and one privacy defect that sat on the axis Blueprint's own doctrine calls
 authoritative.
 

@@ -154,8 +154,7 @@ retrieval = [
     "accelerate>=0.30.0",
 ]
 # The historical GPU-only lerobot[groot] extra requires vulnerable Pillow<13.
-# Keep it outside this product closure until upstream supports a patched release;
-# its definition and limitation are retained in docs/architecture/legacy-groot-libero-dependencies.md.
+# Keep it outside this product closure until upstream supports a patched release.
 # CPU CI uses base LeRobot and its pure-Python model surface, with no GPU extra.
 groot-libero-cpu = [
     "torchmetrics==1.9.0",
