@@ -124,7 +124,7 @@ def _lock(root: Path):
 def stage_scene_intent(*, value: Mapping[str, Any], queue_root: str | Path,
                        authenticated_client: str, trusted_clients: set[str],
                        now: float | None = None) -> dict[str, Any]:
-    from .control_plane_lane_experiment_errors import OwnerTargetVersionError
+    from .control_plane_owner_target_errors import OwnerTargetVersionError
     from .control_plane_registered_reference_gate import refuse_registered_references
     try:
         refuse_registered_references(value, queue_root)

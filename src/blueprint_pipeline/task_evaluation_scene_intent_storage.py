@@ -9,7 +9,7 @@ from .task_evaluation_scene_intent_contracts import SceneIntakeError
 
 
 def _scene_publisher_checkpoint():
-    from .control_plane_lane_experiment_errors import OwnerTargetVersionError
+    from .control_plane_owner_target_errors import OwnerTargetVersionError
     try:
         _publisher_checkpoint()
     except OwnerTargetVersionError as exc:
@@ -17,7 +17,7 @@ def _scene_publisher_checkpoint():
 
 
 def write_exclusive(path, value):
-    from .control_plane_lane_experiment_errors import OwnerTargetVersionError
+    from .control_plane_owner_target_errors import OwnerTargetVersionError
     _scene_publisher_checkpoint()
     try:
         return _write_exclusive_native(path, value)

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 
-from .control_plane_lane_experiment_errors import OwnerTargetVersionError
+from .control_plane_owner_target_errors import OwnerTargetVersionError
 
 from . import control_plane_lane_scratch as scratch
 from . import control_plane_lane_scratch_decisions as retained

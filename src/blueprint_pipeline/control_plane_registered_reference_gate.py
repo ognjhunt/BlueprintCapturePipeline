@@ -13,7 +13,7 @@ from functools import wraps
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from .control_plane_lane_experiment_errors import OwnerTargetVersionError
+from .control_plane_owner_target_errors import OwnerTargetVersionError
 from .control_plane_reference_budget import ReferenceCollectionBudget, ReferenceCollectionBudgetError
 
 _RESERVED = re.compile(r'(?:^|/) (?:g1|arena|diagnostics)/registered-', re.X)
