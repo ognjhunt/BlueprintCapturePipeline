@@ -83,7 +83,7 @@ def _transitive_local_modules(seeds: tuple[str, ...]) -> set[str]:
 
 
 def test_hot_lane_module_names_unique() -> None:
-    # The literal list must stay a 19-name set; a typo collapsing two entries would
+    # The literal list must stay an 8-name set; a typo collapsing two entries would
     # silently weaken the guard.
     assert len(HOT_LANE_MODULES) == 8
 
