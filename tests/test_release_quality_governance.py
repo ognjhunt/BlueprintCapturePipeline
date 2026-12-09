@@ -16,7 +16,6 @@ from scripts.build_container_production_evidence import (
     build_container_production_evidence,
 )
 from scripts.build_cpu_full_lane_evidence import build_cpu_full_lane_evidence
-from scripts.build_gpu_provider_canary_evidence import build_gpu_provider_canary_evidence
 from scripts.build_release_evidence_bundle import build_bundle
 from scripts.build_supply_chain_evidence import build_evidence, read_reviewed_lock_keys
 from scripts.run_pubsub_emulator_integration import _validated_emulator_host
@@ -24,7 +23,6 @@ from scripts.validate_release_signature_evidence import validate_signature_evide
 from scripts.verify_bandit_policy import finding_fingerprint, validate_policy
 from scripts.verify_critical_capability_lanes import (
     EXPECTED_ARTIFACT_KEYS,
-    GPU_RAW_ARTIFACT_KEYS,
     evaluate_scope,
     validate_policy as validate_lanes,
 )
@@ -34,7 +32,6 @@ from scripts.verify_source_governance import validate_source_governance
 SHA = "a" * 40
 IMAGE = f"sha256:{'b' * 64}"
 NOW = datetime(2026, 7, 9, 12, tzinfo=timezone.utc)
-GPU_IMAGE_URI = f"registry.example/blueprint/unitree@sha256:{'b' * 64}"
 
 
 def test_repository_source_governance_policy_is_satisfied() -> None:
@@ -423,14 +420,12 @@ def _critical_policy() -> dict[str, object]:
     lane_scopes = {
         "cpu_full": all_scopes,
         "container_production": all_scopes,
-        "gpu_provider_canary": ["SC3", "PAID", "LIVE"],
         "pubsub_emulator_integration": ["PAID", "LIVE"],
         "native_lerobot_export": ["PTDP", "SC3", "PAID", "LIVE"],
     }
     schemas = {
         "cpu_full": "blueprint.full_pytest_lane.v1",
         "container_production": "blueprint.container_production_contract.v1",
-        "gpu_provider_canary": "blueprint.provider_canary_evidence.v1",
         "pubsub_emulator_integration": "blueprint.pubsub_emulator_integration.v1",
         "native_lerobot_export": "blueprint.native_lerobot_export.v1",
     }
@@ -493,44 +488,6 @@ def _critical_evidence(lane_id: str) -> dict[str, object]:
                 "systemd_security_passed": True,
                 "production_runtime_smoke_passed": True,
                 "development_runtime_smoke_passed": True,
-            }
-        )
-    elif lane_id == "gpu_provider_canary":
-        image_uri = GPU_IMAGE_URI
-        common.update(
-            {
-                "image_uri": image_uri,
-                "approved_image_uri": image_uri,
-                "image_digest": f"sha256:{'b' * 64}",
-                "canary_result_schema_version": ("unitree_groot_n17_sonic_vast_image_canary.v1"),
-                "canary_status": "completed",
-                "spend_limits": {
-                    "max_hourly_rate_usd": 0.6,
-                    "target_spend_usd": 0.2,
-                    "hard_cap_usd": 0.5,
-                    "max_live_minutes": 20,
-                    "startup_timeout_seconds": 900,
-                },
-                "result_contract": {
-                    "heartbeat_completed": True,
-                    "gpu_sanity_completed": True,
-                    "provider_bundle_downloaded_and_ran": True,
-                    "provider_output_upload_ok": True,
-                    "provider_runtime_output_zip_produced": True,
-                    "canary_marker_observed": True,
-                    "continuing_spend_from_this_run": False,
-                },
-                "estimated_cost_usd": 0.05,
-                "selected_machine_id": 1,
-                "selected_gpu_ram_mb": 49152,
-                "selected_hourly_rate_usd": 0.3,
-                "actual_live_runtime_seconds": 600.0,
-                "raw_artifact_digests": {
-                    name: f"sha256:{index + 100:064x}"
-                    for index, name in enumerate(sorted(GPU_RAW_ARTIFACT_KEYS), start=1)
-                },
-                "source_manifest_digest": f"sha256:{'d' * 64}",
-                "source_bundle_digest": f"sha256:{'e' * 64}",
             }
         )
     elif lane_id == "pubsub_emulator_integration":
@@ -620,27 +577,6 @@ def _write_container_sources(evidence_dir: Path) -> dict[str, object]:
     return evidence
 
 
-def _build_gpu_evidence(evidence_dir: Path) -> dict[str, object]:
-    from tests.test_gpu_provider_canary_evidence import _seed_result
-
-    job_dir = evidence_dir / "gpu-canary-raw-run"
-    evidence = build_gpu_provider_canary_evidence(
-        result_path=_seed_result(job_dir),
-        job_dir=job_dir,
-        evidence_dir=evidence_dir,
-        image_uri=GPU_IMAGE_URI,
-        approved_image_uri=GPU_IMAGE_URI,
-        repository_sha=SHA,
-        max_hourly_rate=0.6,
-        target_spend_usd=0.2,
-        hard_cap_usd=0.5,
-        max_live_minutes=20,
-        startup_timeout_seconds=900,
-    )
-    evidence["generated_at"] = "2026-07-09T00:00:00+00:00"
-    return evidence
-
-
 def _write_pubsub_sources(evidence_dir: Path) -> dict[str, object]:
     evidence = _critical_evidence("pubsub_emulator_integration")
     payload = {"probe_id": "a" * 32, "kind": "pipeline_handoff"}
@@ -712,8 +648,6 @@ def _write_critical_evidence(evidence_dir: Path, lane_id: str) -> dict[str, obje
         evidence = _write_cpu_sources(evidence_dir)
     elif lane_id == "container_production":
         evidence = _write_container_sources(evidence_dir)
-    elif lane_id == "gpu_provider_canary":
-        evidence = _build_gpu_evidence(evidence_dir)
     elif lane_id == "pubsub_emulator_integration":
         evidence = _write_pubsub_sources(evidence_dir)
     elif lane_id == "native_lerobot_export":
@@ -780,16 +714,13 @@ def test_critical_lane_policy_and_evidence_are_fail_closed(tmp_path: Path) -> No
     )
     systemd_sentinel.write_text("systemd-security-ok\n", encoding="utf-8")
 
-    for lane_id in ("native_lerobot_export", "gpu_provider_canary"):
-        _write_critical_evidence(evidence_dir, lane_id)
-    expected_image = GPU_IMAGE_URI
+    _write_critical_evidence(evidence_dir, "native_lerobot_export")
     sc3 = evaluate_scope(
         root=tmp_path,
         policy=policy,
         scope="SC3",
         evidence_dir=evidence_dir,
         repository_sha=SHA,
-        expected_gpu_image_uri=expected_image,
         now=NOW,
     )
     assert sc3["status"] == "passed"
@@ -800,7 +731,6 @@ def test_critical_lane_policy_and_evidence_are_fail_closed(tmp_path: Path) -> No
         scope="PAID",
         evidence_dir=evidence_dir,
         repository_sha=SHA,
-        expected_gpu_image_uri=expected_image,
         now=NOW,
     )
     assert paid["status"] == "passed"
@@ -812,7 +742,6 @@ def test_critical_lane_policy_and_evidence_are_fail_closed(tmp_path: Path) -> No
         scope="PAID",
         evidence_dir=evidence_dir,
         repository_sha=SHA,
-        expected_gpu_image_uri=expected_image,
         now=NOW,
     )
     assert "critical_lane_pubsub_source_missing_or_unsafe" in missing_pubsub_source["blockers"]
@@ -825,7 +754,6 @@ def test_critical_lane_policy_and_evidence_are_fail_closed(tmp_path: Path) -> No
         scope="PAID",
         evidence_dir=evidence_dir,
         repository_sha=SHA,
-        expected_gpu_image_uri=expected_image,
         now=NOW,
     )
     assert "critical_lane_pubsub_source_digest_mismatch" in tampered_pubsub["blockers"]
@@ -839,7 +767,6 @@ def test_critical_lane_policy_and_evidence_are_fail_closed(tmp_path: Path) -> No
         scope="SC3",
         evidence_dir=evidence_dir,
         repository_sha=SHA,
-        expected_gpu_image_uri=expected_image,
         now=NOW,
     )
     assert "critical_lane_native_source_missing_or_unsafe" in missing_native_source["blockers"]
@@ -852,40 +779,10 @@ def test_critical_lane_policy_and_evidence_are_fail_closed(tmp_path: Path) -> No
         scope="SC3",
         evidence_dir=evidence_dir,
         repository_sha=SHA,
-        expected_gpu_image_uri=expected_image,
         now=NOW,
     )
     assert "critical_lane_native_source_digest_mismatch" in tampered_native["blockers"]
     _write_critical_evidence(evidence_dir, "native_lerobot_export")
-
-    wrong_image = evaluate_scope(
-        root=tmp_path,
-        policy=policy,
-        scope="SC3",
-        evidence_dir=evidence_dir,
-        repository_sha=SHA,
-        expected_gpu_image_uri=f"registry.example/wrong@sha256:{'d' * 64}",
-        now=NOW,
-    )
-    assert "critical_lane_gpu_wrong_expected_image" in wrong_image["blockers"]
-    retained_output = evidence_dir / "vast_provider_runtime_output.json"
-    retained_output.write_text(
-        retained_output.read_text(encoding="utf-8") + "\n",
-        encoding="utf-8",
-    )
-    tampered_gpu_source = evaluate_scope(
-        root=tmp_path,
-        policy=policy,
-        scope="SC3",
-        evidence_dir=evidence_dir,
-        repository_sha=SHA,
-        expected_gpu_image_uri=expected_image,
-        now=NOW,
-    )
-    assert any(
-        blocker.startswith("critical_lane_gpu_sanitized_source_")
-        for blocker in tampered_gpu_source["blockers"]
-    )
 
     minimal = json.loads((evidence_dir / "cpu_full.json").read_text(encoding="utf-8"))
     minimal.pop("artifact_digests")
@@ -1409,10 +1306,6 @@ def test_repository_release_quality_policies_are_machine_valid() -> None:
         root / ".github" / "workflows" / "critical-capability-lanes.yml"
     ).read_text()
     assert "inputs.evidence_dir" not in critical_workflow
-    assert "unitree_groot_n17_sonic_vast_image_canary" in critical_workflow
-    assert "BLUEPRINT_GPU_CANARY_APPROVED_IMAGE_URI" in critical_workflow
-    assert "--approved-image-uri" in critical_workflow
-    assert "build_gpu_provider_canary_evidence.py convert" in critical_workflow
     assert "pubsub_emulator_round_trip_source.json" in critical_workflow
     assert "native_lerobot_export_source_manifest.json" in critical_workflow
 
