@@ -26,20 +26,6 @@
       "historical_exceptions": []
     },
     {
-      "path": "src/blueprint_pipeline/control_plane_arena_scratch.py",
-      "sha256": "1072853516730aa87419bb45722a918ba07dee8db63fcc540dee370c7d8245d0",
-      "responsibility": "payload_consumer",
-      "output_class": "lane_scratch",
-      "admission_method": "validated arena evidence lease and descriptor capability",
-      "characterization_tests": [
-        "tests/test_control_plane_arena_scratch.py"
-      ],
-      "review_reference": "2026-09-29: independent merged-source SPEC and separate QUALITY at dde688e800cff7bfc5466a41b0aa339ccdc88adc; exact current bytes and responsibilities in handoff evidence 12-whole-feature-independent-merged-SPEC-GO-dde688e80-20260929.md, 12-two-unregistered-writers-independent-SPEC-GO-dde688e80-20260929.md, and 12-eight-writer-independent-QUALITY-GO-dde688e80-20260929.md; hosted CI and native Linux are separate gates",
-      "historical_exceptions": [
-        "Recorded r1-r32 folders remain read-only under the existing proof rules; never silently register or write them."
-      ]
-    },
-    {
       "path": "src/blueprint_pipeline/native_g1_development_pair.py",
       "sha256": "bed72494fc1e3659b3a5f076d320ea223f539b2dd25ec046dc5afb7f87b43b91",
       "responsibility": "payload_consumer",

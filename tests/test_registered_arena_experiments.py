@@ -4,7 +4,7 @@
 # Covers (for impacted-test selection):
 #   src/blueprint_pipeline/control_plane_lane_experiment_retirement.py
 #   src/blueprint_pipeline/control_plane_lane_experiment_birth.py
-#   src/blueprint_pipeline/control_plane_arena_scratch.py
+#   src/blueprint_pipeline/control_plane_lane_experiment_consumer.py
 import json
 from pathlib import Path
 
@@ -122,7 +122,6 @@ def test_private_arena_claim_expiry_never_reissues(retirement_installation):
 def test_actual_arena_selector_admits_same_live_target_sh(retirement_installation, monkeypatch):
     import fcntl
     import os
-    from blueprint_pipeline import control_plane_arena_scratch as arena
     from blueprint_pipeline import control_plane_lane_experiment_consumer as consumer
 
     setup = retirement_installation
@@ -130,7 +129,7 @@ def test_actual_arena_selector_admits_same_live_target_sh(retirement_installatio
     born = birth(setup, grant)
     monkeypatch.setattr(consumer, "AUTHORITY_ROOT", setup[2].parents[1] / "experiment-authority")
     monkeypatch.setattr(consumer, "_blueprint_gid", lambda: 0)
-    use = arena.admit_registered_arena_attempt("r33", now=lambda: 1102)
+    use = consumer.RegisteredExperimentUse.admit(None, _arena_tag="r33", now=lambda: 1102)
     try:
         assert use.path == Path(born["path"]) and use.entry["intent_id"] == grant["intent_id"]
         foreign = os.open(use.path, os.O_RDONLY | os.O_DIRECTORY)
@@ -226,94 +225,6 @@ def test_arena_unknown_descendants_never_gain_removal_authority(retirement_insta
     assert (target / "payload").read_bytes() == b"keep"
 
 
-def test_actual_arena_payload_uses_same_current_lifetime_without_legacy_lease(
-    retirement_installation, monkeypatch
-):
-    from blueprint_pipeline import control_plane_arena_scratch as arena
-    from blueprint_pipeline import control_plane_lane_experiment_consumer as consumer
-
-    setup = retirement_installation
-    grant = _arena(setup)
-    born = birth(setup, grant)
-    monkeypatch.setattr(consumer, "AUTHORITY_ROOT", setup[2].parents[1] / "experiment-authority")
-    monkeypatch.setattr(consumer, "_blueprint_gid", lambda: 0)
-    use = arena.admit_registered_arena_attempt("r33", now=lambda: 1102)
-    monkeypatch.setattr(
-        arena.LeasedScratchDirectory,
-        "open",
-        lambda *a, **kw: pytest.fail("unproved legacy lease fallback"),
-    )
-    try:
-        assert arena.prepare_arena_attempt("r33", _registered_use=use) == Path(born["path"])
-        made = arena.mkdir_arena_payload("r33", "arena_packet/nested", _registered_use=use)
-        assert made.is_dir() and made == Path(born["path"]) / "arena_packet/nested"
-        use.now = lambda: 2800
-        with pytest.raises(ValueError, match="experiment_consumer_inactive"):
-            arena.mkdir_arena_payload("r33", "after-expiry", _registered_use=use)
-        assert not (Path(born["path"]) / "after-expiry").exists()
-    finally:
-        use.close()
-
-
-def test_unregistered_arena_new_writer_refuses_caller_owner_as_grant(retirement_installation):
-    from blueprint_pipeline import control_plane_arena_scratch as arena
-
-    setup = retirement_installation
-    inputs = Path(setup[1]["lane_scratch_inputs_root"]).parent
-    (inputs / "lanes/arena").mkdir(mode=0o750)
-    with pytest.raises(
-        arena.ArenaScratchError, match="arena_scratch_registered_authority_required"
-    ):
-        arena.prepare_arena_attempt(
-            "r33",
-            owner="owner",
-            run_ref="arena-launch-r33",
-            ttl_seconds=1800,
-            inputs_root=inputs,
-            lane_root=inputs / "lanes",
-            now=lambda: 1000,
-        )
-    assert not (inputs / "lanes/arena/arena-launch-r33").exists()
-
-
-def test_fixed_arena_shell_parent_retains_target_until_direct_child_closed(
-    retirement_installation, monkeypatch
-):
-    import fcntl
-    import os
-    import subprocess
-    from blueprint_pipeline import control_plane_arena_scratch as arena
-    from blueprint_pipeline import control_plane_lane_experiment_consumer as consumer
-
-    setup = retirement_installation
-    born = birth(setup, _arena(setup))
-    monkeypatch.setattr(consumer, "AUTHORITY_ROOT", setup[2].parents[1] / "experiment-authority")
-    monkeypatch.setattr(consumer, "_blueprint_gid", lambda: 0)
-    # A fixed disposable script stands at the same compiled entrypoint; no paid command executes.
-    script = setup[0].parent / "installed-chain.sh"
-    script.write_bytes(b"#!/bin/bash\nexit 0\n")
-    script.chmod(0o644)
-    monkeypatch.setattr(arena, "REGISTERED_CHAIN_PATH", script)
-    seen = []
-
-    def child(argv, **kwargs):
-        assert argv == ["/bin/bash", str(script), "--registered-child"]
-        fd = int(kwargs["env"]["BLUEPRINT_REGISTERED_ARENA_FD"])
-        assert fd in kwargs["pass_fds"] and os.fstat(fd).st_ino == Path(born["path"]).stat().st_ino
-        foreign = os.open(born["path"], os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            with pytest.raises(BlockingIOError):
-                fcntl.flock(foreign, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        finally:
-            os.close(foreign)
-        seen.append(argv)
-        return subprocess.CompletedProcess(argv, 0)
-
-    monkeypatch.setattr(subprocess, "run", child)
-    assert arena.run_registered_arena_chain("r33", previous_tag="r32", now=lambda: 1102) == 0
-    assert seen
-
-
 def test_fixed_root_recovery_cli_selects_original_tag_only(monkeypatch):
     from blueprint_pipeline import control_plane_lane_experiment_retirement as root
 
@@ -328,53 +239,3 @@ def test_fixed_root_recovery_cli_selects_original_tag_only(monkeypatch):
     )
     assert result == {} and called[0][0] == "r33"
     assert called[0][1]["installed_config_path"] == root.INSTALLED_CONFIG_PATH
-
-
-def test_arena_shell_does_not_reuse_expired_admission_budget(retirement_installation, monkeypatch):
-    import subprocess
-    from blueprint_pipeline import control_plane_arena_scratch as arena
-    from blueprint_pipeline import control_plane_lane_experiment_consumer as consumer
-    from blueprint_pipeline.control_plane_reference_budget import ReferenceCollectionBudget
-
-    setup = retirement_installation
-    birth(setup, _arena(setup))
-    monkeypatch.setattr(consumer, "AUTHORITY_ROOT", setup[2].parents[1] / "experiment-authority")
-    monkeypatch.setattr(consumer, "_blueprint_gid", lambda: 0)
-    script = setup[0].parent / "installed-chain.sh"
-    script.write_bytes(b"#!/bin/bash\nexit 0\n")
-    script.chmod(0o644)
-    monkeypatch.setattr(arena, "REGISTERED_CHAIN_PATH", script)
-    clock = [0.0]
-    original = ReferenceCollectionBudget.__init__
-
-    def init(self, **kwargs):
-        original(self, **(kwargs | {"monotonic": lambda: clock[0]}))
-
-    monkeypatch.setattr(ReferenceCollectionBudget, "__init__", init)
-
-    def child(argv, **kwargs):
-        clock[0] = 6.0
-        return subprocess.CompletedProcess(argv, 0)
-
-    monkeypatch.setattr(subprocess, "run", child)
-    assert arena.run_registered_arena_chain("r33", previous_tag="r32", now=lambda: 1102) == 0
-
-
-def test_existing_arena_resolver_selects_current_registration_for_fixed_namespace(
-    retirement_installation, monkeypatch
-):
-    from blueprint_pipeline import control_plane_arena_scratch as arena
-    from blueprint_pipeline import control_plane_lane_experiment_consumer as consumer
-
-    setup = retirement_installation
-    born = birth(setup, _arena(setup))
-    monkeypatch.setattr(consumer, "AUTHORITY_ROOT", setup[2].parents[1] / "experiment-authority")
-    monkeypatch.setattr(consumer, "_blueprint_gid", lambda: 0)
-    root = Path(setup[1]["lane_scratch_inputs_root"])
-    assert arena.resolve_arena_attempt(
-        "r33", inputs_root=root.parent, lane_root=root, now=lambda: 1102
-    ) == Path(born["path"])
-    with pytest.raises(ValueError, match="experiment_consumer_inactive"):
-        arena.resolve_arena_attempt(
-            "r33", writable=True, inputs_root=root.parent, lane_root=root, now=lambda: 2800
-        )

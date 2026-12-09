@@ -771,7 +771,7 @@ def _linux_arena_owner_review(value, account, pins, origin):
     import select
     from blueprint_pipeline import control_plane_lane_experiment_retirement as issuer
     from blueprint_pipeline import control_plane_lane_experiment_birth as birth
-    from blueprint_pipeline import control_plane_arena_scratch as arena
+    from blueprint_pipeline import control_plane_lane_experiment_consumer as consumer
 
     lane = Path(value["settings"]["lane_scratch_inputs_root"]) / "arena"
     lane.mkdir(mode=0o750)
@@ -803,14 +803,9 @@ def _linux_arena_owner_review(value, account, pins, origin):
                 else:
                     os.close(fd)
                     raise AssertionError("Arena ordinary UID opened private owner authority")
-            with arena.admit_registered_arena_attempt("r33", now=lambda: issued + 2) as use:
+            with consumer.RegisteredExperimentUse.admit(
+                    None, _arena_tag="r33", now=lambda: issued + 2) as use:
                 assert use.path == target and use.entry["intent_id"] == grant["intent_id"]
-                assert arena.prepare_arena_attempt("r33", _registered_use=use) == target
-                payload = arena.mkdir_arena_payload("r33", "arena_packet", _registered_use=use)
-                assert payload == target / "arena_packet"
-                use.check()
-                (payload / "evidence").write_bytes(b"tiny genuine Arena evidence")
-                os.link(payload / "evidence", payload / "copied-evidence")
                 use.check()
                 os.write(ready_write, encoded({"status": "held", "uid": os.geteuid()}))
                 assert os.read(finish_read, 1) == b"x"
@@ -844,6 +839,14 @@ def _linux_arena_owner_review(value, account, pins, origin):
         if not waited:
             os.kill(child, 15)
             os.waitpid(child, 0)
+    # The Arena writer module is gone; the fixture places the ordinary UID's
+    # hardlinked evidence so the shipped GC KEEP proof still covers it.
+    payload = target / "arena_packet"
+    payload.mkdir()
+    (payload / "evidence").write_bytes(b"tiny genuine Arena evidence")
+    os.link(payload / "evidence", payload / "copied-evidence")
+    for path in (payload, payload / "evidence"):
+        os.chown(path, account.pw_uid, account.pw_gid)
     before = {str(path.relative_to(target)): (path.stat().st_ino, path.stat().st_nlink, path.read_bytes())
               for path in target.rglob("*") if path.is_file()}
     action = issuer.issue_experiment_action_intent(grant["intent_id"], principal="operator", owner="owner",
