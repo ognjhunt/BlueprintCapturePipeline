@@ -85,7 +85,6 @@ drift afterward.
 | Command | Use | Risk |
 | --- | --- | --- |
 | `python3 scripts/run_geometry_lane.py --capture-root <path> --provider video_to_world --model video_to_world-default` | Runs geometry lane against a capture | Calls configured runner when env is present; writes `pipeline/geometry/*` |
-| `python3 scripts/start_native_runtime_vast.sh` | Starts native runtime on Vast-style host | Live/runtime risk |
 
 Do not run GPU/privacy runner deployment or live inference without approval.
 Fallback geometry is not live proof.

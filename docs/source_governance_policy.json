@@ -37,9 +37,6 @@
     "src/blueprint_pipeline/native_franka_pose_servo.py": [
       "tests/test_native_franka_pose_servo.py"
     ],
-    "src/blueprint_pipeline/native_runtime_backend.py": [
-      "tests/test_native_runtime_backend_coverage.py"
-    ],
     "src/blueprint_pipeline/native_task_arena_actuator_sweep.py": [
       "tests/test_native_task_arena_actuator_sweep.py"
     ],
@@ -127,7 +124,6 @@
     "src/blueprint_pipeline/live_pipeline_intake_service.py": 3374,
     "src/blueprint_pipeline/materialization.py": 2200,
     "src/blueprint_pipeline/native_franka_pose_servo.py": 2845,
-    "src/blueprint_pipeline/native_runtime_backend.py": 2970,
     "src/blueprint_pipeline/native_task_arena_actuator_sweep.py": 2551,
     "src/blueprint_pipeline/native_task_arena_controls_worker.py": 5066,
     "src/blueprint_pipeline/native_task_arena_construction_worker.py": 2006,
