@@ -499,6 +499,30 @@ def test_a_retired_native_task_arena_kind_on_vast_is_refused_before_any_provider
     }
 
 
+def test_the_removed_exact_simready_isaac_probe_kind_is_refused_before_any_provider_call(
+    tmp_path, monkeypatch, capsys,
+) -> None:
+    # Its lane module, issuer and profile builder are gone. A stored launch
+    # profile still naming the kind must stop at argument parsing.
+    monkeypatch.setattr(
+        allocator, "configure_or_launch_detached_gpu_canary",
+        lambda *a, **k: pytest.fail("detached before refusing"),
+    )
+    for name in ("run_scene_configuration_allocator_probe", "isolated_native_task_arena_lane"):
+        monkeypatch.setattr(allocator, name, lambda *a, _n=name, **k: pytest.fail(f"{_n} reached"))
+    adapter_output = tmp_path / "adapter.json"
+
+    with pytest.raises(SystemExit) as excinfo:
+        allocator.main([
+            "gpu-canary", "--provider", "vast", "--probe-kind", "adp009b-exact-simready-isaac",
+            "--adapter-output", str(adapter_output), "--execute",
+        ])
+
+    assert excinfo.value.code == 2
+    assert "invalid choice: 'adp009b-exact-simready-isaac'" in capsys.readouterr().err
+    assert not adapter_output.exists()
+
+
 def test_runpod_refusal_never_blocks_a_terminal_vast_release_or_a_vast_request() -> None:
     from blueprint_pipeline import paid_resource_admission as admission
 
@@ -524,3 +548,27 @@ def test_runpod_refusal_never_blocks_a_terminal_vast_release_or_a_vast_request()
     assert admission.RUNPOD_ONLY_PROBE_KINDS == {"startup", "strict-policy-smoke", "persistent-policy-wam-loop"}
     assert admission.RUNPOD_SELECTABLE_PROBE_KINDS == {"single-kitchen-episode", "single-kitchen-finetune"}
     assert admission.OPENPI_PROVIDER_PROBE_KINDS == {"openpi-policy-ranking", "new-site-diagnostic-canary"}
+
+
+def test_the_removed_semantic_teacher_image_edit_probe_kind_is_refused_before_any_provider_call(
+    tmp_path, monkeypatch, capsys,
+) -> None:
+    # Its Vast launcher and profile builder are gone. A stored launch profile
+    # still naming the kind must stop at argument parsing.
+    monkeypatch.setattr(
+        allocator, "configure_or_launch_detached_gpu_canary",
+        lambda *a, **k: pytest.fail("detached before refusing"),
+    )
+    for name in ("run_scene_configuration_allocator_probe", "isolated_native_task_arena_lane"):
+        monkeypatch.setattr(allocator, name, lambda *a, _n=name, **k: pytest.fail(f"{_n} reached"))
+    adapter_output = tmp_path / "adapter.json"
+
+    with pytest.raises(SystemExit) as excinfo:
+        allocator.main([
+            "gpu-canary", "--provider", "vast", "--probe-kind", "semantic-teacher-image-edit",
+            "--adapter-output", str(adapter_output), "--execute",
+        ])
+
+    assert excinfo.value.code == 2
+    assert "invalid choice: 'semantic-teacher-image-edit'" in capsys.readouterr().err
+    assert not adapter_output.exists()

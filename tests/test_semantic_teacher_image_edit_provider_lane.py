@@ -980,6 +980,7 @@ def _runtime_gap_closeout(
     tmp_path: Path,
     *,
     mutation: str | None = None,
+    gap_type: str = "runtime_timeout",
 ) -> tuple[dict, dict]:
     fixture = _terminal_fixture(tmp_path)
     authority = fixture["authority"]
@@ -988,7 +989,7 @@ def _runtime_gap_closeout(
     gap = {
         "schema_version": "semantic_teacher_image_edit_runtime_media_gap.v1",
         "status": "blocked_runtime_result_missing",
-        "gap_type": "runtime_timeout",
+        "gap_type": gap_type,
         "reason_code": "output_download_timed_out_after_allocation",
         "authority_digest": authority["authorization_digest"],
         "bundle_sha256": authority["bundle"]["sha256"],
@@ -1070,6 +1071,19 @@ def test_allocated_missing_runtime_result_retains_conservative_zero_close(
     assert result["total_cost_usd"] == pytest.approx(
         authority["hosted_editor_spend_upper_bound_usd"] + 0.05
     )
+    assert result["provider_zero_api_confirmed"] is True
+    assert result["continuing_spend_from_this_run"] is False
+
+
+def test_a_stored_gap_whose_provider_instance_vanished_still_closes_to_zero(
+    tmp_path: Path,
+) -> None:
+    # Only the removed Vast launcher wrote this gap type; runs it left behind
+    # must still close.
+    result, _fixture = _runtime_gap_closeout(
+        tmp_path, gap_type="provider_instance_vanished"
+    )
+    assert result["terminal_evidence_kind"] == "runtime_media_gap"
     assert result["provider_zero_api_confirmed"] is True
     assert result["continuing_spend_from_this_run"] is False
 

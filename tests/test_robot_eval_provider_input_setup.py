@@ -297,7 +297,7 @@ def test_s3_compatible_publication_accepts_canonical_wam_file_credentials(
         source=source,
         destination_prefix=f"{scheme}://fixture-bucket/launch-manifests",
         receipt_path=tmp_path / "publication.json",
-        profile_builder="build_semantic_teacher_image_edit_live_profile.py",
+        profile_builder="build_content_agents_live_profile.py",
     )
 
     assert receipt["status"] == "published"

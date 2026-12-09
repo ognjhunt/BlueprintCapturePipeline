@@ -24,7 +24,7 @@ _PACKAGE = Path(__file__).resolve().parents[1] / "src" / "blueprint_pipeline"
 
 #: Lanes whose watchdog is armed by the shared allocator rather than the lane
 #: module, so absence of the call inside the module is not a gap.
-ARMED_BY_THE_ALLOCATOR = frozenset({"semantic_teacher_image_edit_vast"})
+ARMED_BY_THE_ALLOCATOR: frozenset[str] = frozenset()
 
 #: Provider-launching lanes with no independent watchdog anywhere today. Each
 #: rents a GPU whose only spend ceiling dies with the adapter process. Listed

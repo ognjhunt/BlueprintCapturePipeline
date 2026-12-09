@@ -28,7 +28,6 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 #: assumption that let a lane sit unbuildable.
 BUNDLE_BUILT_BY_SCRIPT = {
     "adp_retained_scene_render_vast.py": "build_retained_scene_render_bundle.py",
-    "public_scene_simready_isaac_vast.py": "public_scene_simready_isaac_bundle.py",
 }
 
 
@@ -100,7 +99,7 @@ def _has_entrypoint(source: str) -> bool:
 def test_there_are_paid_lanes_to_check() -> None:
     """A discovery that matched nothing would make the check below vacuous."""
 
-    assert len(_paid_lane_modules()) >= 9
+    assert len(_paid_lane_modules()) >= 7
 
 
 @pytest.mark.parametrize("path", _paid_lane_modules(), ids=lambda p: p.stem)
