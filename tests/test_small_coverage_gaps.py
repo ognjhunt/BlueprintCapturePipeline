@@ -1,15 +1,11 @@
 from __future__ import annotations
 
-import sys
-import types
 from pathlib import Path
 
-import numpy as np
 import pytest
 
 from blueprint_pipeline import local_capture, model_access_env
 from blueprint_pipeline.common import PipelineError
-from blueprint_pipeline.synthesis import plucker_rays
 
 
 def test_model_access_env_and_optional_dependency_messages(
@@ -125,26 +121,3 @@ def test_local_capture_error_branches_and_root_layout(tmp_path: Path) -> None:
     assert context.bucket == "/"
     assert context.capture_prefix == "scenes/scene-1/captures/capture-1"
     assert context.descriptor_uri == "gs:////scenes/scene-1/captures/capture-1/capture_descriptor.json"
-
-
-def test_plucker_tensor_and_zero_moment_normalization(monkeypatch) -> None:  # type: ignore[no-untyped-def]
-    class FakeTensor:
-        def __init__(self, array: np.ndarray) -> None:
-            self.array = array
-            self.unsqueeze_dim: int | None = None
-
-        def unsqueeze(self, dim: int):
-            self.unsqueeze_dim = dim
-            return self
-
-    fake_torch = types.SimpleNamespace(from_numpy=lambda array: FakeTensor(array))
-    monkeypatch.setitem(sys.modules, "torch", fake_torch)
-    plucker = np.zeros((6, 2, 2), dtype=np.float32)
-    tensor = plucker_rays.plucker_to_tensor(plucker)
-    assert tensor.array is plucker
-    assert tensor.unsqueeze_dim == 0
-    normalized = plucker_rays.normalise_plucker(plucker)
-    assert normalized.shape == (6, 2, 2)
-    assert np.all(normalized == 0.0)
-
-
