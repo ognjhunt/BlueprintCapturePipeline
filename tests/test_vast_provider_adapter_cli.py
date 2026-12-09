@@ -121,3 +121,34 @@ def test_vast_module_cli_refuses_retired_joint_agent_kind_before_adapter(
         assert "provider_bundle_kind_retired:adp_joint_agent" in capsys.readouterr().err
     assert calls == []
     assert not any(tmp_path.iterdir())
+
+
+def test_vast_module_cli_refuses_retired_simready_isaac_kind_before_adapter(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict[str, object]] = []
+
+    def run(**kwargs):
+        calls.append(kwargs)
+        return {"status": "dry_run_ready", "vast_instance_ids": [], "blockers": []}
+
+    monkeypatch.setattr(adapter, "run_vast_provider_adapter", run)
+
+    for mode in ("dry-run", "template-discovery"):
+        exit_code = adapter.main(
+            [
+                "--job-dir",
+                str(tmp_path / mode),
+                "--mode",
+                mode,
+                "--provider-bundle-kind",
+                "adp_simready_isaac",
+            ]
+        )
+
+        assert exit_code == 2
+        assert "provider_bundle_kind_retired:adp_simready_isaac" in capsys.readouterr().err
+    assert calls == []
+    assert not any(tmp_path.iterdir())

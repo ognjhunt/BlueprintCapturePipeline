@@ -650,23 +650,12 @@ def test_ovphysx_worker_uses_digest_bound_external_usd_inventory(tmp_path: Path)
         module._scene_inventory({"usd_scene_inventory": inventory}, scene)
 
 
-def test_a_real_bundle_receipt_can_adjudicate_a_retained_execution(
-    tmp_path: Path,
-) -> None:
-    """The salvage path must accept a receipt its own producer emits.
+def test_the_bundle_receipt_names_its_probes(tmp_path: Path) -> None:
+    """The receipt carries the probe set it was built for.
 
-    `adjudicate_retained_simready_isaac_execution` exists so a paid run whose
-    bookkeeping failed can be adjudicated without paying for a retry. It
-    required `probe_names` on the bundle receipt, and the builder never wrote
-    it -- the key was only ever supplied by a hand-authored fixture. The
-    guard is `if execution and probe_names`, so the adjudicator did not merely
-    add a blocker, it never evaluated the probes at all, leaving the ~$2 Isaac
-    retry this function exists to avoid as the only option.
+    A retained execution is judged against these names; a receipt that
+    omitted them left nothing to judge the probes by.
     """
-
-    from blueprint_pipeline.public_scene_simready_isaac_vast import (
-        adjudicate_retained_simready_isaac_execution,
-    )
 
     evidence, replacement_receipt = _evidence(tmp_path, scene_id="840920")
     probe_root = tmp_path / "probe"
@@ -690,19 +679,5 @@ def test_a_real_bundle_receipt_can_adjudicate_a_retained_execution(
         source_commit_sha="a" * 40,
         generated_at="2026-08-06T00:00:00Z",
     )
-    receipt_path = tmp_path / "job" / "adp009b_simready_isaac_bundle_receipt.json"
-
-    adjudication = adjudicate_retained_simready_isaac_execution(
-        execution_path=tmp_path / "absent_execution.json",
-        bundle_receipt_path=receipt_path,
-        destination=tmp_path / "adjudication.json",
-        generated_at="2026-08-10T00:00:00+00:00",
-    )
 
     assert sorted(receipt["probe_names"]) == ["drop", "gripper", "slide", "tip"]
-    # The bundle-side refusals must be gone. The execution is deliberately
-    # absent here, so its own blocker is expected and is not what this pins.
-    assert "simready_isaac_expected_probe_set_missing" not in adjudication["blockers"]
-    assert (
-        "simready_isaac_bundle_receipt_digest_invalid" not in adjudication["blockers"]
-    )
