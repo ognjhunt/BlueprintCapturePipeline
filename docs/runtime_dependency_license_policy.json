@@ -512,14 +512,6 @@
       "expires_on": "2027-08-15",
       "source": "PyPI JSON License-Expression 'BSD-3-Clause' retrieved 2026-08-15"
     },
-    "json-numpy==2.1.1": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-07-09",
-      "expires_on": "2027-07-09",
-      "source": "installed distribution license file and classifier"
-    },
     "jsonschema-specifications==2025.9.1": {
       "license_expression": "MIT",
       "approved": true,
