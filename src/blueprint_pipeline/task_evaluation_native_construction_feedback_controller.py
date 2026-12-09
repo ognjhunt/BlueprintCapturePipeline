@@ -845,9 +845,8 @@ def bind_warm_native_construction_execution(
 ) -> dict[str, Any]:
     """Bind the existing warm-executor output to one exact controller member.
 
-    This is the production adapter between ``WarmNativePlacementExecutor`` (or
-    another canonical warm Arena transport) and the controller's executor
-    callback.  It copies no paths and accepts no candidate fields from the
+    This is the adapter between a canonical warm Arena transport and the
+    controller's executor callback.  It copies no paths and accepts no candidate fields from the
     provider result, so the provider cannot rewrite the selected variant.
     """
 
