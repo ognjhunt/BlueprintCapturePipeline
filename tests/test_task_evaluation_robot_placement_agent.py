@@ -613,3 +613,284 @@ def test_receipt_exposes_the_exact_candidate_inventory_binding() -> None:
     ]
     assert receipt["candidate_inventory_trajectory_digest"] is None
     assert validate_robot_placement_receipt(receipt) == receipt
+
+
+# Deterministic receipts exactly as the retired placement CLI stored them
+# (task_evaluation_robot_placement_receipt.v1, model deterministic_cpu_inventory_ranker).
+_STORED_DETERMINISTIC_RECEIPT = json.loads(
+    r"""
+{
+    "accepted_candidate_id": "candidate-0001",
+    "accepted_geometry_gate_digest": "sha256:235a8de641d37df3ac3bb4529f2e90d5252b9f29ea45a761af4fb55a7194b347",
+    "accepted_native_attempt_digest": null,
+    "accepted_pose": {
+        "orientation_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+        ],
+        "position_world_m": [
+            3.0,
+            -6.3,
+            0.75
+        ]
+    },
+    "accepted_support_surface_id": "surface",
+    "candidate_inventory_digest": "sha256:f4069b4f7653ea1126745891150f7c6f7b62258f294e59acf917a13d21914d85",
+    "candidate_inventory_trajectory_digest": null,
+    "candidate_may_self_authorize": false,
+    "claim_ceiling": "analytic_robot_placement_candidate",
+    "max_rounds": 1,
+    "model": "deterministic_cpu_inventory_ranker",
+    "model_grades_controls": false,
+    "native_agent_loop_enabled": false,
+    "native_attempt_count": 0,
+    "native_camera_visibility_required": true,
+    "native_construction_required": true,
+    "overview_images": [
+        {
+            "digest": "sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460",
+            "label": "top_down"
+        }
+    ],
+    "physical_execution_authorized": false,
+    "prior_native_attempt_count": 0,
+    "prior_native_attempts": [],
+    "reasoning_effort": "none",
+    "receipt_digest": "sha256:ad81467ac79588521811d02def48df975159af74743981c490bcc2102dc9efe0",
+    "round_count": 1,
+    "rounds": [
+        {
+            "geometry_gate": {
+                "blockers": [],
+                "candidate_id": "candidate-0001",
+                "declared_support_surface_id": "surface",
+                "geometry_gate_digest": "sha256:235a8de641d37df3ac3bb4529f2e90d5252b9f29ea45a761af4fb55a7194b347",
+                "orientation_slew_feasibility": {
+                    "blockers": [],
+                    "feasible": true
+                },
+                "schema_version": "task_evaluation_robot_placement_geometry_gate.v1",
+                "status": "passed"
+            },
+            "native_attempt": null,
+            "preview_images": [
+                {
+                    "digest": "sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460",
+                    "label": "top_down"
+                }
+            ],
+            "proposal": {
+                "addressed_blockers": [],
+                "candidate_id": "candidate-0001",
+                "pose": {
+                    "orientation_xyzw": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0
+                    ],
+                    "position_world_m": [
+                        3.0,
+                        -6.3,
+                        0.75
+                    ]
+                },
+                "rationale": "Top-ranked exact member of the digest-bound CPU inventory.",
+                "support_surface_id": "surface",
+                "uncertainty": "Native orientation, collision/contact, camera, and execution gates remain unresolved."
+            },
+            "proposal_model": "deterministic_cpu_inventory_ranker",
+            "proposal_provider": "local_cpu",
+            "proposal_sdk_version": null,
+            "proposal_trace_id": null,
+            "proposal_usage": {
+                "total_tokens": 0
+            },
+            "round_index": 0,
+            "visual_review": null
+        }
+    ],
+    "run_id": "cpu-only",
+    "scene_binding_digest": "sha256:db0dbee41fc096c42664c3eb9f060c09a3e9a025f995d22ff6aa804ad125fcce",
+    "scene_context_digest": "sha256:74a3074c407d6087aacf3dbad3454ac0524e4d492b47b2f93f8df72ace82f2bb",
+    "schema_version": "task_evaluation_robot_placement_receipt.v1",
+    "selection_method": "deterministic_inventory_rank",
+    "status": "accepted",
+    "task_binding_digest": "sha256:0ad0371cdd76de1f88f2b18269d85874c3848d64cf9a74b83c2c6c87ce5d2211",
+    "task_context_digest": "sha256:14714e5543ea568f68dc447213bb3066223e00668362d8b74a455f0d6f74d00e",
+    "task_trajectory_digest": null,
+    "visual_review_completed": false
+}
+"""
+)
+_STORED_MOUNTED_DETERMINISTIC_RECEIPT = json.loads(
+    r"""
+{
+    "accepted_candidate_id": "scanned_00_03_0.039_0.600_10_mount0.570",
+    "accepted_geometry_gate_digest": "sha256:70ff5c6d103443c9b78a7be0e7f72b3e8a2fc9dc68d143d9fc6ca28b59ed5251",
+    "accepted_native_attempt_digest": null,
+    "accepted_pose": {
+        "orientation_xyzw": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+        ],
+        "position_world_m": [
+            0.57,
+            0.05,
+            0.609
+        ]
+    },
+    "accepted_robot_mount": {
+        "height_m": 0.57,
+        "post_radius_m": 0.1,
+        "rule": "droid_working_band"
+    },
+    "accepted_support_surface_id": "surface",
+    "candidate_inventory_digest": "sha256:2c424d8c94dc52641092302fd6c92b2ace6b5e71f322779e72f84a6d659b702e",
+    "candidate_inventory_trajectory_digest": null,
+    "candidate_may_self_authorize": false,
+    "claim_ceiling": "analytic_robot_placement_candidate",
+    "max_rounds": 1,
+    "model": "deterministic_cpu_inventory_ranker",
+    "model_grades_controls": false,
+    "native_agent_loop_enabled": false,
+    "native_attempt_count": 0,
+    "native_camera_visibility_required": true,
+    "native_construction_required": true,
+    "overview_images": [
+        {
+            "digest": "sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460",
+            "label": "top_down"
+        }
+    ],
+    "physical_execution_authorized": false,
+    "prior_native_attempt_count": 0,
+    "prior_native_attempts": [],
+    "reasoning_effort": "none",
+    "receipt_digest": "sha256:7de16a8644c362a9a310d7400349b0a313b6054c2021b4fd4b4f799ff2c77489",
+    "round_count": 1,
+    "rounds": [
+        {
+            "geometry_gate": {
+                "blockers": [],
+                "candidate_id": "scanned_00_03_0.039_0.600_10_mount0.570",
+                "declared_support_surface_id": "surface",
+                "geometry_gate_digest": "sha256:70ff5c6d103443c9b78a7be0e7f72b3e8a2fc9dc68d143d9fc6ca28b59ed5251",
+                "orientation_slew_feasibility": {
+                    "blockers": [],
+                    "feasible": true
+                },
+                "robot_mount": {
+                    "height_m": 0.57,
+                    "post_radius_m": 0.1,
+                    "rule": "droid_working_band"
+                },
+                "schema_version": "task_evaluation_robot_placement_geometry_gate.v1",
+                "status": "passed"
+            },
+            "native_attempt": null,
+            "preview_images": [
+                {
+                    "digest": "sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460",
+                    "label": "top_down"
+                }
+            ],
+            "proposal": {
+                "addressed_blockers": [],
+                "candidate_id": "scanned_00_03_0.039_0.600_10_mount0.570",
+                "pose": {
+                    "orientation_xyzw": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0
+                    ],
+                    "position_world_m": [
+                        0.57,
+                        0.05,
+                        0.609
+                    ]
+                },
+                "rationale": "Top-ranked exact member of the digest-bound CPU inventory.",
+                "robot_mount": {
+                    "height_m": 0.57,
+                    "post_radius_m": 0.1,
+                    "rule": "droid_working_band"
+                },
+                "support_rule": "scanned",
+                "support_surface_id": "surface",
+                "uncertainty": "Native orientation, collision/contact, camera, and execution gates remain unresolved."
+            },
+            "proposal_model": "deterministic_cpu_inventory_ranker",
+            "proposal_provider": "local_cpu",
+            "proposal_sdk_version": null,
+            "proposal_trace_id": null,
+            "proposal_usage": {
+                "total_tokens": 0
+            },
+            "round_index": 0,
+            "visual_review": null
+        }
+    ],
+    "run_id": "mounted",
+    "scene_binding_digest": "sha256:ca81df4acaf824b66809f9be524ad59c6dcc055ce021f5b7413db4bc9009289d",
+    "scene_context_digest": "sha256:74a7c38043cede29532d8bfc83a106066393bf8136682612549e26cf5f9dd5ca",
+    "schema_version": "task_evaluation_robot_placement_receipt.v1",
+    "selection_method": "deterministic_inventory_rank",
+    "status": "accepted",
+    "task_binding_digest": "sha256:e9c3d0adfce3e60a234853e2d322002507d0ba4394c4a6aa432e05ce927a064d",
+    "task_context_digest": "sha256:dbf2bf9c6d47d1534ef724725e8f1b8558353b990ff83cf33435fe5fcb339090",
+    "task_trajectory_digest": null,
+    "visual_review_completed": false
+}
+"""
+)
+
+
+def _resealed(receipt, **changes):
+    forged = json.loads(json.dumps(receipt))
+    forged.update(changes)
+    forged["receipt_digest"] = canonical_digest(forged, digest_field="receipt_digest")
+    return forged
+
+
+def test_stored_deterministic_receipt_still_validates() -> None:
+    validated = validate_robot_placement_receipt(
+        _STORED_DETERMINISTIC_RECEIPT,
+        expected_scene_binding_digest=canonical_digest({"scene": "839873"}),
+        expected_task_binding_digest=canonical_digest({"task": "push"}),
+    )
+    assert validated["selection_method"] == "deterministic_inventory_rank"
+    assert validated["visual_review_completed"] is False
+    assert validated["native_camera_visibility_required"] is True
+
+
+def test_stored_deterministic_receipt_cannot_claim_a_visual_ceiling() -> None:
+    forged = _resealed(
+        _STORED_DETERMINISTIC_RECEIPT,
+        claim_ceiling="analytic_and_visual_robot_placement_candidate",
+    )
+    with pytest.raises(ValueError, match="robot_placement_receipt_invalid"):
+        validate_robot_placement_receipt(forged)
+
+
+def test_stored_deterministic_receipt_keeps_its_raised_mount() -> None:
+    mount = _STORED_MOUNTED_DETERMINISTIC_RECEIPT["accepted_robot_mount"]
+    validated = validate_robot_placement_receipt(_STORED_MOUNTED_DETERMINISTIC_RECEIPT)
+    assert validated["accepted_robot_mount"] == mount
+    forged = _resealed(
+        _STORED_MOUNTED_DETERMINISTIC_RECEIPT,
+        accepted_robot_mount={**mount, "height_m": 0.3},
+    )
+    with pytest.raises(ValueError, match="robot_placement_receipt_acceptance_invalid"):
+        validate_robot_placement_receipt(forged)
+
+
+def test_stored_deterministic_receipt_cannot_claim_a_visual_review() -> None:
+    forged = _resealed(_STORED_DETERMINISTIC_RECEIPT, visual_review_completed=True)
+    with pytest.raises(ValueError, match="robot_placement_deterministic_acceptance_invalid"):
+        validate_robot_placement_receipt(forged)
