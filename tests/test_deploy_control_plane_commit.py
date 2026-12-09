@@ -1263,6 +1263,72 @@ def test_cli_forwards_explicit_controls_state_preservation(tmp_path, monkeypatch
     assert calls[0]["arm_path_units"] is False
 
 
+def _tree_state(root: Path) -> list[tuple[str, int, int, int, bytes, int]]:
+    rows = []
+    for path in sorted([root, *root.rglob("*")]):
+        metadata = path.lstat()
+        rows.append((str(path.relative_to(root)), metadata.st_mode, metadata.st_uid, metadata.st_gid,
+                     path.read_bytes() if path.is_file() else b"", metadata.st_mtime_ns))
+    return rows
+
+
+def test_deploy_accepts_old_door_options_and_leaves_an_existing_intent_registry_untouched(tmp_path, monkeypatch):
+    """Retired with control search (owner, 2026-12-09): the registry is neither installed nor repaired.
+
+    An installed door script may pass ``--preserve-configured-controls-state`` and an
+    older one ``--configured-controls-autostart-intent-root``; both stay accepted. The
+    host's existing registry (old intent, adoption and lock files) keeps every byte,
+    mode, owner and timestamp, even where a deploy used to re-permission it.
+    """
+
+    commit = "d" * 40
+    unstubbed = dict(vars(deploy))
+    arguments = _stub_host_deploy(monkeypatch, tmp_path, commit)
+    # Let every configured-controls registry step that exists run for real.
+    for name, value in unstubbed.items():
+        if "configured_controls_autostart" in name and callable(value):
+            monkeypatch.setattr(deploy, name, value)
+    monkeypatch.setattr(deploy, "_service_account_ids", lambda _account: (os.getuid(), os.getgid()))
+    registry = tmp_path / "etc" / "task-evaluation-configured-controls-intents"
+    registry.mkdir(parents=True)
+    registry.chmod(0o755)
+    for name in (f"{'1' * 64}.json", f"adoption-{'2' * 64}.json", f".{'1' * 64}.json.lock"):
+        (registry / name).write_text('{"schema_version":"old-intent.example"}\n', encoding="utf-8")
+        (registry / name).chmod(0o644)
+    stamp = time.time() - 70 * 86_400
+    for path in (*registry.iterdir(), registry):
+        os.utime(path, (stamp, stamp))
+    before = _tree_state(registry)
+    real = deploy.deploy_control_plane_commit
+    forwarded = []
+
+    def deploy_with_stubbed_host(**kwargs):
+        forwarded.append(kwargs)
+        passed = {key: kwargs[key] for key in (
+            "configured_controls_autostart_intent_root", "configured_controls_autostart_intent_sources",
+            "preserve_configured_controls_state", "arm_path_units") if key in kwargs}
+        return real(**arguments, **passed)
+
+    monkeypatch.setattr(deploy, "trusted_deploy_source", lambda path: True)
+    monkeypatch.setattr(deploy, "DEFAULT_BREAK_GLASS_NOTES_ROOT", tmp_path / "cleanup-receipts")
+    monkeypatch.setattr(deploy, "deploy_control_plane_commit", deploy_with_stubbed_host)
+    receipt_out = tmp_path / "receipt.json"
+    assert deploy.main([
+        "--source-repo", str(arguments["source_repo"]), "--source-commit", commit,
+        "--release-root", str(tmp_path / "releases"), "--state-root", str(tmp_path / "state"),
+        "--active-link", str(tmp_path / "active"),
+        "--configured-controls-autostart-intent-root", str(registry),
+        "--preserve-configured-controls-state",
+        "--receipt-out", str(receipt_out),
+    ]) == 0
+    assert _tree_state(registry) == before
+    receipt = json.loads(receipt_out.read_text(encoding="utf-8"))
+    assert receipt["status"] == "deployed"
+    assert receipt["preserve_configured_controls_state"] is True
+    assert "configured_controls_autostart_registry" not in receipt
+    assert forwarded[0]["preserve_configured_controls_state"] is True
+
+
 def test_cli_reads_the_builder_settings_the_door_cannot_pass(tmp_path, monkeypatch):
     """The operator door gives a deploy only DOOR_* values (2026-10-13 ARTISAN go-live).
 
@@ -1665,7 +1731,6 @@ def _stub_host_deploy(monkeypatch, tmp_path: Path, commit: str) -> dict[str, obj
         },
         "_synchronize_shared_control_plane_dependencies": lambda **_kwargs: {"status": "test_host_step_stub"},
         "_install_configured_controls_runtime_prerequisites": lambda: {},
-        "_install_configured_controls_autostart_registry": lambda **_kwargs: {},
         "_install_intake_runtime_identity_drop_in": lambda *_args, **_kwargs: {},
         "_service_account_ids": lambda _account: None,
         "_restart_units": lambda _units: [],
@@ -2838,14 +2903,6 @@ def test_deploy_holds_paid_slot_through_restart_and_runtime_probe(
     )
     monkeypatch.setattr(
         deploy,
-        "_install_configured_controls_autostart_registry",
-        lambda **kwargs: {
-            "root": "/etc/blueprint/configured-controls-intents",
-            "entry_count": 1,
-        },
-    )
-    monkeypatch.setattr(
-        deploy,
         "validate_splat_render_prerequisites",
         lambda **kwargs: {
             "entrypoints": {
@@ -3063,10 +3120,7 @@ def test_deploy_holds_paid_slot_through_restart_and_runtime_probe(
     assert receipt["configured_controls_runtime"] == {
         "plan_root": "/etc/blueprint/configured-controls"
     }
-    assert receipt["configured_controls_autostart_registry"] == {
-        "root": "/etc/blueprint/configured-controls-intents",
-        "entry_count": 1,
-    }
+    assert "configured_controls_autostart_registry" not in receipt
     assert receipt["activated_path_units"] == [
         {
             "unit": "blueprint-task-evaluation-launch-dispatcher.path",
@@ -3600,89 +3654,6 @@ def test_configured_controls_prerequisites_repair_wrong_state(
     assert (str(root), 0o750, -1) in calls
     assert (str(secret), 0o440, -1) in calls
     assert receipt["secret_bytes_read"] is False
-
-
-def test_autostart_registry_atomically_refreshes_on_consecutive_deploys(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = tmp_path / "configured-controls-intents"
-    first_source = tmp_path / "first.json"
-    second_source = tmp_path / "second.json"
-    adoption_source = tmp_path / "adoption.json"
-    identity = {
-        "team_namespace": "blueprint-adp",
-        "scene_id": "interiorgs-839873",
-        "task_id": "scene-839873-mug-planar-push",
-    }
-    first = {
-        **identity,
-        "expected_production_commit": "a" * 40,
-        "configuration_adoption": {"mode": "same_commit_automatic"},
-        "intent_digest": "sha256:" + "1" * 64,
-    }
-    second = {
-        **identity,
-        "expected_production_commit": "b" * 40,
-        "configuration_adoption": {"mode": "same_commit_automatic"},
-        "intent_digest": "sha256:" + "2" * 64,
-    }
-    adoption = {
-        **identity,
-        "expected_production_commit": "b" * 40,
-        "configuration_adoption": {
-            "mode": "explicit_terminal_adoption",
-            "source_launch_id": "scene-839873-2deff449-r1",
-        },
-        "intent_digest": "sha256:" + "3" * 64,
-    }
-    first_source.write_text(json.dumps(first), encoding="utf-8")
-    second_source.write_text(json.dumps(second), encoding="utf-8")
-    adoption_source.write_text(json.dumps(adoption), encoding="utf-8")
-    monkeypatch.setattr(
-        deploy, "_service_account_ids", lambda _account: (os.getuid(), os.getgid())
-    )
-    monkeypatch.setattr(
-        deploy,
-        "validate_configured_controls_autostart_intent",
-        lambda value: dict(value),
-    )
-
-    first_receipt = deploy._install_configured_controls_autostart_registry(
-        intent_root=str(root),
-        intent_sources=(str(first_source.resolve()),),
-        source_commit="a" * 40,
-        account="test-service",
-        root_uid=os.getuid(),
-    )
-    second_receipt = deploy._install_configured_controls_autostart_registry(
-        intent_root=str(root),
-        intent_sources=(
-            str(second_source.resolve()),
-            str(adoption_source.resolve()),
-        ),
-        source_commit="b" * 40,
-        account="test-service",
-        root_uid=os.getuid(),
-    )
-
-    automatic_entry = next(
-        row
-        for row in second_receipt["entries"]
-        if row["configuration_adoption_mode"] == "same_commit_automatic"
-    )
-    adoption_entry = next(
-        row
-        for row in second_receipt["entries"]
-        if row["configuration_adoption_mode"] == "explicit_terminal_adoption"
-    )
-    destination = Path(automatic_entry["path"])
-    assert first_receipt["entry_count"] == 1
-    assert second_receipt["entry_count"] == 2
-    assert automatic_entry["replaced_previous_sha256"] == (
-        first_receipt["entries"][0]["sha256"]
-    )
-    assert automatic_entry["path"] != adoption_entry["path"]
-    assert json.loads(destination.read_text(encoding="utf-8")) == second
 
 
 def test_deploy_refuses_mismatched_promotion_before_moving_source(

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import sys
 import urllib.error
@@ -1635,3 +1636,50 @@ def test_gated_cleanup_deletes_the_exact_version_it_headed(tmp_path: Path, monke
                       if row["key_sha256"] == hashlib.sha256(keys["output"].encode()).hexdigest())
     assert output_row["promotion_gate"] == {"decision": "deleted_after_promotion_receipt",
                                             "version_pinned": True}
+
+
+# The kept refusal of reserved checkpoint-cache paths (is_registered_checkpoint_path).
+def _reserved_alias(tmp_path, root, family, name, alias):
+    if alias == "dotdot":
+        (root / "ordinary").mkdir()
+        return root / "ordinary" / ".." / family / name
+    if alias == "symlink_parent":
+        (root / "shortcut").symlink_to(root / family, target_is_directory=True)
+        return root / "shortcut" / name
+    link = tmp_path / "outside-shortcut"
+    link.symlink_to(root / family / name, target_is_directory=True)
+    return link
+
+
+@pytest.mark.parametrize("alias", ["dotdot", "symlink_parent", "symlink_outside"])
+def test_actual_wam_hash_refuses_unadmitted_reserved_cache_alias(tmp_path, monkeypatch, alias):
+    from blueprint_pipeline import wam_provider_object_store as wam
+
+    root = tmp_path / "lanes"
+    target = root / "g1-checkpoint" / "registered-cache"
+    target.mkdir(parents=True)
+    (target / "payload").write_bytes(b"tiny genuine cache payload")
+    monkeypatch.setattr(wam, "_registered_roots", lambda: frozenset((root,)))
+    path = _reserved_alias(tmp_path, root, "g1-checkpoint", "registered-cache", alias) / "payload"
+    assert os.path.samefile(path, target / "payload")
+    with pytest.raises(wam.NeededCheckpointCacheError, match="needed_cache_path_unsafe"):
+        wam._sha256_file(path)
+
+
+@pytest.mark.parametrize("entrypoint", ["wam_hash", "wam_stage"])
+def test_missing_authority_in_reserved_namespace_never_falls_back(
+        tmp_path, monkeypatch, entrypoint):
+    from blueprint_pipeline import wam_provider_object_store as wam
+
+    reserved = Path("/mnt/blueprint-work/lanes/g1-checkpoint/unregistered")
+    monkeypatch.setattr(wam, "_read_first_file", lambda **kw: pytest.fail("credentials before authority"))
+    if entrypoint == "wam_hash":
+        with pytest.raises(wam.NeededCheckpointCacheError, match="needed_cache_use_required"):
+            wam._sha256_file(reserved / "payload.bin")
+    else:
+        with pytest.raises(wam.NeededCheckpointCacheError, match="needed_cache_use_required"):
+            wam.stage_cached_runtime_dependency_object_store(job_dir=tmp_path / "job",
+                dependency_path=reserved / "payload.bin", expected_sha256="sha256:" + "a" * 64,
+                key_prefix="fixture", expiration_seconds=60)
+        assert not (tmp_path / "job").exists()
+    assert wam.is_registered_checkpoint_path(reserved)

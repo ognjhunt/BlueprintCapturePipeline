@@ -488,8 +488,8 @@ def _quiet_tick(monkeypatch) -> None:
 def test_the_summary_reports_every_switch_on_unless_the_environment_opts_out(tmp_path, monkeypatch, capsys) -> None:
     """Owner decision 2026-09-30: summary.json, which the door and the capacity controller read,
     says every finished switch is on when the environment file is silent (unset or empty), and off
-    only where it says 0. Lane scratch stays report-only and off, and so do the registered
-    experiments that follow it."""
+    only where it says 0. Lane scratch stays report-only and off; the registered-experiment phase
+    is gone (owner, 2026-12-09), so no summary names it."""
 
     from blueprint_pipeline import control_plane_storage_gc as gc_module
 
@@ -514,7 +514,7 @@ def test_the_summary_reports_every_switch_on_unless_the_environment_opts_out(tmp
     assert opted_out["opt_in"] == {**{key: False for key in _SWITCHES.values()}, "lane_scratch": False}
     for summary in (silent, opted_out):
         assert (summary["status"], summary["alerts"], summary["phase_errors"]) == ("applied", [], [])
-        assert summary["phases"]["registered_experiments"]["enabled"] is False
+        assert "registered_experiments" not in summary["phases"]
     assert "storage_gc_alert" not in capsys.readouterr().err
 
 

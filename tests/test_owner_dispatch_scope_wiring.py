@@ -43,19 +43,18 @@ def test_scope_is_never_downgraded_to_all_authorized():
         assert "all_authorized" not in _unit(unit)
 
 
-def test_deploy_materializes_controls_autoprovision_gated_on_bootstrap_after_registry():
+def test_deploy_materializes_controls_autoprovision_gated_on_bootstrap():
     import scripts.deploy_control_plane_commit as deploy
 
     src = Path(deploy.__file__).read_text(encoding="utf-8")
     assert "controls_autoprovision_bootstrap_file" in src
     assert "install_controls_autoprovision" in src
     assert '"controls_autoprovision_installation": controls_autoprovision_installation' in src
-    # The config must be materialized AFTER the autostart registry (so its
-    # group-writable permission wins) and gated on the operator bootstrap so a
-    # missing bootstrap leaves the legacy lane rather than a broken config env.
-    assert src.index("_install_configured_controls_autostart_registry(\n") < src.index(
-        "_install_controls_autoprovision_lane(\n                bootstrap=controls_autoprovision_bootstrap"
-    )
+    # The config is gated on the operator bootstrap so a missing bootstrap
+    # leaves the legacy lane rather than a broken config env. (The intent
+    # registry step it used to follow was retired on 2026-12-09.)
+    assert "_install_configured_controls_autostart_registry" not in src
+    assert "_install_controls_autoprovision_lane(\n                bootstrap=controls_autoprovision_bootstrap" in src
     assert "install_controls_autoprovision(bootstrap_path=bootstrap)" in src
     assert 'controls_autoprovision_bootstrap.exists()' in src
 

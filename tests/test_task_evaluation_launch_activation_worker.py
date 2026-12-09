@@ -36,7 +36,6 @@ from blueprint_pipeline.task_evaluation_launch_preparation_worker import (
     process_launch_preparation_queue,
 )
 from blueprint_pipeline.task_evaluation_configured_controls_autostart import (
-    TaskEvaluationConfiguredControlsAutostartError,
     configured_controls_autostart_registry_name,
     materialize_configured_controls_autostart_intent,
 )
@@ -914,9 +913,6 @@ def test_activation_builds_robot_neutral_scene_configuration_context(
         standing_authorization_dir=tmp_path / "authorizations",
         service_account=SERVICE_ACCOUNT,
         service_group=SERVICE_ACCOUNT,
-        configured_controls_autostart_intent_root=(
-            _configured_controls_intent_root(tmp_path, preparation)
-        ),
     )
 
     assert context["lane"] == "task_evaluation_scene_configuration"
@@ -980,9 +976,6 @@ def test_activation_builds_robot_neutral_scene_configuration_context(
         standing_authorization_dir=tmp_path / "authorizations",
         service_account=SERVICE_ACCOUNT,
         service_group=SERVICE_ACCOUNT,
-        configured_controls_autostart_intent_root=(
-            _configured_controls_intent_root(tmp_path, preparation)
-        ),
     )
     assert provider_context["reference_bindings"][
         "raw_interiorgs_bytes_authorized_for_provider"
@@ -1049,9 +1042,6 @@ def test_scene_configuration_context_binds_the_manifest_without_hashing_the_tool
             standing_authorization_dir=tmp_path / "authorizations",
             service_account=SERVICE_ACCOUNT,
             service_group=SERVICE_ACCOUNT,
-            configured_controls_autostart_intent_root=(
-                _configured_controls_intent_root(tmp_path, preparation)
-            ),
         )
     finally:
         producers._sha256 = original_sha256
@@ -1738,10 +1728,8 @@ def test_worker_blocks_wrong_window_before_preparer(tmp_path) -> None:
     ]
 
 
-def _scene_configuration_context(
-    tmp_path: Path, *, intent_root: Path
-) -> dict[str, object]:
-    """Build one scene-configuration activation context against an intent root."""
+def _scene_configuration_context(tmp_path: Path) -> dict[str, object]:
+    """Build one scene-configuration activation context."""
 
     preparation = test_configuration_request()
     activation = activation_request(lane="task_evaluation_scene_configuration")
@@ -1782,70 +1770,221 @@ def _scene_configuration_context(
         standing_authorization_dir=tmp_path / "authorizations",
         service_account=SERVICE_ACCOUNT,
         service_group=SERVICE_ACCOUNT,
-        configured_controls_autostart_intent_root=intent_root,
     )
 
 
-def test_first_configuration_is_admitted_before_any_controls_continuation(
+def test_scene_configuration_binds_no_controls_intent_even_when_one_is_registered(
     tmp_path: Path,
 ) -> None:
-    """A scene with no authorized continuation may still be configured.
+    """Money proof: a matching registry intent is no longer bound (owner, 2026-12-09).
 
-    The continuation binds a trajectory plan authored against a published
-    configured revision, so demanding it first is an ordering no scene's first
-    run can satisfy.
+    Binding the intent is what made the paid-lane preparation run the autostart
+    step. With a valid, matching intent in the registry the context still names
+    none, and the lane plan built from that context has no autostart step and
+    passes no intent to the profile.
     """
 
-    empty_root = tmp_path / "intents"
-    empty_root.mkdir()
-
-    context = _scene_configuration_context(tmp_path, intent_root=empty_root)
-
-    assert context["lane"] == "task_evaluation_scene_configuration"
-    assert (
-        context["operations"]["configured_controls_autostart_intent_source"] == ""
-    )
-    assert (
-        context["operations"]["configured_controls_autostart_intent_artifacts"]
-        == ""
-    )
-
-
-def test_provisioned_continuation_is_still_bound_exactly(tmp_path: Path) -> None:
-    """A provisioned intent is bound, so absence is the only relaxed case."""
+    from scripts import prepare_paid_lane_launch as lane
 
     preparation = test_configuration_request()
-    root = _configured_controls_intent_root(tmp_path, preparation)
+    registry = _configured_controls_intent_root(tmp_path, preparation)
+    assert any(registry.glob("*.json"))
 
-    context = _scene_configuration_context(tmp_path, intent_root=root)
+    context = _scene_configuration_context(tmp_path)
 
-    source = context["operations"]["configured_controls_autostart_intent_source"]
-    assert source != ""
-    assert Path(source).is_file()
-    assert context["operations"][
-        "configured_controls_autostart_intent_artifacts"
-    ].endswith("task_evaluation_configured_controls_autostart_intent.v1.json")
+    operations = context["operations"]
+    assert operations["configured_controls_autostart_intent_source"] == ""
+    assert operations["configured_controls_autostart_intent_artifacts"] == ""
+    assert str(registry) not in json.dumps(context)
+    steps = lane.LANES["task_evaluation_scene_configuration"]
+    assert "configured_controls_autostart_intent" not in [step.step_id for step in steps]
+    assert not [
+        step for step in steps
+        if any("autostart" in part for part in (*step.argv, *(flag for pair in step.repeated_argv for flag in pair)))
+    ]
+    assert "task_evaluation_configured_controls_autostart" not in Path(worker.__file__).read_text(encoding="utf-8")
 
 
-def test_present_but_foreign_continuation_still_refuses(tmp_path: Path) -> None:
-    """Only an absent intent is admitted; a malformed one stays fail-closed."""
+RETIRED_INTENT_ROOT_VARIABLE = "BLUEPRINT_TASK_EVALUATION_CONFIGURED_CONTROLS_AUTOSTART_INTENT_ROOT"
 
-    preparation = test_configuration_request()
-    root = _configured_controls_intent_root(tmp_path, preparation)
-    registry = root / configured_controls_autostart_registry_name(
-        team_namespace=str(preparation["team_namespace"]),
-        scene_id=str(preparation["scene"]["identity"]["id"]),
-        task_id=str(preparation["task"]["identity"]["id"]),
-    )
-    registry.chmod(0o640)
-    registry.write_text('{"schema_version":"not-an-intent"}\n', encoding="utf-8")
 
-    with pytest.raises(
-        (
-            worker.TaskEvaluationLaunchActivationWorkerError,
-            TaskEvaluationConfiguredControlsAutostartError,
+_UNPATCHED_PROCESS_LAUNCH_ACTIVATION_QUEUE = worker.process_launch_activation_queue
+
+
+def _run_one_queued_website_build(
+    base: Path, monkeypatch: pytest.MonkeyPatch, registry: Path | None, now: datetime
+) -> dict[str, object]:
+    """Queue one Website scene-configuration activation and run the worker's real CLI.
+
+    ``registry`` is what the installed unit's retired variable names (None: unset).
+    The fetcher serves the staged references, the running commit is the job's, and
+    the preparer records the paid-lane plan built from the worker's own context file.
+    """
+
+    from scripts import prepare_paid_lane_launch as paid_lane
+
+    base.mkdir()
+    (
+        preparation,
+        payloads,
+        preparation_queue,
+        input_root,
+        construction_queue,
+        preparation_result,
+        _activation_binding,
+    ) = _stage_scene_configuration_preparation(base)
+    request = activation_request(lane="task_evaluation_scene_configuration")
+    request["preparation"] = {
+        "preparation_id": preparation["preparation_id"],
+        "request_digest": launch_preparation_request_digest(preparation),
+        "result_digest": preparation_result["result_digest"],
+    }
+    request["team_namespace"] = preparation["team_namespace"]
+    request["expected_production_commit"] = preparation["expected_production_commit"]
+    request["authorization"]["authorized_on"] = now.isoformat()
+    request["authorization"]["standing_authorization_expires_at"] = (now + timedelta(hours=1)).isoformat()
+    for name, reference in request["lineage"].items():
+        if name == "kind":
+            continue
+        content = json.dumps({"kind": name}).encode()
+        reference.update(_reference(str(reference["uri"]), content))
+        payloads[str(reference["uri"])] = content
+    window = json.loads(_release_window(request, now))
+    window["maximum_hard_cap_usd"] = preparation["spend"]["hard_cap_usd"]
+    window["provider_allowlist"] = preparation["spend"]["provider_allowlist"]
+    window["window_digest"] = canonical_digest({**window, "window_digest": ""}, digest_field="window_digest")
+    window_bytes = json.dumps(window, sort_keys=True).encode()
+    request["release_window"] = _reference(
+        "s3://blueprint-production-inputs/coordinator-release-windows/release-window.json", window_bytes)
+    payloads[request["release_window"]["uri"]] = window_bytes
+    activation_queue = base / "activation-queue"
+    stage_launch_activation_request(value=request, queue_root=activation_queue, submitted_by="blueprint-webapp")
+    plans: list[dict[str, object]] = []
+
+    def fetch(uri: str, destination: Path, maximum_bytes: int) -> None:
+        data = payloads[uri]
+        assert len(data) <= maximum_bytes
+        destination.write_bytes(data)
+
+    def record_plan(*, lane: str, context_path: Path, **_kwargs):
+        context = paid_lane._load_scene_configuration_context(context_path, expected_lane=lane)
+        plans.append(paid_lane.validate_paid_lane_launch(lane, context))
+        raise worker.TaskEvaluationLaunchActivationWorkerError("test_stops_after_the_plan")
+
+    real = _UNPATCHED_PROCESS_LAUNCH_ACTIVATION_QUEUE  # a second run in one test must not wrap the first
+    monkeypatch.setattr(worker, "process_launch_activation_queue",
+                        lambda **kwargs: real(**{**kwargs, "fetcher": fetch, "preparer": record_plan}))
+    monkeypatch.setattr(worker, "running_worker_source_commit", lambda: preparation["expected_production_commit"])
+    if registry is None:
+        monkeypatch.delenv(RETIRED_INTENT_ROOT_VARIABLE, raising=False)
+    else:
+        monkeypatch.setenv(RETIRED_INTENT_ROOT_VARIABLE, str(registry))
+    for name in ("episodes", "episode-outputs", "policy-dispatch"):
+        (base / name).mkdir()
+    code = worker.main([
+        "--queue-root", str(activation_queue),
+        "--preparation-queue-root", str(preparation_queue),
+        "--preparation-input-root", str(input_root),
+        "--episode-compilation-queue-root", str(base / "episodes"),
+        "--episode-compilation-output-root", str(base / "episode-outputs"),
+        "--scene-construction-queue-root", str(construction_queue),
+        "--scene-configuration-toolchain-root", str(scene_configuration_toolchain(
+            base / "toolchain", preparation["expected_production_commit"])),
+        "--policy-canary-dispatch-queue-root", str(base / "policy-dispatch"),
+        "--activation-root", str(base / "activations"),
+        "--allowed-uri-prefixes-json", json.dumps(["s3://blueprint-production-inputs/"]),
+        "--repository-root", str(base),
+        "--destination-prefix", "s3://blueprint-production-inputs/activated",
+        "--release-window-prefix", "s3://blueprint-production-inputs/coordinator-release-windows/",
+        "--profile-dir", str(base / "profiles"),
+        "--webapp-catalog", str(base / "catalog.json"),
+        "--standing-authorization-dir", str(base / "standing-authorizations"),
+        "--service-account", SERVICE_ACCOUNT,
+        "--service-group", SERVICE_ACCOUNT,
+    ])
+    results = sorted((activation_queue / "results").glob("*.json"))
+    blockers = [json.loads(path.read_text(encoding="utf-8")).get("blockers") for path in results]
+    assert len(plans) == 1, (code, blockers)
+    return json.loads(json.dumps(plans[0]).replace(str(base.resolve()), "<BASE>").replace(str(base), "<BASE>"))
+
+
+def _registry_state(root: Path) -> list[tuple[str, int, bytes]]:
+    return [(root.name, root.stat().st_mode, b"")] + [
+        (path.name, path.stat().st_mode, path.read_bytes()) for path in sorted(root.iterdir())
+    ]
+
+
+@pytest.mark.parametrize("registered", ["invalid", "stale_commit"])
+def test_a_registered_intent_for_the_jobs_own_key_no_longer_changes_its_website_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registered: str
+) -> None:
+    """The one behaviour change of 2026-12-09 for money, pinned.
+
+    Before, a registry file under the job's own team/scene/task name refused the
+    Website build: an invalid one with ``launch_activation_worker_failed:
+    TaskEvaluationConfiguredControlsAutostartError``, one from another commit with
+    ``launch_activation_configured_controls_autostart_intent_mismatch``. Now the
+    registry is not read: the build is exactly the one an empty registry gives, and
+    the registry stays as it was, byte for byte and mode for mode.
+    """
+
+    empty = tmp_path / "empty-registry"
+    empty.mkdir()
+    now = datetime.now(timezone.utc)
+    expected = _run_one_queued_website_build(tmp_path / "empty", monkeypatch, empty, now)
+
+    staged = production_request_with_fetchable_bytes()[0]
+    key = {
+        "team_namespace": staged["team_namespace"],
+        "scene": {"identity": {"id": staged["scene"]["identity"]["id"]}},
+        "task": {"identity": {"id": staged["task"]["identity"]["id"]}},
+    }
+    if registered == "stale_commit":
+        (tmp_path / "registry-parent").mkdir()
+        registry = _configured_controls_intent_root(
+            tmp_path / "registry-parent", {**key, "expected_production_commit": "b" * 40}
         )
-    ) as excinfo:
-        _scene_configuration_context(tmp_path, intent_root=root)
+    else:
+        registry = tmp_path / "registry"
+        registry.mkdir()
+        (registry / configured_controls_autostart_registry_name(
+            team_namespace=key["team_namespace"], scene_id=key["scene"]["identity"]["id"],
+            task_id=key["task"]["identity"]["id"],
+        )).write_text('{"schema_version":"not-an-intent"}\n', encoding="utf-8")
+    for path in registry.iterdir():
+        path.chmod(0o440)
+    registry.chmod(0o750)
+    before = _registry_state(registry)
 
-    assert "configured_controls_autostart_intent_invalid" in str(excinfo.value)
+    plan = _run_one_queued_website_build(tmp_path / "registered", monkeypatch, registry, now)
+
+    assert [row["step_id"] for row in plan["planned_steps"]] == [
+        "provider_bundle", "immutable_manifest", "paid_authority", "allocator_dry_run",
+        "live_profile", "terminal_rehearsal", "profile_publication", "standing_authorization"]
+    assert plan["planned_steps"] == expected["planned_steps"]
+    assert _registry_state(registry) == before
+
+
+@pytest.mark.parametrize("intent_root", ["unset", "missing", "with_files"])
+def test_worker_starts_and_runs_whatever_the_retired_intent_root_variable_says(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, intent_root: str
+) -> None:
+    """Installed units still set the retired variable; a queued Website job builds the same plan."""
+
+    empty = tmp_path / "empty-registry"
+    empty.mkdir()
+    now = datetime.now(timezone.utc)
+    expected = _run_one_queued_website_build(tmp_path / "empty", monkeypatch, empty, now)
+    if intent_root == "unset":
+        registry = None
+    elif intent_root == "missing":
+        registry = tmp_path / "absent-intents"
+    else:
+        staged = production_request_with_fetchable_bytes()[0]
+        registry = _configured_controls_intent_root(tmp_path, staged)
+        (registry / ("adoption-" + "2" * 64 + ".json")).write_text("{}\n", encoding="utf-8")
+
+    plan = _run_one_queued_website_build(tmp_path / "run", monkeypatch, registry, now)
+
+    assert plan["planned_steps"] == expected["planned_steps"]
+    assert "configured_controls_autostart_intent" not in [row["step_id"] for row in plan["planned_steps"]]

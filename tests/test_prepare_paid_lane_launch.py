@@ -36,29 +36,6 @@ def _lane(tmp_path: Path) -> tuple[prep.LaneStep, ...]:
     )
 
 
-def test_scene_configuration_graph_stages_autostart_before_live_profile() -> None:
-    """The Website activation graph must carry the downstream CPU intent."""
-
-    steps = prep.LANES["task_evaluation_scene_configuration"]
-    step_ids = [step.step_id for step in steps]
-    assert step_ids.index("configured_controls_autostart_intent") < step_ids.index(
-        "live_profile"
-    )
-    autostart = steps[step_ids.index("configured_controls_autostart_intent")]
-    live_profile = steps[step_ids.index("live_profile")]
-    assert "{configured_controls_autostart_intent_source}" in autostart.argv
-    assert autostart.produces == (
-        "{set_root}/task_evaluation_configured_controls_autostart_intent.v1.json"
-    )
-    # The profile binds the intent through the context rather than a fixed
-    # argv, so a scene with no continuation yet publishes a profile without
-    # one instead of naming a path the skipped step never wrote.
-    assert (
-        "--configured-controls-autostart-intent",
-        "configured_controls_autostart_intent_artifacts",
-    ) in live_profile.repeated_argv
-
-
 def _writing_runner(
     calls: list[list[str]],
     artifacts: dict[str, str],
@@ -504,7 +481,6 @@ def test_scene_configuration_prepares_rehearses_then_publishes_once() -> None:
         "immutable_manifest",
         "paid_authority",
         "allocator_dry_run",
-        "configured_controls_autostart_intent",
         "live_profile",
         "terminal_rehearsal",
         "profile_publication",

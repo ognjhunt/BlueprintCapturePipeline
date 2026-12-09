@@ -152,27 +152,6 @@ def test_unknown_protocol_refused_before_constructor_mutation(tmp_path, value):
     assert not (root / "g1").exists()
 
 
-def test_create_retains_root_coordination_until_target_shared_admission(tmp_path, monkeypatch):
-    root = tmp_path / "lanes"
-    root.mkdir()
-    original = fcntl.flock
-    observed = []
-    def trace(fd, operation):
-        if operation == fcntl.LOCK_SH | fcntl.LOCK_NB:
-            other = os.open(root / ".lane-scratch.lock", os.O_RDONLY)
-            try:
-                with pytest.raises(BlockingIOError):
-                    original(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                observed.append("continuous_root_ownership")
-            finally:
-                os.close(other)
-        return original(fd, operation)
-    monkeypatch.setattr(fcntl, "flock", trace)
-    with lifetime.LeasedScratchUse.create(root=root, lane="g1", name="pair", owner="owner", run_ref="run",
-                                         ttl_seconds=100, now=lambda: 100):
-        assert observed == ["continuous_root_ownership"]
-
-
 def test_borrow_registers_duplicate_before_its_first_fstat_fault(tmp_path, monkeypatch):
     root, path = folder(tmp_path)
     with open_use(root) as use:

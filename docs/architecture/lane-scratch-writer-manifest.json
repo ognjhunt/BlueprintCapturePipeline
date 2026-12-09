@@ -3,14 +3,14 @@
   "sources": [
     {
       "path": "src/blueprint_pipeline/control_plane_lane_scratch.py",
-      "sha256": "d45ce99c417a8f17cc85f524886edb471218386b267376a9a09dde4d8764d4fc",
+      "sha256": "7d915cdf45a8fa22e0a37fef9f0c3038edaf6eb45b0c5e0294d95cc430a8be4b",
       "responsibility": "constructor",
       "output_class": "lane_scratch",
       "admission_method": "atomic sealed lease publication",
       "characterization_tests": [
         "tests/test_control_plane_lane_scratch.py"
       ],
-      "review_reference": "2026-10-01 PR #2446: complete current source independently reviewed by /root/plan12h_spec_review SPEC, then different /root/plan12_connected_quality_review QUALITY, including amended working-source confirmation at HEAD dbb6db25aac51dd2851738451d61e63fa2bdef64 with main integration 4666a3c0a752902ce171d0a89820c4398a04e55f; source sha256 d45ce99c417a8f17cc85f524886edb471218386b267376a9a09dde4d8764d4fc. Implemented default-off source only; exact-head hosted gates and enabled all-ten native acceptance remain separate. Prior reference retained: 2026-09-29: independent merged-source SPEC and separate QUALITY at dde688e800cff7bfc5466a41b0aa339ccdc88adc; exact current bytes and responsibilities in handoff evidence 12-whole-feature-independent-merged-SPEC-GO-dde688e80-20260929.md, 12-two-unregistered-writers-independent-SPEC-GO-dde688e80-20260929.md, and 12-eight-writer-independent-QUALITY-GO-dde688e80-20260929.md; hosted CI and native Linux are separate gates",
+      "review_reference": "2026-12-09: removes only the registered-birth branch of create_lane_scratch: with the lane-experiment framework removed, any _registered_birth value is refused with lane_scratch_registered_authority_required before publication; creation, renewal, release, the legacy-mutation refusal and lease admission are byte-identical otherwise. Source sha256 7d915cdf45a8fa22e0a37fef9f0c3038edaf6eb45b0c5e0294d95cc430a8be4b. Independent review is a separate gate. Prior reference retained: 2026-10-01 PR #2446: complete current source independently reviewed by /root/plan12h_spec_review SPEC, then different /root/plan12_connected_quality_review QUALITY, including amended working-source confirmation at HEAD dbb6db25aac51dd2851738451d61e63fa2bdef64 with main integration 4666a3c0a752902ce171d0a89820c4398a04e55f; source sha256 d45ce99c417a8f17cc85f524886edb471218386b267376a9a09dde4d8764d4fc. Implemented default-off source only; exact-head hosted gates and enabled all-ten native acceptance remain separate. Prior reference retained: 2026-09-29: independent merged-source SPEC and separate QUALITY at dde688e800cff7bfc5466a41b0aa339ccdc88adc; exact current bytes and responsibilities in handoff evidence 12-whole-feature-independent-merged-SPEC-GO-dde688e80-20260929.md, 12-two-unregistered-writers-independent-SPEC-GO-dde688e80-20260929.md, and 12-eight-writer-independent-QUALITY-GO-dde688e80-20260929.md; hosted CI and native Linux are separate gates",
       "historical_exceptions": []
     },
     {
@@ -24,22 +24,6 @@
       ],
       "review_reference": "2026-09-29: independent merged-source SPEC and separate QUALITY at dde688e800cff7bfc5466a41b0aa339ccdc88adc; exact current bytes and responsibilities in handoff evidence 12-whole-feature-independent-merged-SPEC-GO-dde688e80-20260929.md, 12-two-unregistered-writers-independent-SPEC-GO-dde688e80-20260929.md, and 12-eight-writer-independent-QUALITY-GO-dde688e80-20260929.md; hosted CI and native Linux are separate gates",
       "historical_exceptions": []
-    },
-    {
-      "path": "src/blueprint_pipeline/native_g1_development_pair.py",
-      "sha256": "bed72494fc1e3659b3a5f076d320ea223f539b2dd25ec046dc5afb7f87b43b91",
-      "responsibility": "payload_consumer",
-      "output_class": "lane_scratch",
-      "admission_method": "atomic lease before new output; opt-in coordinator and controlled direct-worker inode lifetime; legacy diagnostics descriptor capability",
-      "characterization_tests": [
-        "tests/test_native_g1_development_pair.py",
-        "tests/test_g1_scratch_lifetime_admission.py",
-        "tests/test_g1_lifetime_handshake.py"
-      ],
-      "review_reference": "2026-09-29: independent merged-source SPEC and separate QUALITY at dde688e800cff7bfc5466a41b0aa339ccdc88adc; exact current bytes and responsibilities in handoff evidence 12-whole-feature-independent-merged-SPEC-GO-dde688e80-20260929.md, 12-two-unregistered-writers-independent-SPEC-GO-dde688e80-20260929.md, and 12-eight-writer-independent-QUALITY-GO-dde688e80-20260929.md; hosted CI and native Linux are separate gates",
-      "historical_exceptions": [
-        "Non-host/provider outputs retain existing admission; every existing output remains refused."
-      ]
     },
     {
       "path": "scripts/install_live_pipeline_control_plane.sh",
@@ -58,80 +42,17 @@
     },
     {
       "path": "src/blueprint_pipeline/control_plane_scratch_lifetime.py",
-      "sha256": "bc1e569f1e2b5e8a072118b0d1f3e844d9b8b0fcaf26f90405a3f962090a7d02",
+      "sha256": "e1b04cf58db45d9bc393bfbcf327a03b7d10c66766c5e537dfcc0698bc95557e",
       "responsibility": "constructor",
       "output_class": "lane_scratch",
-      "admission_method": "optional protocol publication under root lock and retained shared inode lifetime before first output access",
+      "admission_method": "retained shared inode lifetime under root lock before first output access; publication is the lane-scratch constructor's",
       "characterization_tests": [
         "tests/test_leased_scratch_lifetime.py",
         "tests/test_lane_reference_collection.py"
       ],
-      "review_reference": "2026-09-28: independent ROOT SPEC approval then independent plan12_full_suite_triage QUALITY approval of implementation df6cb19ed47b0d28959a4f3dbf041cf04ffccab8, including this source SHA256 bc1e569f1e2b5e8a072118b0d1f3e844d9b8b0fcaf26f90405a3f962090a7d02; ordered handoff evidence: 12d6-independent-renewed-spec-approval-df6cb19e-20260928.md and 12d6-independent-final-quality-approval-df6cb19e-20260928.md; review-reference-only final head confirmation and exact hosted CI remain separate merge gates",
+      "review_reference": "2026-12-09: removes only LeasedScratchUse.create (the G1 pair's evidence constructor), LeasedScratchUse.inherited and worker_output_lifetime, which lost every caller with the G1 experiment pair; the root lock is now always opened read-only because only create made it. open, probe, refresh, mkdir, borrow, check and close are byte-identical. Source sha256 e1b04cf58db45d9bc393bfbcf327a03b7d10c66766c5e537dfcc0698bc95557e. Independent review is a separate gate. Prior reference retained: 2026-09-28: independent ROOT SPEC approval then independent plan12_full_suite_triage QUALITY approval of implementation df6cb19ed47b0d28959a4f3dbf041cf04ffccab8, including this source SHA256 bc1e569f1e2b5e8a072118b0d1f3e844d9b8b0fcaf26f90405a3f962090a7d02; ordered handoff evidence: 12d6-independent-renewed-spec-approval-df6cb19e-20260928.md and 12d6-independent-final-quality-approval-df6cb19e-20260928.md; review-reference-only final head confirmation and exact hosted CI remain separate merge gates",
       "historical_exceptions": [
         "Unknown initial descriptor identity aborts with explicitly unresolved cleanup; legacy, Arena, external policy-server, containers and unknown descendants do not claim participation."
-      ]
-    },
-    {
-      "path": "src/blueprint_pipeline/native_g1_development_worker.py",
-      "sha256": "032a7d3f7e9441347c8249c36446b77eba9746d8fe9e789fd1a9e9af466015bd",
-      "responsibility": "payload_consumer",
-      "output_class": "lane_scratch",
-      "admission_method": "enrolled target guard before first mkdir through teardown and terminal receipt; controlled inherited handshake",
-      "characterization_tests": [
-        "tests/test_native_g1_development_worker.py",
-        "tests/test_g1_scratch_lifetime_admission.py"
-      ],
-      "review_reference": "2026-09-29: independent merged-source SPEC and separate QUALITY at dde688e800cff7bfc5466a41b0aa339ccdc88adc; exact current bytes and responsibilities in handoff evidence 12-whole-feature-independent-merged-SPEC-GO-dde688e80-20260929.md, 12-two-unregistered-writers-independent-SPEC-GO-dde688e80-20260929.md, and 12-eight-writer-independent-QUALITY-GO-dde688e80-20260929.md; hosted CI and native Linux are separate gates; 2026-10-30 PR3089: root and agent_offerings independently reviewed the beta task/cell authority and full-checkpoint-load checks introduced by 9ce13713d and composed at e7d3c93a6. Existing scratch enrollment, inherited handshake and teardown lifetime remain unchanged. Source SHA256 8e0f4f7d6c141779d98ea49b928de6a7edcc2e0f82ca792ad8248cea9a8f7d94; CPU/regression validation is not native execution evidence. 2026-10-30: agent_offerings independently reviewed the exact capability-specific launch and dependency-matrix selection in f5d1faea80512cb900bf5450705bbd0b721d57e5; source SHA256 d3af2e10d319d24c8afae496875ae7f3a170baf2b987d2e7cb35ca49199c0cfa. Existing lane-scratch admission, handshake, paths and teardown lifetime are unchanged. Independent focused CPU checks and both bounded historical staging paths passed; actual native Kit/GPU execution remains unproven. 2026-11-07: G1 navigation part C (67f0fd5) lets this worker accept a goal_region_navigation scene plan for the navigation candidates only; a manipulation candidate is still refused before launch. Source SHA256 5779e7ef24b5230b85647ceab42b14a1d5c861b2b2372653e077a64a617d7b6b. Lane-scratch admission, inherited handshake, paths and teardown lifetime are unchanged. Review: the G1 session reviews this in part C's PR; CPU checks only, native execution unproven. 2026-11-07: the scene-kind check moves to scene_kind_admitted, which compares a string kind by == so a malformed plan's kind is refused as g1_worker_scene_changed_after_preflight instead of raising TypeError (G1 session review of #3439, item 8). Source SHA256 032a7d3f7e9441347c8249c36446b77eba9746d8fe9e789fd1a9e9af466015bd. Lane-scratch admission, inherited handshake, paths and teardown lifetime are unchanged; CPU checks only, native execution unproven.",
-      "historical_exceptions": [
-        "Legacy/non-lane output compatibility is unchanged; external policy-server and unknown grandchildren remain unproved."
-      ]
-    },
-    {
-      "path": "src/blueprint_pipeline/control_plane_g1_lifetime_adapter.py",
-      "sha256": "3e4f778aa890b3a6ae976da7d1647d95079e58d9c9394818effdddc8387be144",
-      "responsibility": "payload_consumer",
-      "output_class": "lane_scratch",
-      "admission_method": "exact controlled direct-worker proof and bounded startup handshake; inherited close-only ownership",
-      "characterization_tests": [
-        "tests/test_g1_lifetime_handshake.py"
-      ],
-      "review_reference": "2026-09-28: independent ROOT SPEC approval then independent plan12_full_suite_triage QUALITY approval of implementation df6cb19ed47b0d28959a4f3dbf041cf04ffccab8, including this source SHA256 3e4f778aa890b3a6ae976da7d1647d95079e58d9c9394818effdddc8387be144; ordered handoff evidence: 12d6-independent-renewed-spec-approval-df6cb19e-20260928.md and 12d6-independent-final-quality-approval-df6cb19e-20260928.md; review-reference-only final head confirmation and exact hosted CI remain separate merge gates",
-      "historical_exceptions": [
-        "Arbitrary wrappers and containers cannot enroll through this adapter; direct worker participation does not authenticate external input readers."
-      ]
-    },
-    {
-      "path": "src/blueprint_pipeline/control_plane_lane_experiment_birth.py",
-      "responsibility": "constructor",
-      "output_class": "lane_scratch",
-      "admission_method": "root-only protected intent and current policy readback; immutable claim before stage creation; typed private registered birth composes native lease constructor; no-replace target publication and durable birth/current HEAD",
-      "characterization_tests": [
-        "tests/test_registered_experiment_birth.py",
-        "tests/test_registered_experiment_issuer.py",
-        "tests/test_registered_experiment_producer.py",
-        "tests/test_registered_arena_experiments.py",
-        "tests/test_registered_disk_diagnostic_birth.py"
-      ],
-      "historical_exceptions": [],
-      "sha256": "241ffb5c5bc5c2e936758ead6a9c4df0d0b7ab9142ef599228d9003e54d61fb6",
-      "review_reference": "2026-10-01: whole connected ordinary SOURCE SPEC GO by plan12h_spec_review, followed by different whole SOURCE QUALITY GO by plan12_connected_quality_review at exact f61c52cfc3f69f53947bef1719fa818df6bf9b6e; retained handoff evidence 20261001-ordinary-f61-ordered-whole-source-review-go.json; hosted CI and actual installed Linux acceptance remain separate pending gates"
-    },
-    {
-      "path": "src/blueprint_pipeline/control_plane_lane_disk_diagnostic.py",
-      "sha256": "0a199f92ead63366ed59b87a88565e9b1a523445b71fa0d0f9afaf7b0f536caf",
-      "responsibility": "payload_consumer",
-      "output_class": "lane_scratch",
-      "admission_method": "exact root-only creation intent/profile and current owner/lease/authority; protected 37-module source selection and original owned directory FDs; actual two-root fstatvfs report, descriptor closure and distinct completion publication under original budget and expiry",
-      "characterization_tests": [
-        "tests/test_registered_disk_diagnostic_request.py",
-        "tests/test_registered_disk_diagnostic_birth.py",
-        "tests/test_registered_disk_diagnostic_producer.py",
-        "tests/test_registered_disk_diagnostic_actions.py",
-        "tests/test_registered_feature_linux.py"
-      ],
-      "review_reference": "2026-10-02 PR #2446: whole implemented default-off SOURCE SPEC GO by plan12h_spec_review, followed by different whole SOURCE QUALITY GO by plan12_connected_quality_review at exact 28f940f955ac5c68a4c5f7fcede92a4938c23184, including current-main compatible transport leaf source binding and producer closure drift regressions. Fresh exact-head hosted/native gates and genuine all-ten scene acceptance remain separate. Prior reference retained: 2026-10-01: whole connected ordinary SOURCE SPEC GO by plan12h_spec_review, followed by different whole SOURCE QUALITY GO by plan12_connected_quality_review at exact f61c52cfc3f69f53947bef1719fa818df6bf9b6e; retained handoff evidence 20261001-ordinary-f61-ordered-whole-source-review-go.json; hosted CI and actual installed Linux acceptance remain separate pending gates",
-      "historical_exceptions": [
-        "Existing unsealed diagnostic folders remain KEEP; source review is not actual installed Linux acceptance or owner cleanup authority."
       ]
     }
   ]

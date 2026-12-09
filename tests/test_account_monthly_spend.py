@@ -25,6 +25,7 @@ from blueprint_pipeline.paid_resource_admission import (
     require_paid_resource_budget,
 )
 
+from tests.conftest import shipped_default
 from tests.test_gpu_spend_guard import patched_guard  # noqa: F401 - the guard's canned-provider fixture
 from tests.test_paid_spend_meter import write_screening_ledger
 
@@ -123,7 +124,8 @@ def test_the_shipped_config_is_300_dollars_with_400_for_november_2026_and_parses
     assert account.effective_limit(policy, "2026-12") == Decimal("300")
     assert account.effective_limit(policy, "2027-11") == Decimal("300")
     assert account.ALERT_PERCENTS == (50, 80, 100)
-    assert policy["report_path"] == str(account.DEFAULT_ROOT / account.REPORT_FILENAME)
+    shipped_root = shipped_default(account.__name__, "DEFAULT_ROOT")  # conftest keeps tests off the host's
+    assert policy["report_path"] == str(shipped_root / account.REPORT_FILENAME)
     assert policy["policy_sha256"] == "sha256:" + hashlib.sha256(account.SHIPPED_CONFIG_PATH.read_bytes()).hexdigest()
 
 
@@ -133,8 +135,9 @@ def test_the_deploy_installs_the_config_where_the_units_run_the_source_tree():
         text = (REPO / "deploy" / "systemd" / unit).read_text()
         assert f"BLUEPRINT_TASK_EVALUATION_CONTROL_PLANE_REPO={account.INSTALLED_CONFIG_PATH.parents[1]}\n" in text
     capacity = (REPO / "deploy" / "systemd" / "blueprint-control-plane-capacity.service").read_text()
-    assert f"ReadWritePaths=-{account.DEFAULT_ROOT}\n" in capacity
-    assert f"install -d -o blueprint -g blueprint -m 0755 {account.DEFAULT_ROOT}'" in capacity
+    shipped_root = shipped_default(account.__name__, "DEFAULT_ROOT")
+    assert f"ReadWritePaths=-{shipped_root}\n" in capacity
+    assert f"install -d -o blueprint -g blueprint -m 0755 {shipped_root}'" in capacity
 
 
 # ----------------------------- unset means report only -----------------------------

@@ -343,10 +343,6 @@ from blueprint_pipeline.production_blender_runtime import (  # noqa: E402
     ARCHIVE_NAME as BLENDER_ARCHIVE_NAME,
     DEFAULT_ROOT as BLENDER_INSTALL_ROOT,
 )
-from blueprint_pipeline.task_evaluation_configured_controls_autostart_validation import (  # noqa: E402
-    configured_controls_autostart_registry_name,
-    validate_configured_controls_autostart_intent,
-)
 from blueprint_pipeline.control_plane_disk_budget import (  # noqa: E402
     DEFAULT_RESERVATION_ROOT,
     FOOTPRINT_HISTORY_DIRNAME,
@@ -732,9 +728,6 @@ DEFAULT_EPISODE_COMPILATION_RUNTIME_DIRECTORIES = (
 )
 DEFAULT_CONFIGURED_CONTROLS_PLAN_ROOT = (
     "/etc/blueprint/task-evaluation-configured-controls-plans"
-)
-DEFAULT_CONFIGURED_CONTROLS_AUTOSTART_INTENT_ROOT = (
-    "/etc/blueprint/task-evaluation-configured-controls-intents"
 )
 DEFAULT_CONFIGURED_CONTROLS_WEBAPP_SECRET = (
     "/etc/blueprint/provider-secrets/blueprint_task_evaluation_launch_submit_secret"
@@ -2370,200 +2363,6 @@ def _install_configured_controls_runtime_prerequisites(
         "webapp_secret_owner_gid": owner_gid,
         "webapp_secret_mode": "0440",
         "secret_bytes_read": False,
-    }
-
-
-def _install_configured_controls_autostart_registry(
-    *,
-    intent_root: str = DEFAULT_CONFIGURED_CONTROLS_AUTOSTART_INTENT_ROOT,
-    intent_sources: Sequence[str] = (),
-    source_commit: str,
-    account: str = DEFAULT_SERVICE_ACCOUNT,
-    root_uid: int = 0,
-) -> dict[str, Any]:
-    """Install immutable per-scene continuation intent with readback proof.
-
-    This registry is a pre-admission boundary, not universal task inference: a
-    scene-configuration activation is admitted only when its exact team/scene/
-    task intent was provisioned at the same production commit.
-    """
-
-    account_ids = _service_account_ids(account)
-    if account_ids is None:
-        raise ControlPlaneDeployError(
-            f"deploy_configured_controls_account_missing:{account}"
-        )
-    _owner_uid, owner_gid = account_ids
-    root = Path(intent_root).expanduser()
-    if not root.is_absolute() or root.is_symlink():
-        raise ControlPlaneDeployError(
-            "deploy_configured_controls_autostart_intent_root_invalid"
-        )
-    try:
-        root.mkdir(parents=True, exist_ok=True, mode=0o750)
-        if root.is_symlink() or not root.is_dir():
-            raise ControlPlaneDeployError(
-                "deploy_configured_controls_autostart_intent_root_invalid"
-            )
-        metadata = root.stat()
-        if metadata.st_uid != root_uid or metadata.st_gid != owner_gid:
-            os.chown(root, root_uid, owner_gid)
-        if stat.S_IMODE(metadata.st_mode) != 0o750:
-            root.chmod(0o750)
-        readback = root.stat()
-    except OSError as exc:
-        raise ControlPlaneDeployError(
-            "deploy_configured_controls_autostart_intent_root_install_failed"
-        ) from exc
-    if (
-        readback.st_uid != root_uid
-        or readback.st_gid != owner_gid
-        or stat.S_IMODE(readback.st_mode) != 0o750
-    ):
-        raise ControlPlaneDeployError(
-            "deploy_configured_controls_autostart_intent_root_readback_mismatch"
-        )
-
-    entries: list[dict[str, Any]] = []
-    for raw_source in intent_sources:
-        source = Path(raw_source).expanduser()
-        if not source.is_absolute() or source.is_symlink() or not source.is_file():
-            raise ControlPlaneDeployError(
-                "deploy_configured_controls_autostart_intent_source_invalid"
-            )
-        try:
-            payload = source.read_bytes()
-            value = validate_configured_controls_autostart_intent(
-                json.loads(payload)
-            )
-        except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
-            raise ControlPlaneDeployError(
-                "deploy_configured_controls_autostart_intent_source_invalid"
-            ) from exc
-        if value["expected_production_commit"] != source_commit:
-            raise ControlPlaneDeployError(
-                "deploy_configured_controls_autostart_intent_commit_mismatch"
-            )
-        adoption = value["configuration_adoption"]
-        if adoption["mode"] == "explicit_terminal_adoption":
-            from blueprint_pipeline.task_evaluation_configured_controls_autostart_validation import (
-                configured_controls_autostart_adoption_registry_name,
-            )
-
-            destination = root / configured_controls_autostart_adoption_registry_name(
-                team_namespace=value["team_namespace"],
-                scene_id=value["scene_id"],
-                task_id=value["task_id"],
-                source_launch_id=adoption["source_launch_id"],
-            )
-        else:
-            destination = root / configured_controls_autostart_registry_name(
-                team_namespace=value["team_namespace"],
-                scene_id=value["scene_id"],
-                task_id=value["task_id"],
-            )
-        previous_sha256: str | None = None
-        try:
-            if destination.exists():
-                if destination.is_symlink() or not destination.is_file():
-                    raise ControlPlaneDeployError(
-                        "deploy_configured_controls_autostart_intent_conflict"
-                    )
-                previous_payload = destination.read_bytes()
-                try:
-                    previous = validate_configured_controls_autostart_intent(
-                        json.loads(previous_payload)
-                    )
-                except (
-                    UnicodeError,
-                    json.JSONDecodeError,
-                    ValueError,
-                ) as exc:
-                    raise ControlPlaneDeployError(
-                        "deploy_configured_controls_autostart_existing_intent_invalid"
-                    ) from exc
-                if (
-                    previous["team_namespace"] != value["team_namespace"]
-                    or previous["scene_id"] != value["scene_id"]
-                    or previous["task_id"] != value["task_id"]
-                ):
-                    raise ControlPlaneDeployError(
-                        "deploy_configured_controls_autostart_intent_conflict"
-                    )
-                previous_sha256 = _sha256_bytes(previous_payload)
-            if not destination.exists() or destination.read_bytes() != payload:
-                temporary: Path | None = None
-                try:
-                    with tempfile.NamedTemporaryFile(
-                        mode="wb",
-                        dir=root,
-                        prefix=f".{destination.name}.",
-                        delete=False,
-                    ) as stream:
-                        temporary = Path(stream.name)
-                        stream.write(payload)
-                        stream.flush()
-                        os.fsync(stream.fileno())
-                    os.chown(temporary, root_uid, owner_gid)
-                    temporary.chmod(0o440)
-                    os.replace(temporary, destination)
-                    temporary = None
-                    directory_fd = os.open(root, os.O_RDONLY)
-                    try:
-                        os.fsync(directory_fd)
-                    finally:
-                        os.close(directory_fd)
-                finally:
-                    if temporary is not None:
-                        with contextlib.suppress(OSError):
-                            temporary.unlink()
-            else:
-                os.chown(destination, root_uid, owner_gid)
-                destination.chmod(0o440)
-            destination_payload = destination.read_bytes()
-            destination_metadata = destination.stat()
-        except OSError as exc:
-            raise ControlPlaneDeployError(
-                "deploy_configured_controls_autostart_intent_install_failed"
-            ) from exc
-        if (
-            destination.is_symlink()
-            or destination_payload != payload
-            or destination_metadata.st_uid != root_uid
-            or destination_metadata.st_gid != owner_gid
-            or stat.S_IMODE(destination_metadata.st_mode) != 0o440
-        ):
-            raise ControlPlaneDeployError(
-                "deploy_configured_controls_autostart_intent_readback_mismatch"
-            )
-        entries.append(
-            {
-                "path": str(destination),
-                "sha256": _sha256_bytes(payload),
-                "size_bytes": len(payload),
-                "mode": "0440",
-                "expected_production_commit": source_commit,
-                "team_namespace": value["team_namespace"],
-                "scene_id": value["scene_id"],
-                "task_id": value["task_id"],
-                "intent_digest": value["intent_digest"],
-                "configuration_adoption_mode": adoption["mode"],
-                "replaced_previous_sha256": (
-                    previous_sha256
-                    if previous_sha256 != _sha256_bytes(payload)
-                    else None
-                ),
-            }
-        )
-    return {
-        "root": str(root),
-        "root_owner_uid": root_uid,
-        "root_owner_gid": owner_gid,
-        "root_mode": "0750",
-        "status": "provisioned" if entries else "empty_pre_admission_required",
-        "pre_admission_required": True,
-        "entry_count": len(entries),
-        "entries": entries,
     }
 
 
@@ -5518,9 +5317,6 @@ def deploy_control_plane_commit(
     artisan_root: str | Path | None = None,
     artisan_site_packages_root: str | Path | None = None,
     artisan_blender_root: str | Path | None = None,
-    configured_controls_autostart_intent_root: str | Path = (
-        DEFAULT_CONFIGURED_CONTROLS_AUTOSTART_INTENT_ROOT
-    ),
     configured_controls_autostart_intent_sources: Sequence[str] = (),
     scene_preparation_bootstrap_file: str | Path = "/etc/blueprint/task-evaluation-scene-preparation-bootstrap.json",
     controls_autoprovision_bootstrap_file: str | Path = "/etc/blueprint/task-evaluation-controls-autoprovision-bootstrap.json",
@@ -5963,16 +5759,12 @@ def deploy_control_plane_commit(
         configured_controls_runtime = (
             _install_configured_controls_runtime_prerequisites()
         )
-        configured_controls_autostart_registry = (
-            _install_configured_controls_autostart_registry(
-                intent_root=str(configured_controls_autostart_intent_root),
-                intent_sources=configured_controls_autostart_intent_sources,
-                source_commit=commit,
-            )
-        )
+        # The configured-controls intent registry is no longer installed,
+        # created or re-permissioned (retired with control search, owner
+        # 2026-12-09): an existing folder and its files are left exactly as
+        # they are, and nothing reads them on the launch path any more.
         # Controls-autoprovision config + sealed content catalog + env pointer
-        # (Spec B). Runs AFTER the autostart registry so the group-writable
-        # registry permission wins, and BEFORE the unit restart so the config the
+        # (Spec B). Runs BEFORE the unit restart so the config the
         # env pointer names already exists when the worker reads it. The bootstrap
         # is operator-owned; without it the worker stays in the legacy lane and
         # BLUEPRINT_TASK_EVALUATION_CONTROLS_AUTOPROVISION_CONFIG stays unset, so
@@ -6137,9 +5929,6 @@ def deploy_control_plane_commit(
         ),
         "storage_pins_runtime": storage_pins_runtime,
         "configured_controls_runtime": configured_controls_runtime,
-        "configured_controls_autostart_registry": (
-            configured_controls_autostart_registry
-        ),
         "paused_lane_disarm": _paused_lane_disarm_summary(automation_unit_state_receipts),
         "unshipped_trigger_retirement": _unshipped_trigger_retirement_summary(
             unshipped_trigger_receipts
@@ -6500,9 +6289,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=BLENDER_INSTALL_ROOT.parent / 'archives' / BLENDER_ARCHIVE_NAME,
         help="Verified official Linux Blender archive to seal with the Astra authoring runtime.",
     )
+    # Accepted and ignored so an older door script that still passes it keeps
+    # working: the intent registry is no longer installed (owner, 2026-12-09).
     parser.add_argument(
-        "--configured-controls-autostart-intent-root",
-        default=DEFAULT_CONFIGURED_CONTROLS_AUTOSTART_INTENT_ROOT,
+        "--configured-controls-autostart-intent-root", default=None, help=argparse.SUPPRESS
     )
     parser.add_argument(
         "--configured-controls-autostart-intent",
@@ -6596,9 +6386,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             artisan_root=args.artisan_root,
             artisan_site_packages_root=args.artisan_site_packages_root,
             artisan_blender_root=args.artisan_blender_root,
-            configured_controls_autostart_intent_root=(
-                args.configured_controls_autostart_intent_root
-            ),
             configured_controls_autostart_intent_sources=tuple(
                 args.configured_controls_autostart_intent or ()
             ),

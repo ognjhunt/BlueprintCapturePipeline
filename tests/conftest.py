@@ -71,6 +71,52 @@ def _isolated_control_plane_state(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("BLUEPRINT_VALIDATION_VERDICT_ROOT", str(blocked / "verdicts"))
 
 
+#: Module-level host defaults that code writes to, reads, or switches on just because the folder
+#: exists on the machine (module, attribute). ``tests/test_host_default_folders_unreachable.py``
+#: checks each one is redirected inside a test.
+HOST_DEFAULT_FOLDERS = (
+    ("blueprint_pipeline.paid_spend_meter", "DEFAULT_METER_ROOT"),
+    ("blueprint_pipeline.paid_spend_meter_sources", "DEFAULT_SCREENING_QUEUE_ROOT"),
+    ("blueprint_pipeline.account_monthly_spend", "DEFAULT_ROOT"),
+    ("blueprint_pipeline.account_monthly_spend", "HOST_ENVIRONMENT_FILE"),
+    ("blueprint_pipeline.artisan_provider_choice", "DEFAULT_SUCCESSOR_ROOT"),
+    ("blueprint_pipeline.validation_verdict_store", "DEFAULT_ROOT"),
+    ("blueprint_pipeline.host_resident_launch_inputs", "PRODUCTION_LAUNCH_INPUT_ROOTS"),
+    ("blueprint_pipeline.task_evaluation_scene_configuration_toolchain_archive", "DEFAULT_CACHE_PARENT"),
+    ("blueprint_pipeline.meta_sam31", "_HOST_NODE"),
+)
+HOST_PREFIXES = ("/var/lib/blueprint", "/mnt/blueprint-work", "/etc/blueprint")
+_SHIPPED_DEFAULTS: dict[tuple[str, str], object] = {}
+
+
+def shipped_default(module_name: str, attribute: str):
+    """The value the code ships with, for a test that checks it against the deploy files."""
+    return _SHIPPED_DEFAULTS[(module_name, attribute)]
+
+
+@pytest.fixture(autouse=True)
+def _host_default_folders_unreachable(tmp_path_factory, monkeypatch):
+    """On the host these folders exist, and the code above uses them because they exist: the
+    spend meter journals into its default when the parent folder is there, the verdict store
+    writes to its default when its variable is unset or empty, the launch input check switches
+    on. A test run there (or as root anywhere, once one run has made the folder) would write
+    test events into the real spend meter. Each default points at a path that does not exist,
+    so a test behaves the same on a developer machine, in CI and on the host; ``meter_root()``
+    still says "no meter". A test that wants one of these folders sets its own, as before."""
+    import importlib
+
+    missing = tmp_path_factory.getbasetemp() / "host-default-folders-are-not-reachable-from-tests"
+    missing.touch(exist_ok=True)  # a file: nothing exists or can be created beneath it
+    for module_name, attribute in HOST_DEFAULT_FOLDERS:
+        module = importlib.import_module(module_name)
+        value = _SHIPPED_DEFAULTS.setdefault((module_name, attribute), getattr(module, attribute))
+        if isinstance(value, tuple):
+            redirected = tuple(str(missing / str(item).lstrip("/")) for item in value)
+        else:
+            redirected = type(value)(missing / str(value).lstrip("/"))
+        monkeypatch.setattr(module, attribute, redirected)
+
+
 @pytest.fixture(autouse=True)
 def _website_object_spec_agent_off(monkeypatch):
     """The spec research agent is on by default in production (2026-09-27); never

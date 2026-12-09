@@ -35,10 +35,6 @@ from .task_evaluation_configured_scene_revision import (
 )
 from . import task_evaluation_launch_activation_destination as destination_activation
 from . import release_preparation_adoption as adoption_rule
-from .task_evaluation_configured_controls_autostart_validation import (
-    configured_controls_autostart_registry_name,
-    validate_configured_controls_autostart_intent,
-)
 from .task_evaluation_launch_activation_disk import activation_reservation_terms
 from .task_evaluation_launch_activation_claim_recovery import retire_abandoned_activation_claims
 from .task_evaluation_launch_activation_contract import (
@@ -118,9 +114,6 @@ RELEASE_WINDOW_PREFIX_ENV = (
 PROFILE_DIR_ENV = "BLUEPRINT_TASK_EVALUATION_LAUNCH_PROFILE_DIR"
 WEBAPP_CATALOG_ENV = "BLUEPRINT_TASK_EVALUATION_LAUNCH_PROFILE_CATALOG"
 STANDING_AUTHORIZATION_DIR_ENV = "BLUEPRINT_TASK_EVALUATION_STANDING_AUTHORIZATION_DIR"
-CONFIGURED_CONTROLS_AUTOSTART_INTENT_ROOT_ENV = (
-    "BLUEPRINT_TASK_EVALUATION_CONFIGURED_CONTROLS_AUTOSTART_INTENT_ROOT"
-)
 POLICY_CANARY_DISPATCH_QUEUE_ROOT_ENV = (
     "BLUEPRINT_TASK_EVALUATION_POLICY_CANARY_DISPATCH_QUEUE_ROOT"
 )
@@ -856,7 +849,6 @@ def _build_scene_configuration_context(
     standing_authorization_dir: Path,
     service_account: str,
     service_group: str,
-    configured_controls_autostart_intent_root: Path,
     created_storage_pins: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Build server-owned inputs for one Website-started configuration profile."""
@@ -874,43 +866,6 @@ def _build_scene_configuration_context(
             "launch_activation_scene_configuration_context_invalid"
         )
     source_commit = str(activation_request["expected_production_commit"])
-    registry_name = configured_controls_autostart_registry_name(
-        team_namespace=str(activation_request["team_namespace"]),
-        scene_id=str(preparation_request["scene"]["identity"]["id"]),
-        task_id=str(preparation_request["task"]["identity"]["id"]),
-    )
-    intent_source = configured_controls_autostart_intent_root / registry_name
-    # An absent continuation intent does not block initial configuration; the
-    # progression worker still refuses controls until a valid intent exists.
-    continuation_provisioned = (
-        intent_source.is_file() and not intent_source.is_symlink()
-    )
-    if continuation_provisioned:
-        try:
-            intent = validate_configured_controls_autostart_intent(
-                _read_json(
-                    intent_source,
-                    blocker="launch_activation_configured_controls_autostart_intent_invalid",
-                )
-            )
-        except (OSError, ValueError) as exc:
-            raise TaskEvaluationLaunchActivationWorkerError(
-                "launch_activation_configured_controls_autostart_intent_invalid"
-            ) from exc
-        if (
-            intent["expected_production_commit"] != source_commit
-            or intent["configuration_source_commit"] != source_commit
-            or intent["configuration_adoption"]
-            != {"mode": "same_commit_automatic"}
-            or intent["team_namespace"] != activation_request["team_namespace"]
-            or intent["scene_id"]
-            != preparation_request["scene"]["identity"]["id"]
-            or intent["task_id"]
-            != preparation_request["task"]["identity"]["id"]
-        ):
-            raise TaskEvaluationLaunchActivationWorkerError(
-                "launch_activation_configured_controls_autostart_intent_mismatch"
-            )
     unresolved_construction_envelope = Path(
         str(construction_input.get("construction_envelope_path") or "")
     )
@@ -1003,20 +958,12 @@ def _build_scene_configuration_context(
         "initial_provider_zero": str(
             activation_materialized["lineage.initial_provider_zero"]
         ),
-        # Empty when no continuation is authorized yet: the lane skips the
-        # intent step and the profile is built without the continuation input,
-        # which is exactly what the progression worker refuses to act on.
-        "configured_controls_autostart_intent_source": (
-            str(intent_source.resolve()) if continuation_provisioned else ""
-        ),
-        "configured_controls_autostart_intent_artifacts": (
-            str(
-                Path(activation_root / "launch-set")
-                / "task_evaluation_configured_controls_autostart_intent.v1.json"
-            )
-            if continuation_provisioned
-            else ""
-        ),
+        # Configured-controls intents are no longer bound (retired with control
+        # search, owner 2026-12-09): the registry is not read and these stay
+        # empty, exactly as they were for every activation without an intent,
+        # so the context file of a Website job keeps the same bytes.
+        "configured_controls_autostart_intent_source": "",
+        "configured_controls_autostart_intent_artifacts": "",
         "python": sys.executable,
         "service_account": service_account,
         "service_group": service_group,
@@ -1228,7 +1175,6 @@ def process_launch_activation_queue(
     standing_authorization_dir: str | Path,
     scene_construction_queue_root: str | Path | None = None,
     scene_configuration_toolchain_root: str | Path | None = None,
-    configured_controls_autostart_intent_root: str | Path | None = None,
     # Still accepted because the deployed unit passes it; nothing is queued there.
     policy_canary_dispatch_queue_root: str | Path | None = None,
     source_commit: str | None = None,
@@ -1363,27 +1309,6 @@ def process_launch_activation_queue(
                     raise TaskEvaluationLaunchActivationWorkerError(
                         "launch_activation_scene_configuration_toolchain_missing"
                     )
-                if configured_controls_autostart_intent_root is None:
-                    raise TaskEvaluationLaunchActivationWorkerError(
-                        "launch_activation_configured_controls_autostart_intent_root_missing"
-                    )
-                raw_autostart_root = Path(
-                    configured_controls_autostart_intent_root
-                ).expanduser()
-                if raw_autostart_root.is_symlink():
-                    raise TaskEvaluationLaunchActivationWorkerError(
-                        "launch_activation_configured_controls_autostart_intent_root_invalid"
-                    )
-                try:
-                    resolved_autostart_root = raw_autostart_root.resolve(strict=True)
-                except OSError as exc:
-                    raise TaskEvaluationLaunchActivationWorkerError(
-                        "launch_activation_configured_controls_autostart_intent_root_invalid"
-                    ) from exc
-                if not resolved_autostart_root.is_dir():
-                    raise TaskEvaluationLaunchActivationWorkerError(
-                        "launch_activation_configured_controls_autostart_intent_root_invalid"
-                    )
                 context = _build_scene_configuration_context(
                     activation_request=request,
                     preparation_request=preparation_request,
@@ -1402,9 +1327,6 @@ def process_launch_activation_queue(
                     ).resolve(),
                     service_account=service_account,
                     service_group=service_group,
-                    configured_controls_autostart_intent_root=(
-                        resolved_autostart_root
-                    ),
                     created_storage_pins=created_storage_pins,
                 )
                 context_path = (
@@ -1571,9 +1493,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--scene-configuration-toolchain-root",
         default=os.getenv(SCENE_CONFIGURATION_TOOLCHAIN_ROOT_ENV, ""),
     )
+    # Accepted and ignored: configured-controls intents are no longer bound
+    # (owner, 2026-12-09). Installed units may still set
+    # BLUEPRINT_TASK_EVALUATION_CONFIGURED_CONTROLS_AUTOSTART_INTENT_ROOT; the
+    # worker no longer reads it, whether it is set, names a missing folder or
+    # names a folder with files.
     parser.add_argument(
-        "--configured-controls-autostart-intent-root",
-        default=os.getenv(CONFIGURED_CONTROLS_AUTOSTART_INTENT_ROOT_ENV, ""),
+        "--configured-controls-autostart-intent-root", default="", help=argparse.SUPPRESS
     )
     parser.add_argument(
         "--policy-canary-dispatch-queue-root",
@@ -1610,7 +1536,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.episode_compilation_output_root,
         args.scene_construction_queue_root,
         args.scene_configuration_toolchain_root,
-        args.configured_controls_autostart_intent_root,
         args.policy_canary_dispatch_queue_root,
         args.activation_root,
         args.repository_root,
@@ -1642,7 +1567,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             episode_compilation_output_root=args.episode_compilation_output_root,
             scene_construction_queue_root=args.scene_construction_queue_root,
             scene_configuration_toolchain_root=args.scene_configuration_toolchain_root,
-            configured_controls_autostart_intent_root=args.configured_controls_autostart_intent_root,
             policy_canary_dispatch_queue_root=(
                 args.policy_canary_dispatch_queue_root
             ),

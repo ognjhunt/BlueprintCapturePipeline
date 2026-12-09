@@ -231,8 +231,16 @@ def test_completed_upload_reaches_execute_only_dispatch_boundary(tmp_path, monke
         except Exception as exc:
             pytest.fail(str(exc))
 
-    controls = tmp_path / "controls-intents"
-    controls.mkdir()
+    # Money proof (owner, 2026-12-09): a valid intent registered for exactly this
+    # team, scene and task, named by the variable the installed unit still sets,
+    # is not bound, so the paid-lane preparation plans no autostart step.
+    from tests.test_task_evaluation_launch_activation_worker import _configured_controls_intent_root
+    controls = _configured_controls_intent_root(tmp_path, {
+        "team_namespace": request["team_namespace"], "expected_production_commit": SHA,
+        "scene": {"identity": {"id": request["scene"]["identity"]["id"]}},
+        "task": {"identity": {"id": request["task"]["identity"]["id"]}}})
+    assert len(list(controls.glob("*.json"))) == 1
+    monkeypatch.setenv("BLUEPRINT_TASK_EVALUATION_CONFIGURED_CONTROLS_AUTOSTART_INTENT_ROOT", str(controls))
     run = process_launch_activation_queue(
         queue_root=tmp_path / "activation-queue", preparation_queue_root=queue,
         preparation_input_root=tmp_path / "worker-inputs", activation_root=tmp_path / "activations",
@@ -243,16 +251,20 @@ def test_completed_upload_reaches_execute_only_dispatch_boundary(tmp_path, monke
         profile_dir=tmp_path / "profiles", webapp_catalog=tmp_path / "catalog.json",
         standing_authorization_dir=tmp_path / "authorizations", scene_construction_queue_root=tmp_path / "construction",
         scene_configuration_toolchain_root=astra_toolchain_fixture(tmp_path / "toolchain", SHA, monkeypatch),
-        configured_controls_autostart_intent_root=controls, source_commit=SHA, fetcher=fetch, preparer=inspect_plan)
+        source_commit=SHA, fetcher=fetch, preparer=inspect_plan)
     assert len(plans) == 1, run
     assert plans[0]["status"] == "validated_no_commands_run"
     assert plans[0]["provider_allocation_performed"] is False
     assert plans[0]["paid_inference_performed"] is False
     assert {row["step_id"] for row in plans[0]["planned_steps"]} >= {
         "provider_bundle", "paid_authority", "allocator_dry_run", "live_profile", "standing_authorization"}
+    assert "configured_controls_autostart_intent" not in {row["step_id"] for row in plans[0]["planned_steps"]}
+    assert not [part for row in plans[0]["planned_steps"] for part in row["argv"] if "autostart" in part]
     assert run["results"][0]["status"] == "profile_authority_materialized_no_execution", run
     profile = json.loads(next((tmp_path / "profiles").glob("*.json")).read_text())
     assert profile["task_evaluation_run"]["evaluation_episode_executed"] is False
+    assert "configured_controls_autostart_intent" not in {row["name"] for row in profile["immutable_inputs"]}
+    assert not list((tmp_path / "activations").rglob("task_evaluation_configured_controls_autostart_intent*.json"))
     _rehearse_dispatch(tmp_path, monkeypatch, profile)
 
 

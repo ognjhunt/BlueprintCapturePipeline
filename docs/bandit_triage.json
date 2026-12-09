@@ -361,18 +361,6 @@
       "test_id": "B102"
     },
     {
-      "disposition": "mitigated_by_control",
-      "expires_on": "2027-02-04",
-      "filename": "src/blueprint_pipeline/control_plane_lane_experiment_retirement.py",
-      "fingerprint": "e8e9f6f2f8db97c73f9f761e5f017394e136dbd1ef384b4e68604f68c671f35d",
-      "line_number": 73,
-      "owner": "@ognjhunt",
-      "reason": "The executable configuration path is fixed under /opt/blueprint/operator-door, with no repository fallback. The shared _Files.read(protected=True) validates root-owned non-writable ancestry, regular bounded single-link files, O_NOFOLLOW held descriptors and identity/version proof before and after compile/exec; policy, enablement and budget are parsed from the protected exact cohort. Re-confirmed 2026-11-06 by the owner (session approval) at this unchanged code fingerprint; see docs/audits/2026-11-06-bandit-triage-review-packet.md.",
-      "reviewed_on": "2026-11-06",
-      "severity": "MEDIUM",
-      "test_id": "B102"
-    },
-    {
       "disposition": "false_positive",
       "expires_on": "2027-02-04",
       "filename": "src/blueprint_pipeline/asset_authoring_sandbox.py",
