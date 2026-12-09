@@ -360,10 +360,6 @@ jmespath==1.1.0 \
     # via
     #   boto3
     #   botocore
-json-numpy==2.1.1 \
-    --hash=sha256:3e6260fc29626e7a6a60d52a1f9ad8f522a9051f57ac55d5dfdeeaba55d4a835 \
-    --hash=sha256:91e45b756c1345f478651c3d7e767a7488335f34a3d500ef7829b917a8043c28
-    # via blueprint-capture-pipeline
 jsonschema==4.26.0 \
     --hash=sha256:0c26707e2efad8aa1bfc5b7ce170f3fccc2e4918ff85989ba9ffa9facb2be326 \
     --hash=sha256:d489f15263b8d200f8387e64b4c3a75f06629559fb73deb8fdfb525f2dab50ce
@@ -470,7 +466,6 @@ numpy==2.3.1 \
     --hash=sha256:ee8340cb48c9b7a5899d1149eece41ca535513a9698098edbade2a8e7a84da77
     # via
     #   blueprint-capture-pipeline
-    #   json-numpy
     #   optuna
     #   scipy
     #   usd-convert-gsplat
