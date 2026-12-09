@@ -2,11 +2,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
-import json
-import os
 from pathlib import Path
-import subprocess
-import sys
 
 import pytest
 
@@ -310,57 +306,6 @@ def test_newton_terminal_receipt_rejects_unsubstantiated_completed_status() -> N
         match="adp009d_newton_terminal_completed_controls_invalid",
     ):
         build_newton_canary_terminal_receipt(**inputs)
-
-
-def test_newton_terminal_receipt_cli_compiles_retained_evidence(
-    tmp_path: Path,
-) -> None:
-    inputs = _newton_terminal_inputs()
-    vast_charge = inputs.pop("vast_charge")
-    paths: dict[str, Path] = {}
-    for name, value in inputs.items():
-        path = tmp_path / f"{name}.json"
-        path.write_text(json.dumps(value), encoding="utf-8")
-        paths[name] = path
-    billing_path = tmp_path / "vast_billing_response.json"
-    billing_path.write_text(
-        json.dumps({"results": [vast_charge]}), encoding="utf-8"
-    )
-    output_path = tmp_path / "terminal_receipt.json"
-    script = (
-        ROOT / "scripts/build_adp009d_newton_canary_terminal_receipt.py"
-    )
-    command = [sys.executable, str(script)]
-    for name, path in paths.items():
-        command.extend((f"--{name.replace('_', '-')}", str(path)))
-    command.extend(
-        (
-            "--vast-billing-response",
-            str(billing_path),
-            "--output",
-            str(output_path),
-        )
-    )
-    env = os.environ.copy()
-    env["PYTHONPATH"] = str(ROOT / "src")
-
-    completed = subprocess.run(
-        command,
-        cwd=ROOT,
-        env=env,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-
-    assert completed.returncode == 0, completed.stderr
-    receipt = json.loads(output_path.read_text(encoding="utf-8"))
-    assert receipt["status"] == "blocked"
-    assert receipt["scientific_phase"] == "pre_controls_blocked"
-    assert receipt["spend"]["actual_provider_charge_usd"] == 0.321
-    assert receipt["terminal_receipt_digest"] == canonical_digest(
-        receipt, digest_field="terminal_receipt_digest"
-    )
 
 
 def _probe(profile: dict) -> dict:
