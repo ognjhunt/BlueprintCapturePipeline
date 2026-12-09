@@ -960,11 +960,12 @@ def test_a_run_under_the_shortened_launch_id_keeps_a_long_activation_pinned(tmp_
     keeps it.
     """
 
-    from blueprint_pipeline.task_evaluation_configured_controls_progression import _bounded_launch_id
+    from blueprint_pipeline.control_plane_pin_proofs import _bounded_launch_id
 
     owner = "scene-" + "x" * 176 + "-controls"
     launch_id = _bounded_launch_id(owner)
     assert launch_id != owner + "-launch" and launch_id.endswith("-launch")
+    assert len(launch_id) <= 192 and _bounded_launch_id(owner) == launch_id
     args = _args(tmp_path)
     queue = _activation_queue(tmp_path, args)
     result_path = _activation_result(queue, owner)

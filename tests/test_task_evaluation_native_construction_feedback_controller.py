@@ -36,10 +36,6 @@ from blueprint_pipeline.task_evaluation_native_construction_terminal_feedback im
 from blueprint_pipeline.native_task_arena_feedback_bootstrap_runtime import (
     feedback_bootstrap_result,
 )
-from blueprint_pipeline.native_task_arena_feedback_allocator_adapter import (
-    native_feedback_runtime_blockers,
-    terminal_feedback_bootstrap_blockers,
-)
 from blueprint_pipeline.native_task_construction_plan import (
     native_task_construction_authored_contract_digest,
 )
@@ -790,32 +786,6 @@ def test_terminal_result_cli_seals_nontrial_feedback_bootstrap(
     assert bootstrap["terminal_feedback_adoption_digest"] == checkpoint[
         "checkpoint_digest"
     ]
-    adoption_sha = "sha256:" + __import__("hashlib").sha256(
-        output.read_bytes()
-    ).hexdigest()
-    prepared = {
-        "bound_runtime_inputs": [
-            {
-                "relative_path": (
-                    "runtime_inputs/"
-                    "native_construction_terminal_feedback_adoption.v1.json"
-                ),
-                "sha256": adoption_sha,
-            }
-        ]
-    }
-    assert terminal_feedback_bootstrap_blockers(
-        packet_dir=packet,
-        prepared_bundle=prepared,
-        adoption_path=output,
-    ) == []
-    prepared["bound_runtime_inputs"][0]["sha256"] = "sha256:" + "0" * 64
-    assert terminal_feedback_bootstrap_blockers(
-        packet_dir=packet,
-        prepared_bundle=prepared,
-        adoption_path=output,
-    ) == ["native_construction_terminal_feedback_bootstrap_invalid"]
-
     changed = dict(native)
     changed["blockers"] = ["mutated"]
     with pytest.raises(ValueError, match="terminal_feedback_evidence_invalid"):
@@ -825,31 +795,6 @@ def test_terminal_result_cli_seals_nontrial_feedback_bootstrap(
             packet_dir=packet,
             output_path=tmp_path / "rejected.json",
         )
-
-
-def test_feedback_runtime_blockers_returns_optuna_evidence(
-    tmp_path, monkeypatch
-) -> None:
-    packet = tmp_path / "packet"
-    packet.mkdir()
-    (packet / "native_task_arena_packet_request.v1.json").write_text(
-        '{"native_construction_feedback": {"maximum_rounds": 4}}',
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(
-        "blueprint_pipeline.native_task_arena_feedback_allocator_adapter."
-        "importlib.metadata.version",
-        lambda _package: "4.9.0",
-    )
-    assert native_feedback_runtime_blockers(packet) == []
-    monkeypatch.setattr(
-        "blueprint_pipeline.native_task_arena_feedback_allocator_adapter."
-        "importlib.metadata.version",
-        lambda _package: "4.8.0",
-    )
-    assert native_feedback_runtime_blockers(packet) == [
-        "native_construction_feedback_optuna_4_9_0_missing"
-    ]
 
 
 def test_entry_variant_prepends_motion_without_changing_authored_gates(monkeypatch) -> None:

@@ -47,6 +47,7 @@ id the launch paths derive for a long id, with their own functions.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -151,15 +152,33 @@ def _launch_evidence_names(owner):
     The original proofs' names, ``<id>-launch`` for every activation (configured
     controls activations such as ``<run>-controls`` launch that way too), and the
     bounded launch id each launch path derives for an id too long for that: from
-    the paths' own functions, so the two can never drift. A name this cannot
-    derive fails the proof rather than being skipped.
+    the paths' own functions, so the two can never drift (the retired configured
+    controls path's derivation lives on below, unchanged, for the runs it left).
+    A name this cannot derive fails the proof rather than being skipped.
     """
 
-    from .task_evaluation_configured_controls_progression import _bounded_launch_id as controls_launch_id
     from .task_evaluation_scene_configuration_activation_automation import _bounded_launch_id as scene_launch_id
 
-    names = (*_evidence_names(owner), owner + "-launch", controls_launch_id(owner), scene_launch_id(owner))
+    names = (*_evidence_names(owner), owner + "-launch", _bounded_launch_id(owner), scene_launch_id(owner))
     return tuple(dict.fromkeys(names))
+
+
+def _bounded_launch_id(activation_id: str) -> str:
+    """The launch id the retired configured-controls progression derived for an activation.
+
+    Moved here unchanged from ``task_evaluation_configured_controls_progression``
+    (removed) so runs it launched under a bounded id stay recognised.
+    """
+
+    readable = activation_id + "-launch"
+    if _IDENTIFIER.fullmatch(readable) is not None:
+        return readable
+    prefix = activation_id[:150].rstrip("._-")
+    token = hashlib.sha256(activation_id.encode("utf-8")).hexdigest()[:24]
+    bounded = f"{prefix}-{token}-launch"
+    if _IDENTIFIER.fullmatch(bounded) is None:
+        raise RuntimeError("configured_controls_progression_launch_id_invalid")
+    return bounded
 
 
 def _queue_root_named(queue_roots, name):
