@@ -42,7 +42,6 @@ attempt completed. Production proof additionally requires:
 | `adp-gaussian-excision` | `build_gaussian_excision_live_profile.py` |
 | `adp-retained-scene-gpu-render` | `build_retained_scene_render_live_profile.py` |
 | `adp-usd-content-agents` | `build_content_agents_live_profile.py` |
-| `adp-usd-joint-agent` | `build_joint_agent_live_profile.py` |
 | `adp009b-exact-simready-isaac` | `build_simready_isaac_live_profile.py` |
 | `semantic-sam31-source-tracks` | `build_sam31_source_tracks_live_profile.py` |
 | `semantic-teacher-image-edit` | `build_semantic_teacher_image_edit_live_profile.py` |

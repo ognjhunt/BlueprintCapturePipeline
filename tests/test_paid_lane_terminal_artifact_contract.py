@@ -38,7 +38,6 @@ PAID_LANE_MODULES = (
     "adp_aura_author_smoke_vast.py",
     "adp_content_agents_vast.py",
     "adp_gaussian_excision_vast.py",
-    "adp_joint_agent_vast.py",
     "adp_retained_scene_render_vast.py",
     "native_task_arena_vast.py",
     "native_task_arena_warm_vast.py",
