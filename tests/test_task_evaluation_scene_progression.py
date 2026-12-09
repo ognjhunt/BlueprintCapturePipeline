@@ -275,25 +275,33 @@ def test_hermetic_preparation_storage_has_nothing_to_settle():
         settle_preparation_storage(reservation, {'status': 'blocked'})
 
 
-@pytest.mark.parametrize("installed", [False, True])
-def test_registered_terminal_adoption_does_not_restart_completed_scene_factory(context, monkeypatch, installed):
+@pytest.mark.parametrize("phase", ["configured_controls", "configured_controls_adoption"])
+def test_adopted_controls_state_is_refused_without_reading_the_controls_registry(context, monkeypatch, phase):
+    """Retired with control search (owner, 2026-12-09): an intent an earlier pass parked on an adopted controls
+    state is refused; nothing reads the controls registry, rebuilds the scene or reserves an attempt."""
     from blueprint_pipeline import task_evaluation_controls_autoprovision as controls
+    from blueprint_pipeline import task_evaluation_controls_terminal_adoption as adoption
     config_path = configuration(context, monkeypatch)
     engine.process_scene_intents(config_path=config_path)
     directory = context[0]['intent_path'].parent
     intent = json.loads((directory/'intent.json').read_text())
     previous = state.load_progression(directory, intent)
-    state.advance(directory, intent, previous, status='running', phase='scene_configuration',
-        state={**previous['state'], 'activation': {'path': 'retained-activation'}}, blockers=[], now=time.time())
+    state.advance(directory, intent, previous, status='awaiting_execution', phase=phase,
+        state={**previous['state'], 'activation': {'path': 'retained-activation'},
+               'configured_scene_terminal_adoption': {'source_launch_id': 'completed-scene'}},
+        blockers=[], now=time.time())
     controls_config = write(config_path.parent/'controls-config.json', {'scene_root': str(directory.parent)})
     monkeypatch.setenv(controls.CONFIG_ENV, str(controls_config))
-    monkeypatch.setattr(controls, '_registered_terminal_adoption', lambda **kw: {'status': 'installed_terminal_adoption', 'source_launch_id': 'completed-scene'} if installed else None)
-    from blueprint_pipeline import task_evaluation_controls_terminal_adoption as adoption
-    monkeypatch.setattr(adoption, 'terminal_adoption_source', lambda **kw: {'adoption': {'source_launch_id': 'completed-scene'}})
+    monkeypatch.setattr(controls, '_registered_terminal_adoption', lambda **kw: pytest.fail('registry read'))
+    monkeypatch.setattr(adoption, 'terminal_adoption_source', lambda **kw: pytest.fail('adoption source read'))
     monkeypatch.setattr(engine, '_source', lambda *a, **kw: pytest.fail('completed scene must not be reconstructed'))
+    before = sorted(directory.joinpath('attempts').glob('*.json'))
     result = engine.process_scene_intents(config_path=config_path)
-    assert result['results'][0]['phase'] == ('configured_controls' if installed else 'configured_controls_adoption')
+    row = result['results'][0]
+    assert (row['status'], row['phase'], row['blockers']) == (
+        'needs_input', 'configured_controls', ['configured_controls_retired_2026_12_09'])
     assert result['provider_allocation_performed'] is False
+    assert sorted(directory.joinpath('attempts').glob('*.json')) == before
 
 
 def test_configured_owner_scope_does_not_touch_other_intents_or_shared_cursor(context, monkeypatch):
@@ -331,27 +339,48 @@ def test_validation_progress_heartbeat_lands_in_scene_directory(context, monkeyp
     assert progress.heartbeat("outside") is None
 
 
-def test_team_evaluation_does_not_rebuild_prepared_scene(context, monkeypatch):
-    config = configuration(context, monkeypatch)
+def _stored_configured_controls_intent(context, field):
+    """An intent intake stored before it refused the configured-controls fields."""
+    from tests.stored_scene_intent_fixture import stage_stored_intent
     args, _ = context
     path = args['intent_path']
     intent = json.loads(path.read_text())
-    intent['request']['task']['evaluation_source'] = {
-        'evaluation_run_id':'team-eval', 'source_launch_id':'delivered-scene',
-        'source_profile_digest':'sha256:'+'a'*64,
-        'configured_scene_revision_digest':'sha256:'+'b'*64}
-    from blueprint_pipeline import task_evaluation_scene_intake as intake
-    intent['request']['submission_id'] = 'team-eval'
-    owner = intake.stage_scene_intent(value=intent['request'], queue_root=path.parent.parent,
+    intent['request']['task'][field] = {
+        'evaluation_source': {'evaluation_run_id': 'team-eval', 'source_launch_id': 'delivered-scene',
+                              'source_profile_digest': 'sha256:'+'a'*64,
+                              'configured_scene_revision_digest': 'sha256:'+'b'*64},
+        'robot_binding_id': 'selected-arm',
+        'robot_binding_digest': 'sha256:'+'9'*64}[field]
+    intent['request']['submission_id'] = 'stored-' + field.replace('_', '-')
+    owner = stage_stored_intent(value=intent['request'], queue_root=path.parent.parent,
         authenticated_client=intent['authenticated_issuer'], trusted_clients={intent['authenticated_issuer']},
         now=intent['accepted_at_epoch'])
-    path = path.parent.parent / owner['intent_id'] / 'intent.json'
-    before = list(path.parent.joinpath('attempts').glob('*.json'))
-    result = engine.process_scene_intents(config_path=config, only_intent_id=owner['intent_id'])
-    assert result['results'][0]['phase'] == 'selected_team_evaluation', result
-    assert result['results'][0]['status'] == 'awaiting_execution'
-    assert before == list(path.parent.joinpath('attempts').glob('*.json'))
+    return path.parent.parent / owner['intent_id']
+
+
+@pytest.mark.parametrize("field", ["evaluation_source", "robot_binding_id", "robot_binding_digest"])
+def test_stored_configured_controls_intent_is_refused_after_settlement_and_reserves_nothing(context, monkeypatch, field):
+    """Retired with control search (owner, 2026-12-09): one fixed blocker, no attempt file, no fetch, no factory
+    output; the ended-authority settlement, which releases money, still runs first."""
+    config = configuration(context, monkeypatch)
+    directory = _stored_configured_controls_intent(context, field)
+    settled = []
+    real_settle = engine._settle_ended_authority
+    def settle(**kwargs):
+        settled.append(kwargs['intent']['intent_id'])
+        return real_settle(**kwargs)
+    monkeypatch.setattr(engine, '_settle_ended_authority', settle)
+    monkeypatch.setattr(engine, '_source', lambda *a, **kw: pytest.fail('no source fetch for a refused intent'))
+    from blueprint_pipeline import task_evaluation_scene_intake as intake
+    monkeypatch.setattr(intake, 'reserve_scene_attempt', lambda **kw: pytest.fail('no reservation'))
+    result = engine.process_scene_intents(config_path=config, only_intent_id=directory.name)
+    row = result['results'][0]
+    assert (row['status'], row['phase'], row['blockers']) == (
+        'needs_input', 'configured_controls', ['configured_controls_retired_2026_12_09']), result
+    assert settled == [directory.name]
+    assert not directory.joinpath('attempts').exists() or list(directory.joinpath('attempts').iterdir()) == []
     assert not Path(json.loads(config.read_text())['factory_output_root']).exists()
+    assert result['provider_allocation_performed'] is False
 
 
 def test_catch_all_refusal_records_its_outcome_and_a_sealed_one_stops_new_execution(context, monkeypatch):

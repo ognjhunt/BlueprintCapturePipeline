@@ -40,6 +40,8 @@ from .task_evaluation_scene_intent_contracts import (
     ARTICULATION_JOINT_TYPES,
     ATTEMPT_SCHEMA,
     CLIENTS_ENV,
+    CONFIGURED_CONTROLS_FIELDS,
+    CONFIGURED_CONTROLS_RETIRED_BLOCKER,
     INTENT_SCHEMA,
     NAVIGATION_STRATEGY,
     REQUEST_SCHEMA,
@@ -136,6 +138,8 @@ def stage_scene_intent(*, value: Mapping[str, Any], queue_root: str | Path,
              "issuer_not_authorized")
     moment = datetime.now(timezone.utc).timestamp() if now is None else now
     request = validate_request(value, now=moment)
+    # Retired with control search (owner, 2026-12-09): refused before anything is written.
+    _require(not any(key in request["task"] for key in CONFIGURED_CONTROLS_FIELDS), CONFIGURED_CONTROLS_RETIRED_BLOCKER)
     from .website_preparation_revision_identity import requires_retained_authority
     if requires_retained_authority(request):
         from .website_preparation_authority import require_retained_preparation_authority

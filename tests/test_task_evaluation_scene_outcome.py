@@ -180,6 +180,9 @@ SPENT_ALLOWANCES = [
      "source_kind_unsupported"),
     ("needs_input", "policy_capability", ["scene_policy_checkpoint_capability_unavailable"],
      "policy_capability_unavailable"),
+    # The configured-controls path, retired with control search (owner, 2026-12-09).
+    ("needs_input", "configured_controls", ["configured_controls_retired_2026_12_09"],
+     "policy_capability_unavailable"),
     ("blocked", "preparation", ["website_task_family_unknown"], "task_family_unsupported"),
     # (g) authority or time expiry is Blueprint's sponsorship: setup_repair, terminal.
     ("blocked", "authority", ["scene_intake_authority_expired"], "authority_expired"),

@@ -31,6 +31,7 @@ from blueprint_pipeline.decision_evidence_contracts import (
     cross_runtime_canonical_digest,
 )
 from tests.test_task_evaluation_scene_intake import request as owner_request
+from tests.stored_scene_intent_fixture import stage_stored_intent
 
 
 COMMIT = "d" * 40
@@ -315,7 +316,7 @@ def _env(tmp_path: Path, *, commit: str = COMMIT, source_cost: float = 2.0, poli
     owner["execution"].update(max_total_spend_usd=8, max_paid_attempts=4,
                               allowed_providers=["vast"], expires_at_epoch=now + 3600)
     owner["consent"]["accepted_at_epoch"] = now - 1
-    receipt = intake.stage_scene_intent(value=owner, queue_root=intake_root,
+    receipt = stage_stored_intent(value=owner, queue_root=intake_root,
                                          authenticated_client="blueprint-webapp",
                                          trusted_clients={"blueprint-webapp"}, now=now)
     intent_id = receipt["intent_id"]
@@ -752,6 +753,8 @@ def test_selected_evaluation_cannot_complete_without_terminal_evidence(tmp_path)
     result = engine._advance_intent(env["directory"], env["intent"], config, env["release"],
         resolver=None, publisher=None, submitter=None, status_reader=None,
         activation_provisioner=None, now=env["now"])
-    assert result["status"] == "awaiting_execution"
-    assert result["phase"] == "selected_team_evaluation"
+    # Retired with control search (owner, 2026-12-09): no terminal evidence, so the intent is refused.
+    assert result["status"] == "needs_input"
+    assert result["phase"] == "configured_controls"
+    assert result["blockers"] == ["configured_controls_retired_2026_12_09"]
     assert result["result_reference"] is None
