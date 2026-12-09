@@ -117,22 +117,6 @@
       "review_reference": "2026-10-01: whole connected ordinary SOURCE SPEC GO by plan12h_spec_review, followed by different whole SOURCE QUALITY GO by plan12_connected_quality_review at exact f61c52cfc3f69f53947bef1719fa818df6bf9b6e; retained handoff evidence 20261001-ordinary-f61-ordered-whole-source-review-go.json; hosted CI and actual installed Linux acceptance remain separate pending gates"
     },
     {
-      "path": "src/blueprint_pipeline/control_plane_registered_checkpoint_cache.py",
-      "responsibility": "constructor",
-      "output_class": "lane_scratch",
-      "admission_method": "root-issued owner/policy/inventory-bound intent and approved size budget; live disk reservation before stage; no-replace checkpoint birth, sealed lease and marker, fill-only current authority; exact retained use through bounded fetch and verification; ready only after complete verified fill",
-      "characterization_tests": [
-        "tests/test_registered_checkpoint_cache.py",
-        "tests/test_registered_experiment_reference_gates.py",
-        "tests/test_registered_feature_linux.py"
-      ],
-      "historical_exceptions": [
-        "Needed checkpoint cache remains owner_review and KEEP; expiry is not deletion authority."
-      ],
-      "sha256": "13296b8738933940c3f545479d4d55c6ee8039635b8fd01e185d41bca96ec731",
-      "review_reference": "2026-09-29: independent exact-source SPEC at dde688e800cff7bfc5466a41b0aa339ccdc88adc in 12-two-unregistered-writers-independent-SPEC-GO-dde688e80-20260929.md; different QUALITY in 12-eight-writer-independent-QUALITY-GO-dde688e80-20260929.md; hosted CI and native Linux remain separate gates"
-    },
-    {
       "path": "src/blueprint_pipeline/control_plane_lane_disk_diagnostic.py",
       "sha256": "0a199f92ead63366ed59b87a88565e9b1a523445b71fa0d0f9afaf7b0f536caf",
       "responsibility": "payload_consumer",
