@@ -801,10 +801,9 @@ def _start_timeout_seconds(unit_text):
 
 def test_every_role_ttl_outlives_its_worker_units_start_timeout():
     units = Path(__file__).resolve().parents[1] / "deploy" / "systemd"
-    # Cache fill runs in the fixed root tool, under its actual 4h long-work
-    # controller; it is not attributed to an unrelated systemd worker.
-    from blueprint_pipeline.control_plane_registered_checkpoint_cache import _LONG_WORK_SECONDS
-    assert disk_budget.ROLE_TTL_SECONDS["g1_checkpoint_cache"] >= _LONG_WORK_SECONDS
+    # The g1_checkpoint_cache role is not attributed to a systemd worker; its
+    # TTL still covers the 4h long-work window the removed cache tool used.
+    assert disk_budget.ROLE_TTL_SECONDS["g1_checkpoint_cache"] >= 4 * 3600
     assert set(ROLE_WORKER_UNITS) | {"control_plane_deploy", "result_artifact_download", "handoff_staging", "g1_checkpoint_cache"} == set(
         disk_budget.ROLE_FOOTPRINT_BYTES)
     for role, names in ROLE_WORKER_UNITS.items():

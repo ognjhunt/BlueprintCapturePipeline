@@ -72,7 +72,7 @@ def build_site_package_manifest(
     # authoritative state, so it must only read "ready" when rights+privacy review is
     # cleared. needs_review / blocked / missing must all block — matching
     # build_proof_pack_manifest — so an unverified-consent capture never projects as
-    # ready. See beta-launch audit PIPE-02.
+    # ready.
     rights_status = (
         str(rights_review.get("status") or "").strip()
         if isinstance(rights_review, Mapping)
@@ -152,7 +152,7 @@ def build_hosted_review_readiness(
     blockers = list(dict.fromkeys([str(item).strip() for item in (demo_blockers or []) if str(item).strip()]))
     # Fail closed on rights/privacy. Hosted-review readiness is synced to the WebApp
     # as authoritative buyer/reviewer state, so it must not read "ready" unless
-    # rights+privacy review is cleared. See beta-launch audit PIPE-02.
+    # rights+privacy review is cleared.
     rights_status = (
         str(rights_review.get("status") or "").strip()
         if isinstance(rights_review, Mapping)

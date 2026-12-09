@@ -90,3 +90,34 @@ def test_vast_module_cli_still_blocks_direct_live_mutation(
         == 2
     )
     assert "legacy_vast_provider_mutation_cli_disabled" in capsys.readouterr().err
+
+
+def test_vast_module_cli_refuses_retired_joint_agent_kind_before_adapter(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict[str, object]] = []
+
+    def run(**kwargs):
+        calls.append(kwargs)
+        return {"status": "dry_run_ready", "vast_instance_ids": [], "blockers": []}
+
+    monkeypatch.setattr(adapter, "run_vast_provider_adapter", run)
+
+    for mode in ("dry-run", "template-discovery"):
+        exit_code = adapter.main(
+            [
+                "--job-dir",
+                str(tmp_path / mode),
+                "--mode",
+                mode,
+                "--provider-bundle-kind",
+                "adp_joint_agent",
+            ]
+        )
+
+        assert exit_code == 2
+        assert "provider_bundle_kind_retired:adp_joint_agent" in capsys.readouterr().err
+    assert calls == []
+    assert not any(tmp_path.iterdir())

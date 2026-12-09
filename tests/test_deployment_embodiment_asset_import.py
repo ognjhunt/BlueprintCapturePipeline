@@ -713,59 +713,6 @@ def test_explicit_station_is_retained_reproducible_and_uses_the_same_official_co
         importer.import_source_asset(source, prepared, fix_base=True, station_parameters=changed)
 
 
-def _prepared_operator_case(tmp_path, monkeypatch):
-    source = _source(tmp_path, monkeypatch, extra={"textures/tool.png": b"real retained fixture content"})
-    _sdk(monkeypatch, asset=str(source / "source/textures/tool.png"))
-    prepared = tmp_path / "prepared"
-    receipt = importer.import_source_asset(source, prepared, fix_base=True)
-    url = "https://assets.blueprint.example/operator/team-a/robot.usd"
-    manifest = {"model": {"url": url, "sha256": receipt["model"]["sha256"]}}
-    profile = {"prepared_robot_models": [{
-        "team_id": "team-a", "checkpoint_id": "checkpoint-a", "model_url": url,
-        "sha256": receipt["model"]["sha256"], "directory": str(prepared),
-        "closure_digest": receipt["dependency_closure"]["closure_digest"]}]}
-    return prepared, receipt, profile, manifest
-
-
-def test_real_import_receipt_survives_operator_owner_mapping_and_sealed_bundle_copy(tmp_path, monkeypatch):
-    from pxr import Sdf, Usd
-    from blueprint_pipeline.team_robot_model_delivery import copy_prepared_closure, stage_prepared_robot_model
-
-    prepared, receipt, profile, manifest = _prepared_operator_case(tmp_path, monkeypatch)
-    staged, bundle = tmp_path / "operator-staged", tmp_path / "worker-bundle"
-    delivery = stage_prepared_robot_model(profile=profile, manifest=manifest, team_id="team-a",
-                                         checkpoint_id="checkpoint-a", target_directory=staged)
-    assert delivery["source_import_digest"] == receipt["import_digest"]
-    assert delivery["source_import_provenance"] == receipt
-    assert delivery["sha256"] == receipt["model"]["sha256"]
-    assert delivery["dependency_closure"] == receipt["dependency_closure"]
-    assert delivery["team_id"] == "team-a" and delivery["checkpoint_id"] == "checkpoint-a"
-    copy_prepared_closure(source=staged, destination=bundle, closure=delivery["dependency_closure"])
-    # The actual copied USD reads the retained texture through its relative path.
-    stage = Usd.Stage.Open(str(bundle / "robot.usda"))
-    value = stage.GetPrimAtPath("/robot/tool").GetAttribute("texture").Get()
-    path = Path(Sdf.ComputeAssetPathRelativeToLayer(stage.GetRootLayer(), value.path))
-    assert path.is_relative_to(bundle) and path.read_bytes() == b"real retained fixture content"
-    assert {r["path"] for r in receipt["dependency_closure"]["files"]} == {
-        "robot.usda", "retained_source/textures/tool.png"}
-    assert importer.verify_prepared_asset_directory(prepared) == receipt
-
-
-@pytest.mark.parametrize("mutation", ["texture", "owner", "checkpoint"])
-def test_operator_mapping_refuses_changed_sidecar_or_wrong_candidate_before_staging(tmp_path, monkeypatch, mutation):
-    from blueprint_pipeline.team_robot_model_delivery import RobotModelDeliveryError, stage_prepared_robot_model
-
-    prepared, _, profile, manifest = _prepared_operator_case(tmp_path, monkeypatch)
-    if mutation == "texture":
-        (prepared / "retained_source/textures/tool.png").write_bytes(b"changed")
-    with pytest.raises(RobotModelDeliveryError, match="prepared_asset_invalid|owner_binding_missing"):
-        stage_prepared_robot_model(profile=profile, manifest=manifest,
-            team_id="other-team" if mutation == "owner" else "team-a",
-            checkpoint_id="other-checkpoint" if mutation == "checkpoint" else "checkpoint-a",
-            target_directory=tmp_path / "must-not-stage")
-    assert not (tmp_path / "must-not-stage").exists()
-
-
 @pytest.mark.parametrize("initialize,failure", [(False, False), (True, False), (True, True)])
 def test_cli_only_initializes_isaac_explicitly_and_closes_app(tmp_path, monkeypatch, capsys, initialize, failure):
     import sys

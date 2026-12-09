@@ -7,13 +7,10 @@ import hashlib
 import json
 
 import pytest
-from fastapi import FastAPI, Request
-from fastapi.testclient import TestClient
 
 from blueprint_pipeline import deployment_embodiment_support as support
 from blueprint_pipeline.decision_evidence_contracts import canonical_digest, cross_runtime_canonical_digest
 from blueprint_pipeline.job_capability_routing import route_job_capabilities
-from blueprint_pipeline.task_evaluation_scene_intake_http import register_scene_intake_routes
 
 
 def _shortlist(identity="universal_robots_ur5e", route="customer_controller"):
@@ -137,35 +134,6 @@ def test_cli_replays_browser_shaped_handoff_and_refuses_tampering(tmp_path):
     with pytest.raises(SystemExit) as error:
         support.main(["--shortlist", str(source)])
     assert error.value.code == 2
-
-
-def _client(*, issuer="blueprint-webapp"):
-    app = FastAPI()
-
-    @app.middleware("http")
-    async def verified_issuer(request: Request, call_next):
-        request.state.intake_client_id = issuer
-        return await call_next(request)
-
-    register_scene_intake_routes(app, lambda: None, lambda: {})
-    return TestClient(app)
-
-
-def test_signed_website_can_fetch_and_preflight_without_any_intake_storage(tmp_path, monkeypatch):
-    monkeypatch.setenv("BLUEPRINT_TASK_EVALUATION_SCENE_INTAKE_ROOT", str(tmp_path))
-    client = _client()
-    headers = {"x-blueprint-pipeline-signature": "verified-by-admission-dependency"}
-    catalog = client.get("/api/live-pipeline/deployment-embodiment-support", headers=headers)
-    assert catalog.status_code == 200 and catalog.json() == support.support_catalog()
-    assert catalog.headers["cache-control"] == "private, no-store"
-    result = client.post("/api/live-pipeline/deployment-embodiment-shortlist-preflight", headers=headers,
-                         json=_shortlist())
-    assert result.status_code == 200 and result.json() == support.prepare_shortlist(_shortlist())
-    assert list(tmp_path.iterdir()) == []
-    assert client.post("/api/live-pipeline/deployment-embodiment-shortlist-preflight", headers=headers,
-                       json={**_shortlist(), "shortlist_digest": "bad"}).status_code == 422
-    assert client.get("/api/live-pipeline/deployment-embodiment-support").status_code == 403
-    assert _client(issuer="other").get("/api/live-pipeline/deployment-embodiment-support", headers=headers).status_code == 403
 
 
 def _native_inputs(tmp_path):

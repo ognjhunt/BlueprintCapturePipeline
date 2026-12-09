@@ -20,8 +20,7 @@ Every accepted node requires all of the following:
    an empty blocker list.
 5. Node-specific semantic validation. For example, dependency evidence must
    show a nonzero audited dependency set and zero known vulnerabilities;
-   provider evidence must prove execution and teardown; retention evidence must
-   prove Object Lock plus restore readback.
+   retention evidence must prove Object Lock plus restore readback.
 6. A trusted Ed25519 verifier attestation. The signature covers the node ID,
    source-byte digest, canonical parsed-claims digest, repository SHA, image
    digest, generation time, and expiry. The public-key fingerprint is pinned by
@@ -105,3 +104,5 @@ python scripts/build_release_evidence_graph.py \
 `SIM` deliberately does not require physical-robot evidence. `SC3`, `PAID`,
 and `LIVE` have stronger evidence sets; a green local sim graph must never be
 reused as an external-fidelity, paid-launch, or live-runtime claim.
+No scope requires GPU provider canary evidence: the owner dropped the GPU
+canary from the release scopes on 2026-12-09.

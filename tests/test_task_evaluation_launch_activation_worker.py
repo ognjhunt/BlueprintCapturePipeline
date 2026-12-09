@@ -57,14 +57,6 @@ from tests.test_task_evaluation_configured_scene_revision import revision
 from tests.test_task_evaluation_scene_configuration_bundle import (
     _toolchain as scene_configuration_toolchain,
 )
-from tests.test_task_evaluation_policy_run_contract import (
-    configuration as policy_configuration,
-    controls_qualification as policy_controls_qualification,
-    setup as policy_setup,
-)
-from blueprint_pipeline.task_evaluation_policy_run_contract import (
-    build_policy_run_plan,
-)
 from blueprint_pipeline.task_evaluation_native_arena_preparation_adapter import (
     RUNTIME_SOURCE_LAYER_CONTRACT_PREFIX,
     build_task_evaluation_runtime_source_bundle,
@@ -411,43 +403,82 @@ def test_release_window_must_use_coordinator_owned_prefix() -> None:
         )
 
 
-def test_policy_activation_seals_paired_campaign_queue_without_preparer(
+def test_policy_lane_activation_is_refused_as_retired_before_any_fetch(
     tmp_path: Path,
 ) -> None:
-    setup_value = policy_setup()
-    configuration = policy_configuration(setup_value)
-    plan = build_policy_run_plan(configuration, setup=setup_value)
-    qualification = policy_controls_qualification(configuration, plan)
-    qualification_path = tmp_path / "controls-qualification.json"
-    qualification_path.write_text(json.dumps(qualification), encoding="utf-8")
     request = activation_request(lane="native_task_arena_policy_evaluation")
-    request["preparation"] = {
-        "preparation_id": "policy-preparation-1",
-        "request_digest": "sha256:" + "1" * 64,
-        "result_digest": "sha256:" + "2" * 64,
-    }
-    preparation_result = {
-        "result_digest": request["preparation"]["result_digest"],
-        "policy_run_plan": plan,
-    }
+    queue = tmp_path / "activation-queue"
+    stage_launch_activation_request(
+        value=request, queue_root=queue, submitted_by="blueprint-webapp"
+    )
+    preparation_queue = tmp_path / "preparation-queue"
+    preparation_inputs = tmp_path / "preparation-inputs"
+    preparation_queue.mkdir()
+    preparation_inputs.mkdir()
 
-    result = worker._policy_campaign_activation_result(
-        request=request,
-        preparation_request={"policy_run_configuration": configuration},
-        preparation_result=preparation_result,
-        window={"window_digest": "sha256:" + "3" * 64},
-        activation_materialized={
-            "lineage.controls_qualification_manifest": qualification_path
-        },
-        activation_root=tmp_path,
+    def forbidden_fetch(*_args, **_kwargs):
+        raise AssertionError("a retired policy activation must not fetch")
+
+    def forbidden_preparer(**_kwargs):
+        raise AssertionError("a retired policy activation must not prepare a lane")
+
+    run = process_launch_activation_queue(
+        queue_root=queue,
+        preparation_queue_root=preparation_queue,
+        preparation_input_root=preparation_inputs,
+        activation_root=tmp_path / "activations",
+        allowed_uri_prefixes=["s3://blueprint-production-inputs/"],
+        service_account=SERVICE_ACCOUNT,
+        service_group=SERVICE_ACCOUNT,
+        repository_root=tmp_path,
+        destination_prefix="s3://blueprint-production-inputs/activated",
+        release_window_prefix=(
+            "s3://blueprint-production-inputs/coordinator-release-windows/"
+        ),
+        profile_dir=tmp_path / "profiles",
+        webapp_catalog=tmp_path / "catalog.json",
+        standing_authorization_dir=tmp_path / "standing-authorizations",
+        source_commit=request["expected_production_commit"],
+        fetcher=forbidden_fetch,
+        preparer=forbidden_preparer,
     )
 
-    assert result["status"] == "policy_campaign_queue_materialized_no_execution"
-    assert result["campaign_unit_count"] == 10
-    assert result["profile_publication_performed"] is False
-    assert result["standing_authorization_published"] is False
+    result = run["results"][0]
+    assert result["status"] == "blocked"
+    assert result["blockers"] == [
+        "launch_activation_policy_runs_retired_2026_11_14"
+    ]
     assert result["provider_mutation_performed"] is False
     assert result["paid_execution_requested"] is False
+    assert not (tmp_path / "activations" / request["activation_id"]).exists()
+    assert list((queue / "blocked").glob("*.json"))
+
+
+def test_preparation_carrying_policy_fields_is_refused_at_activation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    preparation, result, _, queue, inputs = _stage_verified_preparation(tmp_path)
+    activation = activation_request(lane="native_task_arena_controls")
+    activation["preparation"] = {
+        "preparation_id": preparation["preparation_id"],
+        "request_digest": launch_preparation_request_digest(preparation),
+        "result_digest": result["result_digest"],
+    }
+    validate = worker.validate_launch_preparation_request
+    monkeypatch.setattr(
+        worker,
+        "validate_launch_preparation_request",
+        lambda value: {**validate(value), "policy_run_configuration": {}},
+    )
+    with pytest.raises(
+        TaskEvaluationLaunchActivationWorkerError,
+        match="launch_activation_policy_runs_retired_2026_11_14",
+    ):
+        worker._load_verified_preparation(
+            activation_request=activation,
+            preparation_queue_root=queue,
+            preparation_input_root=inputs,
+        )
 
 
 def test_configured_revision_rights_substitution_blocks_before_activation(

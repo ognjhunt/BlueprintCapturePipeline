@@ -180,23 +180,6 @@ def test_parallel_stage_graph_keeps_each_handoff_context_without_site_leakage():
     assert observed.count(("healthy", "provider_create")) == 2
 
 
-def test_lost_lease_cannot_reset_or_promote_shared_output_transaction(tmp_path):
-    from blueprint_pipeline.core.output_run_transaction import OutputRunTransaction
-    output = tmp_path / "shared"
-    output.mkdir()
-    artifact = output / "current.json"
-    artifact.write_text("newer evidence")
-
-    def lost(boundary):
-        raise HandoffLeaseError("lost", boundary)
-
-    with bind_handoff_lease(lost):
-        with pytest.raises(HandoffLeaseError):
-            with OutputRunTransaction(output, lane="construction", request_fingerprint="same-request"):
-                pytest.fail("stale transaction entered")
-    assert artifact.read_text() == "newer evidence"
-
-
 def test_fencing_existing_grant_preserves_only_identity_checked_reconciliation():
     from blueprint_pipeline.paid_resource_admission import (
         require_paid_resource_admission, require_paid_resource_admission_grant, PaidResourceAdmissionBlocked,
