@@ -1059,7 +1059,11 @@ def test_worker_refuses_a_policy_run_request_as_retired_before_fetch(
     envelope["envelope_digest"] = canonical_digest(
         envelope, digest_field="envelope_digest"
     )
+    # The queue stores a request read-only; rewrite it and put its mode back.
+    mode = pending.stat().st_mode
+    pending.chmod(0o640)
     pending.write_text(json.dumps(envelope), encoding="utf-8")
+    pending.chmod(mode)
 
     def forbidden_fetch(*_args):
         raise AssertionError("a retired policy run must be refused before fetch")
