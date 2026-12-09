@@ -108,7 +108,7 @@ def test_bounded_activation_identity_preserves_identifier_errors_and_stability()
 
 
 def test_scene_exclusive_writer_preserves_checkpoint_refusal_before_bytes(tmp_path, monkeypatch):
-    from blueprint_pipeline.control_plane_lane_experiment_errors import OwnerTargetVersionError
+    from blueprint_pipeline.control_plane_owner_target_errors import OwnerTargetVersionError
     from blueprint_pipeline.task_evaluation_scene_intent_contracts import SceneIntakeError
 
     def refuse():

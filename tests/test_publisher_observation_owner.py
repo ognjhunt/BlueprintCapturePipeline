@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from blueprint_pipeline import control_plane_registered_reference_gate as gate
-from blueprint_pipeline.control_plane_lane_experiment_errors import OwnerTargetVersionError
+from blueprint_pipeline.control_plane_owner_target_errors import OwnerTargetVersionError
 
 DISPATCHER = "blueprint_pipeline.task_evaluation_launch_dispatcher"
 
