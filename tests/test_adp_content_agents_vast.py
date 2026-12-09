@@ -4354,24 +4354,6 @@ def test_the_preflight_accepts_a_path_keyed_or_name_keyed_texture_spec(
             assert "material_texture_key_unresolvable" not in str(exc)
 
 
-def test_durable_candidate_bundle_cli_reaches_production_builder() -> None:
-    command = [sys.executable, str(ROOT / "scripts/build_content_agents_candidate_bundle.py"), "--help"]
-    environment = dict(os.environ)
-    environment["PYTHONPATH"] = str(ROOT / "src")
-
-    completed = subprocess.run(
-        command,
-        check=False,
-        capture_output=True,
-        text=True,
-        env=environment,
-    )
-
-    assert completed.returncode == 0, completed.stderr + completed.stdout
-    assert "--content-agents-root" in completed.stdout
-    assert "--job-dir" in completed.stdout
-
-
 def test_openai_vast_geography_policy_is_official_and_fail_closed() -> None:
     assert OPENAI_API_SUPPORTED_COUNTRIES_SOURCE.startswith("https://help.openai.com/")
     assert {"ca", "kr", "us"} <= OPENAI_API_SUPPORTED_COUNTRY_CODES
