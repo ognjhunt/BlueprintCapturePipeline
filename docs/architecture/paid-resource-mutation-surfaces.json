@@ -2,14 +2,12 @@
   "schema_version": "paid_resource_mutation_surfaces.v1",
   "issuer_allowlist": {
     "build_paid_lane_admission": [
-      "src/blueprint_pipeline/parallel_findall_admission.py",
       "src/blueprint_pipeline/qualification_control_admission.py",
       "src/blueprint_pipeline/remote_cpu_job_allocator.py",
       "src/blueprint_pipeline/rigid_robot_free_probe_lane.py",
       "src/blueprint_pipeline/task_evaluation_scene_configuration_allocator.py"
     ],
     "require_paid_resource_admission": [
-      "src/blueprint_pipeline/parallel_findall_admission.py",
       "src/blueprint_pipeline/qualification_control_admission.py",
       "src/blueprint_pipeline/remote_cpu_job_allocator.py",
       "src/blueprint_pipeline/rigid_robot_free_probe_lane.py",
@@ -18,29 +16,6 @@
     ]
   },
   "surfaces": [
-    {
-      "path": "src/blueprint_pipeline/parallel_findall_owner.py",
-      "classification": "grant_gated_legacy_adapter",
-      "required_markers": [
-        "require_paid_resource_admission_grant",
-        "require_allocation_binding=True",
-        "with ledger.lock():",
-        "client.create(",
-        "claim_submission",
-        "record_created"
-      ]
-    },
-    {
-      "path": "src/blueprint_pipeline/parallel_findall_execution.py",
-      "classification": "grant_gated_legacy_adapter",
-      "required_markers": [
-        "require_paid_resource_admission_grant",
-        "require_allocation_binding=True",
-        "claim_submission",
-        "record_created",
-        "PAID_RESOURCE_CLASS = \"parallel_findall\""
-      ]
-    },
     {
       "path": "src/blueprint_pipeline/website_task_context.py",
       "classification": "canonical_adapter",

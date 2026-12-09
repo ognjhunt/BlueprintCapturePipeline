@@ -51,7 +51,6 @@ PRODUCTION_SCAN_EXCLUSIONS = {
     "scripts/verify_paid_resource_allocator.py",
 }
 APPROVED_ADMISSION_ISSUERS = {
-    "src/blueprint_pipeline/parallel_findall_admission.py",
     "src/blueprint_pipeline/qualification_control_admission.py",
     "src/blueprint_pipeline/remote_cpu_job_allocator.py",
     "src/blueprint_pipeline/rigid_robot_free_probe_lane.py",
@@ -59,7 +58,6 @@ APPROVED_ADMISSION_ISSUERS = {
     "src/blueprint_pipeline/website_task_context.py",
 }
 APPROVED_LANE_ADMISSION_BUILDERS = {
-    "src/blueprint_pipeline/parallel_findall_admission.py",
     "src/blueprint_pipeline/qualification_control_admission.py",
     "src/blueprint_pipeline/remote_cpu_job_allocator.py",
     "src/blueprint_pipeline/rigid_robot_free_probe_lane.py",

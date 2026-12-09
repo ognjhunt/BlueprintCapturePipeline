@@ -99,20 +99,6 @@ def test_findall_executable_mutations_are_discovered_but_offline_preparation_is_
     for source in sources:
         assert "parallel_findall_paid_mutation" in verifier._direct_paid_mutation_signals(source)
         assert verifier._unclassified_direct_mutators({"scripts/bypass.py": source}, set()) == {"scripts/bypass.py"}
-    reader = SCRIPT.parent.parent / "src/blueprint_pipeline/parallel_findall.py"
-    assert verifier._direct_paid_mutation_signals(reader.read_text()) == set()
-
-
-def test_findall_adapter_cannot_issue_its_own_grant():
-    path = "src/blueprint_pipeline/parallel_findall_execution.py"
-    source = (SCRIPT.parent.parent / path).read_text()
-    calls = verifier._all_calls(SCRIPT.parent.parent / path)
-    assert "require_paid_resource_admission_grant" in verifier._reachable_calls(source, "create")
-    assert "claim_submission" in verifier._reachable_calls(source, "create")
-    assert not calls & {"require_paid_resource_admission", "build_paid_lane_admission"}
-    manifest = json.loads(verifier.MUTATION_SURFACE_MANIFEST.read_text())
-    rows = {row["path"]: row for row in manifest["surfaces"]}
-    assert rows[path]["classification"] == "grant_gated_legacy_adapter"
 
 
 def test_provider_hostname_signals_use_exact_regex_matching() -> None:

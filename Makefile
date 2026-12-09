@@ -29,11 +29,8 @@ test-collect:
 
 test-cpu-subset:
 	$(PYTHON) -m pytest \
-	  tests/test_local_render_preview.py \
-	  tests/test_isaac_g1_kitchen_parity_runner.py \
 	  tests/test_scene_placement.py \
 	  tests/test_placement_validation.py \
 	  tests/test_render_visual_qc.py \
-	  tests/test_isaac_g1_kitchen_parity_job.py \
 	  tests/test_warm_render_server.py \
 	  -q

@@ -58,11 +58,8 @@ loop:
   reads credentials, authorizes execution, or creates a qualification;
   the Chrono descriptor deliberately probes no PyPI distribution because the
   official PyChrono route is the projectchrono conda channel or a source build.
-  `bootstrap_measurement_chrono_development.py` instead creates or inspects an
-  isolated conda runtime, binds the exact `conda-meta` version/build/channel,
-  preloads the environment-owned OpenMP runtime when present, and verifies a
-  real `pychrono.core` system construction. The environment receipt cannot
-  establish a benchmark; the separately bound NSC worker and suite do that;
+  The Chrono environment bootstrap script was removed in December 2026. An
+  environment receipt cannot establish a benchmark; the separately bound NSC worker and suite do that;
 - `blueprint_pipeline.measurement_adapter_execution` — the uniform argv-only
   local development executor and receipt contract. It binds requests, public
   cases, implementation bytes, exact runtime settings, worker results, and log

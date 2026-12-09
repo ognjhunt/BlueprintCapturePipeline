@@ -439,17 +439,6 @@ def test_a_remote_cpu_attempt_is_judged_at_its_worst_case(month):
                                           maximum_cost_usd=4.0)[1] is not None
 
 
-def test_a_findall_request_is_judged_at_its_own_ceiling(month):
-    from tests.test_parallel_findall_admission import prepared
-
-    from blueprint_pipeline import parallel_findall_admission as issuer
-
-    month("398.50")
-    with pytest.raises(PaidResourceAdmissionBlocked, match=REACHED):
-        issuer.admit_exact_request(prepared(maximum_cost_usd="2.00"), blockers=[])
-    assert issuer.admit_exact_request(prepared(maximum_cost_usd="1.00"), blockers=[]) is not None
-
-
 @pytest.mark.parametrize(("counted", "admitted"), [("397.75", True), ("397.76", False)])
 def test_a_scene_configuration_attempt_is_judged_at_its_hard_cap(month, tmp_path, monkeypatch, counted, admitted):
     """The attempt's whole hard cap ($2.25 in the fixture) must fit under the month."""
