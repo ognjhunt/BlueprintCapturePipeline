@@ -10,9 +10,9 @@
     "BASE": ["source", "ci", "full_test", "dependency", "sast", "coverage", "supply_chain", "codeql", "signature"],
     "SIM": ["source", "ci", "full_test", "dependency", "sast", "coverage", "supply_chain", "codeql", "signature", "sim_only"],
     "PTDP": ["source", "ci", "full_test", "dependency", "sast", "coverage", "supply_chain", "codeql", "signature", "ptdp", "native_lerobot"],
-    "SC3": ["source", "ci", "full_test", "dependency", "sast", "coverage", "supply_chain", "codeql", "signature", "sim_only", "sc3", "gpu_canary", "native_lerobot"],
-    "PAID": ["source", "ci", "full_test", "dependency", "sast", "coverage", "supply_chain", "codeql", "signature", "sim_only", "ptdp", "sc3", "gpu_canary", "restore_drill", "pubsub", "native_lerobot"],
-    "LIVE": ["source", "ci", "full_test", "dependency", "sast", "coverage", "supply_chain", "codeql", "signature", "sim_only", "ptdp", "sc3", "gpu_canary", "restore_drill", "pubsub", "native_lerobot", "deployment_readback"]
+    "SC3": ["source", "ci", "full_test", "dependency", "sast", "coverage", "supply_chain", "codeql", "signature", "sim_only", "sc3", "native_lerobot"],
+    "PAID": ["source", "ci", "full_test", "dependency", "sast", "coverage", "supply_chain", "codeql", "signature", "sim_only", "ptdp", "sc3", "restore_drill", "pubsub", "native_lerobot"],
+    "LIVE": ["source", "ci", "full_test", "dependency", "sast", "coverage", "supply_chain", "codeql", "signature", "sim_only", "ptdp", "sc3", "restore_drill", "pubsub", "native_lerobot", "deployment_readback"]
   },
   "claim_boundary": {
     "github_actions_artifacts_are_transport_not_durable_archive": true,

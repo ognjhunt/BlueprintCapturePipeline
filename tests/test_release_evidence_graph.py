@@ -202,21 +202,6 @@ def _source_payload(
             "restored_object_count": 51,
             "restored_tree_digest": ARTIFACT_DIGEST,
         },
-        "provider_canary": {
-            "lane_id": "gpu_provider_canary",
-            "executed": True,
-            "skipped_count": 0,
-            "result_contract": {
-                "heartbeat_completed": True,
-                "gpu_sanity_completed": True,
-                "provider_bundle_downloaded_and_ran": True,
-                "provider_output_upload_ok": True,
-                "provider_runtime_output_zip_produced": True,
-                "canary_marker_observed": True,
-                "continuing_spend_from_this_run": False,
-            },
-            "artifact_digests": {"vast_teardown_manifest.json": ARTIFACT_DIGEST},
-        },
         "pubsub_integration": {
             "lane_id": "pubsub_emulator_integration",
             "executed": True,
@@ -554,7 +539,7 @@ def test_self_signed_untrusted_authority_cannot_pass(
     )
     _write_envelope_for_source(
         evidence_dir,
-        "provider_canary",
+        "pubsub_integration",
         trust=trust,
         scope="PAID",
         signing_key=attacker,
@@ -563,7 +548,7 @@ def test_self_signed_untrusted_authority_cannot_pass(
 
     graph = _evaluate(evidence_dir, trust=trust)
 
-    assert "untrusted_attestation:provider_canary:public_key_pin" in graph["blockers"]
+    assert "untrusted_attestation:pubsub_integration:public_key_pin" in graph["blockers"]
 
 
 @pytest.mark.parametrize(
@@ -572,7 +557,6 @@ def test_self_signed_untrusted_authority_cannot_pass(
         ("pipeline_ci", "failure", "red_ci:pipeline_ci:failure"),
         ("sc3_inputs", "blocked", "sc3_inputs_blocked:blocked"),
         ("dependency_policy", "failed", "dependency_policy_failed:failed"),
-        ("provider_canary", "failed", "provider_canary_failed:failed"),
     ],
 )
 def test_paid_release_evidence_graph_rejects_source_failure_statuses(

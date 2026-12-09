@@ -268,7 +268,6 @@ blueprint-preflight-capture = "blueprint_pipeline.preflight_capture:main"
 blueprint-check-cpu-env = "blueprint_pipeline.cpu_env_doctor:main"
 blueprint-run-e2e = "blueprint_pipeline.run_e2e:main"
 blueprint-compile-evaluation-run = "blueprint_pipeline.evaluation_run_contract:main"
-blueprint-build-exact-workcell-variation-matrix = "blueprint_pipeline.exact_workcell_variation_runtime:main"
 blueprint-task-candidate-control = "blueprint_pipeline.task_candidate_control_plane_cli:main"
 blueprint-compile-site-task-testbed = "blueprint_pipeline.site_task_testbed_compiler_cli:main"
 blueprint-pubsub-handoff-listener = "blueprint_pipeline.pubsub_handoff_listener:main"
@@ -276,16 +275,10 @@ blueprint-sync-skills = "blueprint_pipeline.agent_runtime.skill_sync:main"
 blueprint-build-object-geometry = "blueprint_pipeline.object_geometry_stage:main"
 blueprint-run-runpod-provider-adapter = "blueprint_pipeline.runpod_provider_adapter:main"
 blueprint-run-vast-provider-adapter = "blueprint_pipeline.vast_provider_adapter:main"
-blueprint-build-adp-aura-author-smoke-bundle = "blueprint_pipeline.adp_aura_author_smoke_vast:main"
 blueprint-run-lambda-provider-adapter = "blueprint_pipeline.lambda_provider_adapter:main"
 blueprint-stage-wam-provider-object-store = "blueprint_pipeline.wam_provider_object_store:main"
 blueprint-build-provider-worker-contract = "blueprint_pipeline.provider_worker_contract:main"
 blueprint-build-provider-worker-endpoint-manifest = "blueprint_pipeline.provider_worker_endpoint_manifest:main"
-blueprint-unitree-groot-n17-sonic-policy-command-adapter = "blueprint_pipeline.unitree_groot_n17_sonic_policy_command_adapter:main"
-blueprint-unitree-groot-n17-sonic-policy-server-command = "blueprint_pipeline.unitree_groot_n17_sonic_policy_server_command:main"
-blueprint-run-unitree-groot-n17-sonic-policy-runtime = "blueprint_pipeline.unitree_groot_n17_sonic_policy_runtime:main"
-blueprint-run-unitree-groot-n17-sonic-policy-provider-smoke = "blueprint_pipeline.unitree_groot_n17_sonic_provider_smoke:main"
-blueprint-run-unitree-groot-n17-sonic-vast-image-canary = "blueprint_pipeline.unitree_groot_n17_sonic_vast_image_canary:main"
 blueprint-allocate-gpu-canary = "blueprint_pipeline.paid_resource_allocator:gpu_canary_main"
 # Primary honest name. The legacy local consistency entry point remains as a
 # compatibility alias, but emits the same visual-motion-only artifact and can
@@ -332,9 +325,7 @@ target-version = "py310"
 line-length = 100
 
 [tool.ruff.lint.per-file-ignores]
-"tests/synthesis/test_synthesize.py" = ["E402"]
 "tests/test_native_runtime_service.py" = ["E402"]
-"tests/test_unitree_groot_n17_sonic_vast_persistent_session.py" = ["E402"]
 
 [tool.uv]
 required-version = "==0.10.7"
