@@ -87,18 +87,6 @@
     {
       "disposition": "accepted_risk",
       "expires_on": "2027-02-04",
-      "filename": "src/blueprint_pipeline/provider_worker_policy_command_adapter.py",
-      "fingerprint": "a6ce4dac2f3e56dafbe5b5627ad36384dd6ee0a6499342284da9004715baf5b4",
-      "line_number": 180,
-      "owner": "@ognjhunt",
-      "reason": "The URL comes from operator configuration (an env var, a CLI flag or a job-state file Blueprint's own tooling wrote). It has no scheme validation and is not reachable by a customer. Owner re-review 2026-11-06.",
-      "reviewed_on": "2026-11-06",
-      "severity": "MEDIUM",
-      "test_id": "B310"
-    },
-    {
-      "disposition": "accepted_risk",
-      "expires_on": "2027-02-04",
       "filename": "src/blueprint_pipeline/vast_provider_adapter.py",
       "fingerprint": "2566eeb33336d742df108bd60d63b46e0cb87eb0869cbc8b292845024dcc0e0f",
       "line_number": 2111,
