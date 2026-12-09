@@ -57,7 +57,6 @@ _GOVERNED_ROOT_FILES = (
     ".gcloudignore",
     ".gitignore",
     "AGENTS.md",
-    "AUTONOMOUS_ORG.md",
     "CLAUDE.md",
     "Dockerfile",
     "LICENSE",
@@ -73,7 +72,6 @@ _GOVERNED_ROOT_FILES = (
     "pyproject.toml",
     "requirements-geometry.txt",
     "requirements.txt",
-    "ops/city-launch-runs/README.md",
     "uv.lock",
 )
 

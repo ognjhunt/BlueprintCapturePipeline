@@ -154,8 +154,7 @@ retrieval = [
     "accelerate>=0.30.0",
 ]
 # The historical GPU-only lerobot[groot] extra requires vulnerable Pillow<13.
-# Keep it outside this product closure until upstream supports a patched release;
-# its definition and limitation are retained in docs/architecture/legacy-groot-libero-dependencies.md.
+# Keep it outside this product closure until upstream supports a patched release.
 # CPU CI uses base LeRobot and its pure-Python model surface, with no GPU extra.
 groot-libero-cpu = [
     "torchmetrics==1.9.0",
@@ -197,7 +196,7 @@ dev = [
     # canonical CPU interpreter: pxr (usd-core), mujoco, and boto3 are required
     # by the dry-render/placement/parity/object-store tests. Without these the
     # tests silently skip green instead of running (see CRIT-02 / P0-20 / P0-23
-    # / P1-42 in docs/archive/point-in-time/cpu-work-audit-2026-06-29.md).
+    # / P1-42 in the 2026-06-29 CPU work audit, kept in git history).
     "usd-core>=24.0",
     "mujoco>=3.1",
     "warp-lang==1.15.0",
@@ -224,8 +223,8 @@ exact-geometry-development = [
 # so the full no-GPU validation stack (pxr/usd-core, mujoco, trimesh, boto3 + test
 # tools) is always present. This closes the footgun where a bare `uv sync` would
 # UNINSTALL usd-core/mujoco/trimesh and silently re-break the dry-render / placement /
-# parity tests by making them skip green (see CRIT-02 / #5 in
-# docs/archive/point-in-time/cpu-work-audit-2026-06-29.md). Mirrors the [project.optional-dependencies] `dev`
+# parity tests by making them skip green (see CRIT-02 / #5 in the 2026-06-29
+# CPU work audit, kept in git history). Mirrors the [project.optional-dependencies] `dev`
 # extra so `pip install -e '.[dev]'` stays equivalent for non-uv workflows.
 dev = [
     "xacro==2.1.1",
@@ -282,8 +281,6 @@ blueprint-run-lambda-provider-adapter = "blueprint_pipeline.lambda_provider_adap
 blueprint-stage-wam-provider-object-store = "blueprint_pipeline.wam_provider_object_store:main"
 blueprint-build-provider-worker-contract = "blueprint_pipeline.provider_worker_contract:main"
 blueprint-build-provider-worker-endpoint-manifest = "blueprint_pipeline.provider_worker_endpoint_manifest:main"
-blueprint-provider-worker-policy-command-adapter = "blueprint_pipeline.provider_worker_policy_command_adapter:main"
-blueprint-run-provider-worker-session = "blueprint_pipeline.provider_worker_session_runner:main"
 blueprint-unitree-groot-n17-sonic-policy-command-adapter = "blueprint_pipeline.unitree_groot_n17_sonic_policy_command_adapter:main"
 blueprint-unitree-groot-n17-sonic-policy-server-command = "blueprint_pipeline.unitree_groot_n17_sonic_policy_server_command:main"
 blueprint-run-unitree-groot-n17-sonic-policy-runtime = "blueprint_pipeline.unitree_groot_n17_sonic_policy_runtime:main"
@@ -312,7 +309,7 @@ Issues = "https://github.com/ognjhunt/BlueprintCapturePipeline/issues"
 Support = "https://github.com/ognjhunt/BlueprintCapturePipeline/issues"
 Documentation = "https://github.com/ognjhunt/BlueprintCapturePipeline/blob/main/README.md"
 Security = "https://github.com/ognjhunt/BlueprintCapturePipeline/security/policy"
-Changelog = "https://github.com/ognjhunt/BlueprintCapturePipeline/blob/main/docs/CHANGELOG.md"
+Changelog = "https://github.com/ognjhunt/BlueprintCapturePipeline/commits/main"
 
 [build-system]
 requires = ["setuptools>=77", "wheel"]

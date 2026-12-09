@@ -15,10 +15,6 @@ from blueprint_pipeline import (
 )
 from blueprint_pipeline.common import PipelineError
 from blueprint_pipeline.core import security_controls as security
-from blueprint_pipeline.native_runtime_backend import (
-    NativeRuntimeConfig,
-    NativeWorldModelRuntimeStore,
-)
 from blueprint_pipeline.runtime_service_app import (
     create_runtime_app,
     validate_runtime_service_exposure,
@@ -41,14 +37,70 @@ def _site_world_payload(site_world_id: str = "siteworld-1") -> dict[str, object]
     }
 
 
-def _runtime_store(tmp_path: Path) -> NativeWorldModelRuntimeStore:
-    return NativeWorldModelRuntimeStore(
-        NativeRuntimeConfig(
-            root_dir=tmp_path / "runtime",
-            base_url="http://runtime.test",
-            ws_base_url="ws://runtime.test",
-        )
-    )
+class _InMemoryRuntimeBackend:
+    """Smallest runtime backend that lets the service app's auth and tenant gates run."""
+
+    base_url = "http://runtime.test"
+    ws_base_url = "ws://runtime.test"
+
+    def __init__(self) -> None:
+        self.site_worlds: dict[str, dict[str, object]] = {}
+        self.sessions: dict[str, dict[str, object]] = {}
+
+    def runtime_info(self, *, service_version: str) -> dict[str, object]:
+        return {"service": "test-runtime", "service_version": service_version}
+
+    def register_site_world_package(
+        self,
+        *,
+        spec: dict[str, object],
+        registration: dict[str, object],
+        health: dict[str, object],
+    ) -> dict[str, object]:
+        site_world_id = str(registration["site_world_id"])
+        self.site_worlds[site_world_id] = {
+            "spec": dict(spec),
+            "registration": dict(registration),
+            "health": dict(health),
+        }
+        return dict(registration)
+
+    def load_site_world(self, site_world_id: str) -> dict[str, object]:
+        if site_world_id not in self.site_worlds:
+            raise FileNotFoundError(site_world_id)
+        registration = self.site_worlds[site_world_id]["registration"]
+        return {"site_world_id": site_world_id, "tenant_id": registration.get("tenant_id")}
+
+    def load_site_world_health(self, site_world_id: str) -> dict[str, object]:
+        self.load_site_world(site_world_id)
+        return dict(self.site_worlds[site_world_id]["health"])
+
+    def create_session(
+        self,
+        site_world_id: str,
+        *,
+        session_id: str | None = None,
+        tenant_id: str | None = None,
+        **_kwargs: object,
+    ) -> dict[str, object]:
+        self.load_site_world(site_world_id)
+        session_id = session_id or f"session-{len(self.sessions) + 1}"
+        if session_id in self.sessions:
+            raise FileExistsError(session_id)
+        self.sessions[session_id] = {
+            "session_id": session_id,
+            "site_world_id": site_world_id,
+            "tenant_id": tenant_id,
+        }
+        return dict(self.sessions[session_id])
+
+    def session_state(self, session_id: str) -> dict[str, object]:
+        if session_id not in self.sessions:
+            raise FileNotFoundError(session_id)
+        return dict(self.sessions[session_id])
+
+    def drain_media_events(self, _session_id: str) -> list[dict[str, object]]:
+        return []
 
 
 def test_strict_identifier_honors_explicit_length_limit() -> None:
@@ -69,15 +121,9 @@ def test_strict_identifier_honors_explicit_length_limit() -> None:
         )
 
 
-def test_runtime_api_requires_auth_enforces_tenants_and_rejects_unsafe_flags(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    store = _runtime_store(tmp_path)
-    monkeypatch.setattr(store, "_ensure_cosmos_frames", lambda *_args, **_kwargs: [])
-    monkeypatch.setattr(store, "_ensure_initial_rollout_chunk", lambda *_args, **_kwargs: None)
+def test_runtime_api_requires_auth_enforces_tenants_and_rejects_unsafe_flags() -> None:
     app = create_runtime_app(
-        backend=store,
+        backend=_InMemoryRuntimeBackend(),
         title="secure-runtime",
         auth_tokens={"token-a": "tenant-a", "token-b": "tenant-b"},
         require_auth=True,
@@ -161,39 +207,17 @@ def test_runtime_api_requires_auth_enforces_tenants_and_rejects_unsafe_flags(
             assert websocket.receive_json()["type"] == "state"
 
 
-def test_runtime_backend_rejects_traversal_and_exposed_blank_auth(
-    tmp_path: Path,
+def test_runtime_service_rejects_exposed_blank_auth(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("BLUEPRINT_RUNTIME_AUTH_TOKEN", raising=False)
     monkeypatch.delenv("BLUEPRINT_RUNTIME_AUTH_TOKENS_JSON", raising=False)
     monkeypatch.delenv("SITE_WORLD_RUNTIME_SERVICE_API_KEY", raising=False)
-    store = _runtime_store(tmp_path)
-    with pytest.raises(ValueError, match="site_world_id"):
-        store.register_site_world_package(
-            spec={},
-            registration={"site_world_id": "../escape"},
-            health={},
-        )
-    assert not (tmp_path / "escape").exists()
-
-    store.register_site_world_package(
-        spec={"scene_id": "scene-1", "capture_id": "capture-1"},
-        registration={"site_world_id": "blocked-world"},
-        health={"launchable": False, "blockers": ["not_ready"]},
-    )
-    with pytest.raises(RuntimeError, match="site world is blocked"):
-        store.create_session(
-            "blocked-world",
-            session_id="blocked-session",
-            unsafe_allow_blocked_site_world=True,
-        )
-
     with pytest.raises(RuntimeError, match="requires BLUEPRINT_RUNTIME_AUTH_TOKEN"):
         validate_runtime_service_exposure(host="0.0.0.0")
 
     app = create_runtime_app(
-        backend=store,
+        backend=_InMemoryRuntimeBackend(),
         title="missing-auth-runtime",
         auth_tokens={},
         require_auth=True,

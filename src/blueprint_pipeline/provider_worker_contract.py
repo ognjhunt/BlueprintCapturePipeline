@@ -40,8 +40,6 @@ ALLOW_PROVIDER_LAUNCH_PER_POLICY_INFERENCE_ENV = (
 )
 
 PERSISTENT_BACKEND_CLIENT_MARKERS = (
-    "provider_worker_policy_command_adapter",
-    "blueprint-provider-worker-policy-command-adapter",
     "unitree_groot_n17_sonic_policy_server_command",
     "blueprint-unitree-groot-n17-sonic-policy-server-command",
     "unitree_unifolm_vla_server_bridge",

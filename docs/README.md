@@ -27,8 +27,8 @@ Every other file under `docs/` is one of:
 Those files are not independent roadmap authority. Their existence does not
 authorize work. An agent may use one only after recording which job-packet
 step it directly unblocks.
-Archived documents, dated experiment evidence and hand-off dumps were removed
-from the tree on 2026-11-14; git history keeps them.
+Finished audits, launch rounds and one-off notes are removed from the tree once
+nothing reads them; git history keeps them.
 
 Do not delete schemas, evidence snapshots, readers, or safety/paid-resource
 runbooks merely to make the tree look focused. De-promotion is enforced by the
