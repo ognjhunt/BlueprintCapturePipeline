@@ -1,7 +1,6 @@
 """Actual payload APIs must not interpret reserved aliases as legacy input."""
 # Covers (for impacted-test selection):
 #   src/blueprint_pipeline/control_plane_lane_experiment_consumer.py
-#   src/blueprint_pipeline/control_plane_registered_checkpoint_cache.py
 #   src/blueprint_pipeline/native_g1_development_pair.py
 #   src/blueprint_pipeline/wam_provider_object_store.py
 
@@ -61,15 +60,14 @@ def test_actual_native_result_reader_refuses_unadmitted_reserved_alias(
 
 @pytest.mark.parametrize("alias", ["dotdot", "symlink_parent", "symlink_outside"])
 def test_actual_wam_hash_refuses_unadmitted_reserved_cache_alias(tmp_path, monkeypatch, alias):
-    from blueprint_pipeline import control_plane_registered_checkpoint_cache as cache
     from blueprint_pipeline import wam_provider_object_store as wam
 
     root = tmp_path / "lanes"
     target = root / "g1-checkpoint" / "registered-cache"
     target.mkdir(parents=True)
     (target / "payload").write_bytes(b"tiny genuine cache payload")
-    monkeypatch.setattr(cache, "_REGISTERED_ROOTS", frozenset((root,)))
+    monkeypatch.setattr(wam, "_registered_roots", lambda: frozenset((root,)))
     path = _alias(tmp_path, root, "g1-checkpoint", "registered-cache", alias) / "payload"
     assert os.path.samefile(path, target / "payload")
-    with pytest.raises(cache.NeededCheckpointCacheError, match="needed_cache_path_unsafe"):
+    with pytest.raises(wam.NeededCheckpointCacheError, match="needed_cache_path_unsafe"):
         wam._sha256_file(path)

@@ -219,18 +219,6 @@
     {
       "disposition": "mitigated_by_control",
       "expires_on": "2027-02-04",
-      "filename": "src/blueprint_pipeline/control_plane_registered_checkpoint_cache.py",
-      "fingerprint": "602bc3bd2621a1ddc735a407dd79edd796918476c86cd3220ea901daa2a56580",
-      "line_number": 1262,
-      "owner": "@ognjhunt",
-      "reason": "The registered checkpoint cache resolves the canonical blueprint account/group and grants only exact root-authorized private reader authority. Initial staging is root-only; held/named identity and grant binding are verified through chown/chmod before publishing root:blueprint directories0750 and files0640. This is the explicit blueprint-reader cache role, with no extension of HTTP authentication into OS group authority. Actual deployed reader membership was not observed. Re-confirmed 2026-11-06 by the owner (session approval) at this unchanged code fingerprint; see docs/audits/2026-11-06-bandit-triage-review-packet.md.",
-      "reviewed_on": "2026-11-06",
-      "severity": "MEDIUM",
-      "test_id": "B103"
-    },
-    {
-      "disposition": "mitigated_by_control",
-      "expires_on": "2027-02-04",
       "filename": "src/blueprint_pipeline/remote_cpu_worker.py",
       "fingerprint": "62cc89b3d0b2203316fe7976e783705bf0a3327bd53a37253fd510d90da1a51e",
       "line_number": 697,

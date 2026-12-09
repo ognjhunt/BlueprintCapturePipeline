@@ -12,7 +12,6 @@ import errno
 import functools
 import grp
 import hashlib
-import io
 import json
 import os
 import pwd
@@ -110,10 +109,27 @@ def test_native_gc_result_uses_shipped_writable_report_directory():
         line for line in unit.splitlines() if line.startswith('ReadWritePaths='))
 
 
+def tiny_inventory():
+    """Four tiny candidates with six files each, in the kept inventory schema."""
+    from blueprint_pipeline.native_g1_development_pair import PAIR_ORDER
+
+    rows, payloads = [], {}
+    for ci, candidate in enumerate(PAIR_ORDER):
+        files = []
+        for index in range(6):
+            data = f"candidate {ci} file {index}\n".encode()
+            name = f"file-{index}.bin"
+            files.append(dict(path=name, sha256=hashlib.sha256(data).hexdigest(), size_bytes=len(data)))
+            payloads[f"candidate-{ci}/{name}"] = data
+        rows.append(dict(candidate_id=candidate, subdirectory=f"candidate-{ci}", files=files,
+                         inventory_digest="sha256:" + hashlib.sha256(json.dumps(
+                             files, sort_keys=True, separators=(",", ":")).encode()).hexdigest()))
+    return dict(schema_version="g1_humanoidarena_checkpoint_inventory.v1", candidates=rows), payloads
+
+
 def install_protected_feature(root):
     """Exact real protected installation reusable by the experiment roundtrip."""
     from blueprint_pipeline import control_plane_lane_owner_consents as owners
-    from tests.test_registered_checkpoint_cache import tiny_inventory
 
     source = Path(__file__).parents[1]
     package = root / "installed/operator_door"
@@ -216,206 +232,6 @@ def install_protected_feature(root):
         payloads=payloads,
         policy=policy,
         work=work,
-    )
-
-
-def _linux_cache_roundtrip():
-    """Executed as actual root, with an actual different-UID forked reader."""
-    import fcntl
-    import socket
-    from urllib.parse import unquote
-    from blueprint_pipeline import control_plane_registered_checkpoint_cache as cache
-    from blueprint_pipeline import native_g1_checkpoint_cache as native
-
-    assert sys.platform == "linux" and os.geteuid() == 0
-    created_account, child = False, None
-    try:
-        account = pwd.getpwnam("blueprint")
-    except KeyError:
-        subprocess.run(
-            [
-                "useradd",
-                "--system",
-                "--user-group",
-                "--no-create-home",
-                "--shell",
-                "/usr/sbin/nologin",
-                "blueprint",
-            ],
-            check=True,
-        )
-        created_account = True
-        account = pwd.getpwnam("blueprint")
-    root = Path(tempfile.mkdtemp(prefix="blueprint-adp-disk-test-", dir="/var/lib"))
-    root.chmod(0o755)
-    parent_sock = child_sock = None
-    try:
-        assert account.pw_uid != 0 and account.pw_gid == grp.getgrnam("blueprint").gr_gid
-        value = install_protected_feature(root)
-        from blueprint_pipeline import control_plane_lane_experiment_consumer as consumer
-
-        consumer.LANE_ROOTS = (value["work"], Path(value["settings"]["lane_scratch_inputs_root"]))
-        # Disposable fixed installation repin precedes actual issuance and fill.
-        cache._PUBLIC_REGISTRATION = value["public"]
-        cache._PUBLIC_INVENTORY = value["inventory_path"]
-        cache._REGISTERED_ROOTS = (value["work"],)
-        cache.reserve_control_plane_disk = _cache_fixture_disk_reservation(root)
-        inventory_raw = value["inventory_path"].read_bytes()
-        grant = cache.issue_needed_checkpoint_cache_intent(
-            principal="operator",
-            owner="owner",
-            name="needed-models",
-            reference_kind="run_ref",
-            reference_value="run1",
-            lease_ttl_seconds=1800,
-            size_budget_bytes=8 * 1024 * 1024,
-            inventory_raw_sha256="sha256:" + hashlib.sha256(inventory_raw).hexdigest(),
-            inventory_raw_size_bytes=len(inventory_raw),
-            installed_config_path=value["config"],
-            now=lambda: 1000,
-        )
-        fetcher = native._fetcher()
-
-        class Response(io.BytesIO):
-            def __init__(self, url):
-                super().__init__(value["payloads"][unquote(url.removeprefix(fetcher.MODEL_BASE))])
-                self.url = url
-
-            def geturl(self):
-                return self.url
-
-        fetcher._open_https = lambda url, **kw: Response(url)
-        native._fetcher = lambda: fetcher
-        filled = cache.fill_needed_checkpoint_cache(
-            grant["intent_id"],
-            expected_sha256=grant["intent"]["sha256"],
-            expected_size_bytes=grant["intent"]["size_bytes"],
-            installed_config_path=value["config"],
-            now=lambda: 1100,
-        )
-        target = Path(filled["path"])
-        parent_sock, child_sock = socket.socketpair()
-        parent_sock.settimeout(60)
-        child_sock.settimeout(60)
-        child = os.fork()
-        if child == 0:
-            parent_sock.close()
-            try:
-                os.setgroups([])
-                os.setgid(account.pw_gid)
-                os.setuid(account.pw_uid)
-                assert os.geteuid() == account.pw_uid
-                denied = 0
-                for path in (
-                    value["config"],
-                    value["policy"],
-                    value["private"] / (grant["intent_id"] + ".json"),
-                ):
-                    try:
-                        fd = os.open(path, os.O_RDONLY)
-                    except PermissionError:
-                        denied += 1
-                    else:
-                        os.close(fd)
-                        raise AssertionError("private authority readable by blueprint")
-                assert denied == 3
-                # Default API must never open its private door config at this UID.
-                with cache.NeededCheckpointCacheUse.open_registered(
-                    target, now=lambda: 1200
-                ) as use:
-                    rows = native.verify_local_g1_checkpoint_cache(target, _cache_use=use)
-                    assert len(rows) == 24
-                    child_sock.sendall(b"held")
-                    assert child_sock.recv(32) == b"revoked"
-                    try:
-                        use.hash_file(target / next(iter(value["payloads"])), role="wam_hash")
-                    except cache.NeededCheckpointCacheError:
-                        assert use.failure is not None
-                    else:
-                        raise AssertionError("revoked reader performed payload work")
-                child_sock.sendall(b"closed")
-                os._exit(0)
-            except BaseException as exc:
-                child_sock.sendall(
-                    ("failure:" + type(exc).__name__ + ":" + str(exc)).encode()[:512]
-                )
-                os._exit(1)
-        child_sock.close()
-        assert parent_sock.recv(512) == b"held"
-        independent = os.open(target, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            with pytest.raises(BlockingIOError):
-                fcntl.flock(independent, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        finally:
-            os.close(independent)
-        cache.update_needed_checkpoint_cache_authority(
-            operation="revoke",
-            intent_id=grant["intent_id"],
-            installed_config_path=value["config"],
-            now=lambda: 1201,
-        )
-        parent_sock.sendall(b"revoked")
-        assert parent_sock.recv(512) == b"closed"
-        _, status = os.waitpid(child, 0)
-        child = None
-        assert os.waitstatus_to_exitcode(status) == 0
-        assert all((target / path).read_bytes() == data for path, data in value["payloads"].items())
-        return dict(
-            status="passed",
-            actual_uid=account.pw_uid,
-            actual_gid=account.pw_gid,
-            private_denials=3,
-            verified_files=24,
-            retained_target_lock=True,
-            root_revoke_observed=True,
-            payload_retained=True,
-        )
-    finally:
-        if child:
-            os.kill(child, 9)
-            os.waitpid(child, 0)
-        if parent_sock:
-            parent_sock.close()
-        if child_sock:
-            child_sock.close()
-        assert root.parent == Path("/var/lib") and root.name.startswith("blueprint-adp-disk-test-")
-        shutil.rmtree(root)
-        if created_account:
-            subprocess.run(["userdel", "blueprint"], check=True)
-            subprocess.run(["groupdel", "blueprint"], check=False)
-
-
-@pytest.mark.slow
-@pytest.mark.skipif(
-    sys.platform != "linux" or os.environ.get("BLUEPRINT_DISPOSABLE_LINUX_TEST") != "1",
-    reason="requires explicitly authorized disposable Linux root/UID fixture; Mac skip is unmet",
-)
-def test_actual_root_blueprint_uid_cache_lifetime_and_revoke(tmp_path):
-    """A required successful Linux result, not a skipped-test acceptance claim."""
-    command = [sys.executable, str(Path(__file__).resolve()), "--cache-root-fixture"]
-    if os.geteuid() != 0:
-        command = [
-            "sudo",
-            "-n",
-            "env",
-            "BLUEPRINT_DISPOSABLE_LINUX_TEST=1",
-            "PYTHONDONTWRITEBYTECODE=1",
-            *command,
-        ]
-    result = subprocess.run(
-        command,
-        cwd=Path(__file__).parents[1],
-        capture_output=True,
-        text=True,
-        timeout=180,
-        env=os.environ | {"PYTHONDONTWRITEBYTECODE": "1"},
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    receipt = json.loads(result.stdout.strip().splitlines()[-1])
-    assert (
-        receipt["status"] == "passed"
-        and receipt["actual_uid"] != 0
-        and receipt["verified_files"] == 24
     )
 
 
@@ -1408,9 +1224,7 @@ if __name__ == "__main__":
     )
     sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
     sys.path.insert(0, str(Path(__file__).parents[1]))
-    if sys.argv[1:] == ["--cache-root-fixture"]:
-        value = _linux_cache_roundtrip()
-    elif sys.argv[1:] == ["--contained-root-fixture"]:
+    if sys.argv[1:] == ["--contained-root-fixture"]:
         value = _linux_contained_roundtrip()
     elif sys.argv[1:] == ["--diagnostic-root-fixture"]:
         value = _linux_contained_roundtrip(phase="--diagnostic-root-phase")
