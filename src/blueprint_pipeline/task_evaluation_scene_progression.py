@@ -686,8 +686,14 @@ def _advance_intent(directory, intent, config, release, *, resolver, publisher, 
                                               else "scene_intake_authority_expired"])
     if intent["intent_id"] in config.get("paused_intent_ids", []):
         return emit("awaiting_execution", "paused", ["scene_intent_paused"])
-    if intent['request']['task'].get('evaluation_source') is not None:
-        return emit('awaiting_execution', 'selected_team_evaluation')
+    # The configured-controls path is retired with control search (owner, 2026-12-09): a stored intent that names
+    # a team evaluation or a robot binding, or carries an adopted controls state, stops here, before any source,
+    # attempt, reservation or fetch. The settlements and read-only joins above still run and release money.
+    from .task_evaluation_scene_intent_contracts import CONFIGURED_CONTROLS_FIELDS, CONFIGURED_CONTROLS_RETIRED_BLOCKER
+    task = intent["request"]["task"]
+    if "evaluation_source" in task or not is_preparation_only and (
+            any(key in task for key in CONFIGURED_CONTROLS_FIELDS) or state.get("configured_scene_terminal_adoption")):
+        return emit("needs_input", "configured_controls", [CONFIGURED_CONTROLS_RETIRED_BLOCKER])
     from .website_navigation_preparation_result import (
         RESULT_PHASE, is_navigation_request, navigation_preparation_result,
     )
@@ -702,22 +708,29 @@ def _advance_intent(directory, intent, config, release, *, resolver, publisher, 
         if recovery is not None:
             return emit(recovery["status"], recovery["phase"], recovery["blockers"])
     if state.get("activation") and not is_preparation_only:
+        # The old controls lookup, kept read-only and gated as before so that no stored intent goes further than it
+        # did: every result that used to stop the intent (an adoption found, a scene-root mismatch, a reader that
+        # raised) now ends in the refusal above. An intent the old lookup let continue still continues.
         from .task_evaluation_controls_autoprovision import CONFIG_ENV as CONTROLS_CONFIG_ENV, _registered_terminal_adoption
         controls_config_path = os.getenv(CONTROLS_CONFIG_ENV)
         if controls_config_path:
-            controls_config = read(controls_config_path)
-            require(controls_config.get("scene_root") == config["intent_root"], "controls_adoption_owner_root_mismatch")
-            adopted = _registered_terminal_adoption(config=controls_config, intent_id=intent["intent_id"],
-                                                    expected_production_commit=release["source_commit"])
+            try:
+                controls_config = read(controls_config_path)
+                require(controls_config.get("scene_root") == config["intent_root"], "controls_adoption_owner_root_mismatch")
+                adopted = _registered_terminal_adoption(config=controls_config, intent_id=intent["intent_id"],
+                                                        expected_production_commit=release["source_commit"])
+                if adopted is None:
+                    from .task_evaluation_controls_terminal_adoption import terminal_adoption_source
+                    source = terminal_adoption_source(config=controls_config, intent_id=intent["intent_id"],
+                                                      expected_production_commit=release["source_commit"])
+                    adopted = None if source is None else source["adoption"]
+            except (MemoryError, RecursionError):
+                raise  # stopped the whole run before; still does
+            except Exception:  # noqa: BLE001 - before, any reader failure blocked the intent on every pass
+                return emit("needs_input", "configured_controls", [CONFIGURED_CONTROLS_RETIRED_BLOCKER])
             if adopted is not None:
                 state["configured_scene_terminal_adoption"] = adopted
-                return emit("awaiting_execution", "configured_controls")
-            from .task_evaluation_controls_terminal_adoption import terminal_adoption_source
-            source = terminal_adoption_source(config=controls_config, intent_id=intent["intent_id"],
-                                              expected_production_commit=release["source_commit"])
-            if source is not None:
-                state["configured_scene_terminal_adoption"] = source["adoption"]
-                return emit("awaiting_execution", "configured_controls_adoption")
+                return emit("needs_input", "configured_controls", [CONFIGURED_CONTROLS_RETIRED_BLOCKER])
     if config.get("supported_source_kinds") is not None and intent["request"]["source"]["kind"] not in config["supported_source_kinds"]:
         return emit("needs_input", "source", ["source_kind_not_supported_by_progression"])
     # Refused before any source work or reservation: an intent that asks for more than scene preparation, or

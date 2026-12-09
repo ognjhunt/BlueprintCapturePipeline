@@ -1101,6 +1101,9 @@ def _resolution(value: str) -> tuple[int, int]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    # Retired with control search (owner, 2026-12-09): it provisions configured-controls intents.
+    from .task_evaluation_scene_intent_contracts import CONFIGURED_CONTROLS_RETIRED_BLOCKER
+    raise SystemExit(CONFIGURED_CONTROLS_RETIRED_BLOCKER)
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     provision = commands.add_parser("provision", help="Author, publish, and seal the continuation intent.")

@@ -16,6 +16,7 @@ from tests.test_task_evaluation_configured_controls_continuation_provisioning im
 from tests.test_task_evaluation_scene_intake import request
 from tests.test_project_spend_reconciliation import _human_baseline
 from blueprint_pipeline.project_spend_reconciliation import materialize_project_spend_reconciliation
+from tests.stored_scene_intent_fixture import stage_stored_intent
 
 
 @pytest.fixture(autouse=True)
@@ -35,7 +36,7 @@ def setup(tmp_path, *, cap=20, attempts=8, robot_binding_id="franka-droid", purp
         owner['execution'].update(purpose=purpose, policy_candidates=[])
     owner["consent"]["accepted_at_epoch"] = moment - 1
     scene_root = tmp_path / "scenes"
-    staged = intake.stage_scene_intent(value=owner, queue_root=scene_root,
+    staged = stage_stored_intent(value=owner, queue_root=scene_root,
         authenticated_client="webapp", trusted_clients={"webapp"}, now=moment)
     result_path = _preparation(tmp_path)
     envelope_path = tmp_path / "preparations" / "materialized" / result_path.name
@@ -575,7 +576,7 @@ def test_missing_asset_of_one_binding_holds_only_the_scenes_that_need_it(tmp_pat
             owner["task"]["robot_binding_id"] = binding
         owner["execution"].update(expires_at_epoch=moment + 7200, allowed_providers=["vast", "openai"])
         owner["consent"]["accepted_at_epoch"] = moment - 1
-        staged[name] = intake.stage_scene_intent(value=owner, queue_root=kwargs["scene_root"],
+        staged[name] = stage_stored_intent(value=owner, queue_root=kwargs["scene_root"],
             authenticated_client="webapp", trusted_clients={"webapp"}, now=moment)["intent_id"]
     original = scope_restriction.preparation_only
     monkeypatch.setattr(scope_restriction, "preparation_only", lambda *, directory, intent:
@@ -644,3 +645,11 @@ def test_usable_catalog_names_each_unusable_binding(tmp_path):
     assert unusable == {"b": "controls_autoprovision_asset_invalid"}
     with pytest.raises(ValueError, match="asset_invalid"):
         worker.resolve_robot_catalog(content, source_commit="b" * 40)
+
+
+def test_command_line_is_refused_before_reading_configuration(monkeypatch):
+    """Retired with control search (owner, 2026-12-09): no reservation, no installed intent."""
+    monkeypatch.setattr(worker, "process_config", lambda *a, **kw: pytest.fail("controls autoprovision ran"))
+    monkeypatch.setattr("sys.argv", ["controls-autoprovision", "--expected-production-commit", "a" * 40])
+    with pytest.raises(SystemExit, match="^configured_controls_retired_2026_12_09$"):
+        worker.main()

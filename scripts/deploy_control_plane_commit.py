@@ -5549,6 +5549,10 @@ def deploy_control_plane_commit(
     _DEPLOY_ACTIVE_TRANSITION = False
     deploy_started = time.monotonic()
 
+    # Staging configured-controls autostart intents is retired with control search (owner,
+    # 2026-12-09): refused before any step runs.
+    if configured_controls_autostart_intent_sources:
+        raise ControlPlaneDeployError("deploy_configured_controls_autostart_intent_retired_2026_12_09")
     if preserve_configured_controls_state and arm_path_units:
         raise ControlPlaneDeployError("deploy_conflicting_configured_controls_intent")
     _validate_retired_trigger_units()
@@ -6505,9 +6509,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="append",
         default=None,
         help=(
-            "Exact digest-bound per-scene continuation intent to provision. "
-            "Repeatable; omitting it leaves scene configuration fail-closed "
-            "until pre-admission is provisioned."
+            "Retired with control search (owner, 2026-12-09): passing it is refused "
+            "before any step runs."
         ),
     )
     parser.add_argument(
@@ -6553,6 +6556,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         ),
     )
     args = parser.parse_args(argv)
+    if args.configured_controls_autostart_intent:
+        parser.error("deploy_configured_controls_autostart_intent_retired_2026_12_09: staging "
+                     "configured-controls intents is retired (owner, 2026-12-09)")
 
     try:
         # Before the deploy function, so a refused source reserves no disk,

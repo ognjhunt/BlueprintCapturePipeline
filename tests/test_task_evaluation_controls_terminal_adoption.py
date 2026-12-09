@@ -12,6 +12,7 @@ from blueprint_pipeline import task_evaluation_scene_intake as intake
 from blueprint_pipeline import task_evaluation_unstarted_controls_reservations as cancellation
 from tests.test_task_evaluation_unstarted_controls_reservations import reserved as reserved, put
 from tests.test_task_evaluation_scene_spend import seed
+from tests.stored_scene_intent_fixture import stage_stored_intent
 
 
 @pytest.mark.parametrize("catalog_bucket", [None, "blueprint", "artifact-store"])
@@ -150,7 +151,7 @@ def test_changed_robot_configuration_refuses_before_any_reservation(tmp_path, mo
     intent['request']['task']['robot_binding_digest'] = 'sha256:'+'9'*64
     intent['request']['submission_id'] = 'eval-binding-pin'
     intent['request']['task']['evaluation_source']['evaluation_run_id'] = 'eval-binding-pin'
-    owner = intake.stage_scene_intent(value=intent['request'], queue_root=args['scene_root'],
+    owner = stage_stored_intent(value=intent['request'], queue_root=args['scene_root'],
         authenticated_client='webapp', trusted_clients={'webapp'}, now=args['now'])
     with pytest.raises(ValueError, match='team_evaluation_robot_binding_changed'):
         adoption.provision_terminal_controls_adoption(config=config, catalog=args['catalog'],
