@@ -61,7 +61,7 @@ jobs:
           assert isinstance(selected, list) and all(isinstance(row, str) for row in selected)
           changed = plan["changed_files"]
           assert isinstance(changed, list) and all(isinstance(row, str) for row in changed)
-          native_tests = {"tests/test_legacy_owner_linux.py"}
+          native_tests = {"tests/test_legacy_owner_linux.py", "tests/test_storage_gc_unit_linux.py"}
           required = bool(native_tests.intersection(changed)) or any(row.split("::", 1)[0] in native_tests for row in selected)
           with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
               output.write("required=" + str(required).lower() + "\n")
@@ -433,12 +433,13 @@ jobs:
           trap 'rm -rf -- "$test_temp"' EXIT
           /var/lib/blueprint-native-test-venv/bin/python -m pytest \
             tests/test_legacy_owner_linux.py::test_actual_legacy_owner_door_privilege_and_revocation \
+            tests/test_storage_gc_unit_linux.py::test_shipped_storage_gc_unit_starts_confined_and_runs_a_real_tick \
             -m 'slow or not slow' --basetemp="$test_temp" \
             --maxfail=1 --junitxml="$evidence/native-junit.xml" -q
           /var/lib/blueprint-native-test-venv/bin/python - "$evidence/native-junit.xml" <<'PYTHON'
           import sys, xml.etree.ElementTree as ET
           cases = list(ET.parse(sys.argv[1]).getroot().iter("testcase"))
-          assert len(cases) == 1, "the selected native case must execute"
+          assert len(cases) == 2, "both selected native cases must execute"
           assert not any(case.find(tag) is not None for case in cases for tag in ("skipped", "error", "failure")), "native skips and refusals do not prove acceptance"
           PYTHON
 
