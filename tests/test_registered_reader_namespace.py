@@ -71,3 +71,24 @@ def test_actual_wam_hash_refuses_unadmitted_reserved_cache_alias(tmp_path, monke
     assert os.path.samefile(path, target / "payload")
     with pytest.raises(wam.NeededCheckpointCacheError, match="needed_cache_path_unsafe"):
         wam._sha256_file(path)
+
+
+@pytest.mark.parametrize("entrypoint", ["wam_hash", "wam_stage"])
+def test_missing_authority_in_reserved_namespace_never_falls_back(
+        tmp_path, monkeypatch, entrypoint):
+    from pathlib import Path
+
+    from blueprint_pipeline import wam_provider_object_store as wam
+
+    reserved = Path("/mnt/blueprint-work/lanes/g1-checkpoint/unregistered")
+    monkeypatch.setattr(wam, "_read_first_file", lambda **kw: pytest.fail("credentials before authority"))
+    if entrypoint == "wam_hash":
+        with pytest.raises(wam.NeededCheckpointCacheError, match="needed_cache_use_required"):
+            wam._sha256_file(reserved / "payload.bin")
+    else:
+        with pytest.raises(wam.NeededCheckpointCacheError, match="needed_cache_use_required"):
+            wam.stage_cached_runtime_dependency_object_store(job_dir=tmp_path / "job",
+                dependency_path=reserved / "payload.bin", expected_sha256="sha256:" + "a" * 64,
+                key_prefix="fixture", expiration_seconds=60)
+        assert not (tmp_path / "job").exists()
+    assert wam.is_registered_checkpoint_path(reserved)
