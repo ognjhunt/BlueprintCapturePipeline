@@ -310,3 +310,33 @@ def test_retained_model_compatibility_keeps_fail_closed_checks(tmp_path, defect)
     _seal(cancellation, "receipt_digest")
     with pytest.raises((ValueError, RuntimeError), match=expected):
         retained.validate_placement_cancellation(receipt=cancellation, attempt=owner)
+
+
+def test_retained_result_validates_only_against_its_own_task_binding(tmp_path):
+    """A stored placement result is refused when read for another task binding."""
+    _, cancellation = _lineage(tmp_path / "history", agent.ROBOT_PLACEMENT_AGENT_MODEL)
+    packet = cancellation["completed_placement_adoption"]
+    intent = auto.validate_configured_controls_autostart_intent(
+        json.loads(Path(packet["source_intent"]["path"]).read_text())
+    )
+    result = json.loads(Path(packet["source_result"]["path"]).read_text())
+    kwargs = {
+        "expected_intent_digest": intent["intent_digest"],
+        "expected_scene_binding_digest": result["scene_binding_digest"],
+        "expected_cpu_checkpoint_binding_digest": result["cpu_placement_checkpoint_binding_digest"],
+        "_validated_intent": intent,
+    }
+    auto._validate_result(result, expected_task_binding_digest=result["task_binding_digest"], **kwargs)
+    with pytest.raises(
+        auto.TaskEvaluationConfiguredControlsAutostartError,
+        match="configured_controls_autostart_result_invalid",
+    ):
+        auto._validate_result(result, expected_task_binding_digest="sha256:" + "f" * 64, **kwargs)
+
+
+def test_stored_intents_keep_their_placement_paid_class_and_credential_role():
+    """Old intents name these exact strings; the reader must keep accepting them."""
+    from blueprint_pipeline import task_evaluation_configured_controls_autostart_validation as validation
+
+    assert validation.OPENAI_PLACEMENT_PAID_RESOURCE_CLASS == "task_evaluation_configured_controls_robot_placement"
+    assert validation.VISUAL_REVIEW_CREDENTIAL_ROLE == "artifixer_visual_review"

@@ -92,18 +92,6 @@ def test_controller_provisions_two_independent_runs_without_changing_preparation
     assert len(list(args['scene_root'].glob('scene-*/attempts/*.json'))) == 6
     monkeypatch.setattr(controller.authority, 'evaluation_owner',
         partial(controller.authority.evaluation_owner, now=args['now']))
-    from blueprint_pipeline import task_evaluation_release_identity as release
-    monkeypatch.setattr(release, 'running_release_commit', lambda: COMMIT)
-    monkeypatch.setenv(worker.CONFIG_ENV, str(_put(tmp_path/'controls-config.json', config)))
-    materialized=[]
-    def materialize(**kw):
-        selected_intent=json.loads(kw['intent_path_override'].read_text())
-        materialized.append(selected_intent['evaluation_run_id'])
-        return {'status':'materialized','plan_digest':'sha256:'+'a'*64}
-    rows = controller.materialize_selected_evaluations(intent_root=config['intent_root'],
-        launch_state_root=config['launch_state_root'], progression_root=tmp_path/'progress',
-        plan_root=tmp_path/'plans', release=COMMIT, materializer=materialize)
-    assert len(rows)==2 and set(materialized)=={'eval-one','eval-two'}
     selected_intent=json.loads(next(Path(config['intent_root']).glob('adoption-*.json')).read_text())
     plan={'source_launch_id':'source-launch', 'source_launch_receipt_digest':'sha256:'+'5'*64,
         'evaluation_run_id':selected_intent['evaluation_run_id'],
@@ -112,17 +100,6 @@ def test_controller_provisions_two_independent_runs_without_changing_preparation
     assert scope.plan_blocker(_put(tmp_path/'plan.json',plan), Path(config['launch_state_root'])) is None
     assert controller.plan_authority_blocker({**plan,'source_launch_receipt_digest':'sha256:'+'9'*64},
         config['launch_state_root']) == 'controls_autoprovision_team_evaluation_source_changed'
-
-    # A revoked request cannot materialize; the other request still advances.
-    revoked=next(p for p in args['scene_root'].glob('scene-*/intent.json')
-        if intake._read(p,'intent_digest')['request']['submission_id']=='eval-one')
-    _put(revoked.parent/'revoked.json', {})
-    materialized.clear()
-    rows = controller.materialize_selected_evaluations(intent_root=config['intent_root'],
-        launch_state_root=config['launch_state_root'], progression_root=tmp_path/'progress',
-        plan_root=tmp_path/'plans', release=COMMIT, materializer=materialize)
-    assert materialized==['eval-two']
-    assert sum(r['status']=='team_evaluation_refused' for r in rows)==1
 
 
 @pytest.mark.parametrize('mutation', ['revoked','wrong_profile'])

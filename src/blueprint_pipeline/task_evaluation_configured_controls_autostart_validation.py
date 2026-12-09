@@ -18,9 +18,6 @@ from .task_evaluation_robot_placement_agent import (
     ROBOT_PLACEMENT_AGENT_REASONING_EFFORT, ROBOT_PLACEMENT_RETAINED_MODELS,
 )
 from .task_evaluation_shared_mutation_window import TaskEvaluationSharedMutationWindowError, validate_shared_mutation_window_template
-from .task_evaluation_configured_controls_openai_placement import (
-    PAID_RESOURCE_CLASS as OPENAI_PLACEMENT_PAID_RESOURCE_CLASS, VISUAL_REVIEW_CREDENTIAL_ROLE,
-)
 from . import task_evaluation_configured_controls_destination_phases as destination_phases
 from . import task_evaluation_deferred_controls_contract as deferred_inputs
 from . import task_evaluation_openai_usage_validation as inference_usage
@@ -75,6 +72,10 @@ INTENT_SCHEMA_VERSION = destination_phases.LEGACY_INTENT_SCHEMA_VERSION
 
 
 RESULT_SCHEMA_VERSION = "task_evaluation_configured_controls_autostart.v3"
+# Paid class and credential role that stored intents name for the retired placement call;
+# moved unchanged from task_evaluation_configured_controls_openai_placement.py.
+OPENAI_PLACEMENT_PAID_RESOURCE_CLASS = "task_evaluation_configured_controls_robot_placement"
+VISUAL_REVIEW_CREDENTIAL_ROLE = "artifixer_visual_review"
 
 
 DEFAULT_MAX_PLACEMENT_INFERENCE_COST_USD = 2.56

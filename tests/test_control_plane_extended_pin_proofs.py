@@ -1673,3 +1673,14 @@ def test_extended_pin_proofs_are_on_unless_the_operator_opts_out(monkeypatch) ->
     assert not any(configured.startswith(path.lstrip("-")) for line in unit.splitlines()
                    if line.startswith(("ReadWritePaths=", "InaccessiblePaths=", "TemporaryFileSystem="))
                    for path in line.split("=", 1)[1].split())
+
+
+def test_bounded_launch_id_keeps_the_names_of_runs_already_on_disk():
+    """Fixed values from the retired progression's own function: runs on disk carry these names."""
+    from blueprint_pipeline.control_plane_pin_proofs import _bounded_launch_id
+
+    assert _bounded_launch_id("scene-activation-7") == "scene-activation-7-launch"
+    long_id = "scene-activation-" + "x" * 200
+    assert _bounded_launch_id(long_id) == (
+        "scene-activation-" + "x" * 133 + "-b40eb86f03c2d5e9657a690e-launch"
+    )
