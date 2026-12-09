@@ -69,7 +69,6 @@ PACKAGE = "blueprint_pipeline"
 INTAKE_CATALOG_URL = "http://127.0.0.1:8765/api/live-pipeline/task-evaluation-launch-profiles"
 ACTIVATION_INTENT_ROOT = Path(  # R4: canonical producer-writable registry (see installer/unit/automation)
     "/var/lib/blueprint/pipeline-control-plane/task-evaluation-scene-configuration-activation-intents")
-CONTROLS_INTENT_ROOT = Path("/etc/blueprint/task-evaluation-configured-controls-intents")
 DISK_RESERVATION_ROOT = Path("/var/lib/blueprint/pipeline-control-plane/disk-reservations")
 DISK_TARGET_ROOT = Path("/var/lib/blueprint")
 GIB = 1024**3
@@ -930,7 +929,9 @@ def active_release() -> tuple[Path | None, str, list[dict[str, Any]]]:
 def intent_checks(active_sha: str, ids: tuple[int, int]) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
     uid, gid = ids
-    for root, label in ((ACTIVATION_INTENT_ROOT, "activation"), (CONTROLS_INTENT_ROOT, "controls")):
+    # The configured-controls intent registry is no longer read by the launch
+    # chain (retired with control search, owner 2026-12-09), so it is not reported.
+    for root, label in ((ACTIVATION_INTENT_ROOT, "activation"),):
         if not root.is_dir():
             findings.append(_finding("blocker", f"{label}_intent_root_missing", path=str(root)))
             continue

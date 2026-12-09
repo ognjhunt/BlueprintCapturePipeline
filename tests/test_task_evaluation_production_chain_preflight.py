@@ -330,11 +330,8 @@ def test_probe_reports_roots_the_closure_names_with_their_writability(tmp_path: 
 
 def test_intent_checks_require_an_activation_intent_at_the_active_release(tmp_path: Path, monkeypatch) -> None:
     activation = tmp_path / "activation-intents"
-    controls = tmp_path / "controls-intents"
     activation.mkdir()
-    controls.mkdir()
     monkeypatch.setattr(preflight, "ACTIVATION_INTENT_ROOT", activation)
-    monkeypatch.setattr(preflight, "CONTROLS_INTENT_ROOT", controls)
     (activation / "old.json").write_text(json.dumps({"expected_production_commit": "b" * 40}), encoding="utf-8")
     ids = (os.getuid(), os.getgid())
 
@@ -347,6 +344,19 @@ def test_intent_checks_require_an_activation_intent_at_the_active_release(tmp_pa
     assert "activation_intent_missing_for_active_release" not in codes
     st = (activation / "live.json").stat()
     assert stat.S_ISREG(st.st_mode)
+
+
+def test_intent_checks_do_not_report_the_retired_configured_controls_registry(tmp_path: Path, monkeypatch) -> None:
+    """Retired with control search (owner, 2026-12-09): the registry's old files are not findings."""
+    activation = tmp_path / "activation-intents"
+    activation.mkdir()
+    (activation / "live.json").write_text(json.dumps({"expected_production_commit": "a" * 40}), encoding="utf-8")
+    monkeypatch.setattr(preflight, "ACTIVATION_INTENT_ROOT", activation)
+
+    codes = [f["code"] for f in preflight.intent_checks("a" * 40, (os.getuid(), os.getgid()))]
+
+    assert [code for code in codes if code.startswith("controls_")] == []
+    assert "activation_intents_at_active_release" in codes
 
 
 def test_sam31_provider_profile_from_another_release_is_a_blocker_before_submission(tmp_path: Path) -> None:

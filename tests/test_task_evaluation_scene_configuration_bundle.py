@@ -19,9 +19,6 @@ from PIL import Image
 
 from blueprint_pipeline.decision_evidence_contracts import canonical_digest
 from blueprint_pipeline.task_evaluation_live_profile import file_digest
-from blueprint_pipeline.task_evaluation_configured_controls_autostart import (
-    materialize_configured_controls_autostart_intent,
-)
 from blueprint_pipeline.task_evaluation_scene_configuration_bundle import (
     BUNDLE_SCHEMA_VERSION,
     TaskEvaluationSceneConfigurationBundleError,
@@ -2613,76 +2610,6 @@ def test_scene_configuration_authority_binds_fresh_zero_and_project_spend(
     publication_path.write_text(
         json.dumps(manifest_publication), encoding="utf-8"
     )
-    autostart_inputs = tmp_path / "autostart-inputs"
-    autostart_inputs.mkdir()
-    fixed: dict[str, str] = {}
-    for name in (
-        "robot_asset_usd_path",
-        "robot_mount_interface_path",
-        "scene_camera_calibration_path",
-        "native_trajectory_plan_path",
-        "cameras_path",
-        "runtime_binding_path",
-    ):
-        path = autostart_inputs / f"{name}.json"
-        path.write_text("{}\n", encoding="utf-8")
-        fixed[name] = str(path.resolve())
-    overview = autostart_inputs / "overview.png"
-    overview.write_bytes(b"png")
-    fixed["overview_image_paths"] = [str(overview.resolve())]
-    phases: dict[str, dict[str, str]] = {}
-    for phase in ("construction", "controls"):
-        phases[phase] = {}
-        names = ["release_window_template_path", "authorization_path", "launch_authority_path"]
-        if phase == "construction":
-            names.append("lineage_path")
-        for name in names:
-            path = autostart_inputs / phase / f"{name}.json"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            if name == "release_window_template_path":
-                template = {
-                    "schema_version": "task_evaluation_configured_controls_release_window_template.v1",
-                    "status": "authorized_for_dynamic_release",
-                    "team_namespace": "team-a",
-                    "expected_production_commit": "a" * 40,
-                    "allowed_mutations": [
-                        "profile_publication",
-                        "catalog_synchronization",
-                        "standing_authorization",
-                    ],
-                    "provider_allowlist": ["vast"],
-                    "maximum_hard_cap_usd": 1.0,
-                    "valid_for_seconds": 3600,
-                    "released_by": "fixture-coordinator",
-                    "release_reference": "fixture configured-controls continuation",
-                    "provider_resource_allocation_allowed": False,
-                    "paid_request_allowed": False,
-                    "template_digest": "",
-                }
-                template["template_digest"] = canonical_digest(
-                    template, digest_field="template_digest"
-                )
-                path.write_text(json.dumps(template) + "\n", encoding="utf-8")
-            else:
-                path.write_text("{}\n", encoding="utf-8")
-            phases[phase][name] = str(path.resolve())
-    profiles = autostart_inputs / "profiles"
-    profiles.mkdir()
-    intent_path = autostart_inputs / "intent.json"
-    materialize_configured_controls_autostart_intent(
-        expected_production_commit="a" * 40,
-        submitted_by="fixture",
-        team_namespace="team-a",
-        scene_id="interiorgs-839873",
-        task_id="planar-mug-push",
-        target_position_world_m=[1.0, 2.0, 3.0],
-        paths=fixed,
-        phases=phases,
-        profile_dir=profiles,
-        output_path=intent_path,
-        openai_project_id="proj_test",
-        openai_api_key_id="key_visual_review",
-    )
     profile = build_scene_configuration_live_profile(
         bundle_receipt_path=receipt_path,
         attempt_authority_path=authority_path,
@@ -2695,7 +2622,6 @@ def test_scene_configuration_authority_binds_fresh_zero_and_project_spend(
         team_namespace="team-a",
         scene_id="interiorgs-839873",
         task_id="planar-mug-push",
-        configured_controls_autostart_intent_path=intent_path,
     )
     assert profile["task_evaluation_run"]["run_mode"] == (
         "scene_configuration"
@@ -2717,6 +2643,33 @@ def test_scene_configuration_authority_binds_fresh_zero_and_project_spend(
     ]
     pod_index = allocator_argv.index("--pod-name")
     assert allocator_argv[pod_index + 1] == profile["profile_id"]
+    assert "configured_controls_autostart_intent" not in {
+        row["name"] for row in profile["immutable_inputs"]
+    }
+    # Profiles stored before 2026-12-09 may still carry the retired intent input;
+    # the kept immutable-input verifier reads such an old-shape profile unchanged.
+    from blueprint_pipeline.task_evaluation_launch_dispatcher import (
+        verify_profile_immutable_inputs,
+    )
+
+    old_intent = (
+        tmp_path / "old-launch-set"
+        / "task_evaluation_configured_controls_autostart_intent.v1.json"
+    )
+    old_intent.parent.mkdir()
+    old_intent.write_text('{"schema_version":"old-intent.example"}\n', encoding="utf-8")
+    old_shape = {
+        **profile,
+        "immutable_inputs": [
+            *profile["immutable_inputs"],
+            {
+                "name": "configured_controls_autostart_intent",
+                "path": str(old_intent),
+                "digest": file_digest(old_intent),
+            },
+        ],
+    }
+    assert verify_profile_immutable_inputs(old_shape) == []
 
     # The allocator refuses --pod-name != authority.resource_name, and the
     # authority binds the activation id, so the builder must let the launch
@@ -2733,7 +2686,6 @@ def test_scene_configuration_authority_binds_fresh_zero_and_project_spend(
         team_namespace="team-a",
         scene_id="interiorgs-839873",
         task_id="planar-mug-push",
-        configured_controls_autostart_intent_path=intent_path,
         pod_name=authority["resource_name"],
     )
     bound_argv = bound["allocator"]["argv"]
@@ -2771,7 +2723,6 @@ def test_scene_configuration_authority_binds_fresh_zero_and_project_spend(
         team_namespace="team-a",
         scene_id="interiorgs-839873",
         task_id="planar-mug-push",
-        configured_controls_autostart_intent_path=intent_path,
         pod_name=retry_authority["resource_name"],
     )
     assert retry_bound["profile_id"] != bound["profile_id"]
