@@ -15,13 +15,6 @@
       "skip_is_blocker": true,
       "local_contract_command": "docker build --target production ."
     },
-    "gpu_provider_canary": {
-      "required_for_scopes": ["SC3", "PAID", "LIVE"],
-      "required_check_name": "Pinned GPU provider canary",
-      "evidence_schema_version": "blueprint.provider_canary_evidence.v1",
-      "skip_is_blocker": true,
-      "local_contract_command": "python scripts/verify_critical_capability_lanes.py --scope SC3 --evidence-dir <path> --repository-sha <sha> --expected-gpu-image-uri <approved-image@sha256:digest>"
-    },
     "pubsub_emulator_integration": {
       "required_for_scopes": ["PAID", "LIVE"],
       "required_check_name": "Pub/Sub emulator integration",

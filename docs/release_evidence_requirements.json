@@ -14,7 +14,6 @@
     "release_native_lerobot_export_v1": {"algorithm": "ed25519", "public_key_sha256": null},
     "release_sc3_inputs_v1": {"algorithm": "ed25519", "public_key_sha256": null},
     "release_restore_drill_v1": {"algorithm": "ed25519", "public_key_sha256": null},
-    "release_provider_canary_v1": {"algorithm": "ed25519", "public_key_sha256": null},
     "release_pubsub_integration_v1": {"algorithm": "ed25519", "public_key_sha256": null},
     "release_artifact_signature_v1": {"algorithm": "ed25519", "public_key_sha256": null},
     "release_immutable_retention_v1": {"algorithm": "ed25519", "public_key_sha256": null},
@@ -93,12 +92,6 @@
       "semantic_validator": "restore_drill",
       "trusted_attestation_authority_id": "release_restore_drill_v1"
     },
-    "provider_canary": {
-      "source_schema_version": "blueprint.critical_capability_lane_evidence.v1",
-      "source_status_field": "status",
-      "semantic_validator": "provider_canary",
-      "trusted_attestation_authority_id": "release_provider_canary_v1"
-    },
     "pubsub_integration": {
       "source_schema_version": "blueprint.critical_capability_lane_evidence.v1",
       "source_status_field": "status",
@@ -173,8 +166,7 @@
       "immutable_retention",
       "sim_only_gate",
       "native_lerobot_export",
-      "sc3_inputs",
-      "provider_canary"
+      "sc3_inputs"
     ],
     "PAID": [
       "pipeline_ci",
@@ -189,7 +181,6 @@
       "native_lerobot_export",
       "sc3_inputs",
       "restore_drill",
-      "provider_canary",
       "pubsub_integration",
       "artifact_signature",
       "immutable_retention"
@@ -207,7 +198,6 @@
       "native_lerobot_export",
       "sc3_inputs",
       "restore_drill",
-      "provider_canary",
       "pubsub_integration",
       "artifact_signature",
       "immutable_retention",
@@ -344,15 +334,6 @@
         "LIVE": ["passed"]
       },
       "max_age_seconds": 2592000
-    },
-    "provider_canary": {
-      "evidence_schema_version": "blueprint.provider_canary_evidence.v1",
-      "accepted_statuses_by_scope": {
-        "SC3": ["passed"],
-        "PAID": ["passed"],
-        "LIVE": ["passed"]
-      },
-      "max_age_seconds": 86400
     },
     "pubsub_integration": {
       "evidence_schema_version": "blueprint.pubsub_emulator_integration.v1",

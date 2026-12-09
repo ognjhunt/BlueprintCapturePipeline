@@ -48,7 +48,6 @@ _SEMANTIC_VALIDATORS = {
     "native_lerobot_export",
     "sc3_inputs",
     "restore_drill",
-    "provider_canary",
     "pubsub_integration",
     "artifact_signature",
     "immutable_retention",
@@ -296,8 +295,6 @@ def _special_status_blocker(node_id: str, status: str) -> str:
         return f"red_ci:{node_id}:{status or 'missing'}"
     if node_id == "dependency_policy":
         return f"dependency_policy_failed:{status or 'missing'}"
-    if node_id == "provider_canary":
-        return f"provider_canary_failed:{status or 'missing'}"
     if node_id == "sc3_inputs":
         return f"sc3_inputs_blocked:{status or 'missing'}"
     return f"status_not_accepted:{node_id}:{status or 'missing'}"
@@ -312,7 +309,6 @@ def _blocker_class(blocker: str) -> str:
     if prefix in {
         "red_ci",
         "dependency_policy_failed",
-        "provider_canary_failed",
         "sc3_inputs_blocked",
     }:
         return "status_not_accepted"
@@ -586,11 +582,6 @@ def _validate_semantic_source(
             "positive_int_fields": ("restored_object_count",),
             "digest_fields": ("restored_tree_digest",),
         },
-        "provider_canary": {
-            "equals": {"lane_id": "gpu_provider_canary"},
-            "true_fields": ("executed",),
-            "zero_fields": ("skipped_count",),
-        },
         "pubsub_integration": {
             "equals": {"lane_id": "pubsub_emulator_integration"},
             "true_fields": (
@@ -646,31 +637,6 @@ def _validate_semantic_source(
         count = _strict_int(source.get("matched_policy_count"))
         if count is None or count < 7:
             blockers.append(_semantic_blocker(node_id, "matched_policy_count_min_7"))
-    if validator == "provider_canary":
-        contract = source.get("result_contract")
-        if (
-            not isinstance(contract, Mapping)
-            or contract.get("continuing_spend_from_this_run") is not False
-        ):
-            blockers.append(_semantic_blocker(node_id, "provider_teardown"))
-        required_true = {
-            "heartbeat_completed",
-            "gpu_sanity_completed",
-            "provider_bundle_downloaded_and_ran",
-            "provider_output_upload_ok",
-            "provider_runtime_output_zip_produced",
-            "canary_marker_observed",
-        }
-        if not isinstance(contract, Mapping) or any(
-            contract.get(field) is not True for field in required_true
-        ):
-            blockers.append(_semantic_blocker(node_id, "provider_result_contract"))
-        artifacts = source.get("artifact_digests")
-        teardown_digest = (
-            artifacts.get("vast_teardown_manifest.json") if isinstance(artifacts, Mapping) else None
-        )
-        if ARTIFACT_DIGEST_PATTERN.fullmatch(str(teardown_digest or "")) is None:
-            blockers.append(_semantic_blocker(node_id, "provider_teardown_digest"))
     if validator == "immutable_retention":
         retain_until = _parse_time(source.get("retain_until"))
         if retain_until is None or expires_at is None or retain_until <= expires_at:

@@ -83,20 +83,22 @@ the release lock implicitly.
 Critical capability lanes are defined in
 `docs/critical_capability_lanes.json`. CPU and container evidence is mandatory
 for every release scope. Native LeRobot round-trip evidence is mandatory for
-the legacy `PTDP` evidence-export scope and SC3/paid/live scopes, the pinned GPU provider canary is mandatory for
-SC3/paid/live scopes, and Pub/Sub emulator integration is mandatory for
-paid/live scopes. A missing, skipped, wrong-SHA, or non-passing critical lane is
+the legacy `PTDP` evidence-export scope and SC3/paid/live scopes, and Pub/Sub
+emulator integration is mandatory for paid/live scopes. No GPU canary gates a
+release: the owner dropped the GPU provider canary lane from every release
+scope on 2026-12-09, after the early trial, which ran robot software in the
+simulation, was dropped on 2026-11-14. A missing, skipped, wrong-SHA, or non-passing critical lane is
 a blocker only for scopes that depend on it. The sim-only lane does not invent
 a physical-robot requirement.
 
 The self-hosted critical-capability workflow is intentionally not evidence by
 its existence. Its Pub/Sub job must complete a loopback-emulator publish/pull/
-ack round trip, its LeRobot job must use the installed native loader against a
-real export, and its GPU lane must validate exact-SHA provider-canary evidence.
+ack round trip, and its LeRobot job must use the installed native loader against
+a real export.
 Queued, skipped, fixture-only, or policy-only results cannot support those
 claims. Scope evaluation reopens bounded retained sources: the Pub/Sub round-
-trip transcript, native LeRobot relative-file manifest, sanitized GPU source
-bundle, container build/smoke sources, and CPU collection/JUnit files. Missing,
+trip transcript, native LeRobot relative-file manifest, container build/smoke
+sources, and CPU collection/JUnit files. Missing,
 oversize, stale, digest-mismatched, or envelope-only evidence fails closed.
 
 The canonical CPU full lane installs the frozen `groot-libero-cpu` extra so the
@@ -105,15 +107,6 @@ It emits `cpu_full.json`, binding the exact repository SHA, planned/executed
 node-ID sequence and digest, per-test JUnit node-ID properties/outcomes, and
 source-artifact digests. Any failure, error, skip, missing node-ID property,
 duplicate node ID, or same-count testcase substitution makes the lane fail.
-
-The GPU critical-lane dispatch runs the Unitree GR00T/SONIC Vast startup canary
-itself. The requested exact `@sha256` image must equal the repository variable
-`BLUEPRINT_GPU_CANARY_APPROVED_IMAGE_URI`; preflight caps hourly rate and total
-spend at 1 USD and live duration at 30 minutes. Passing evidence additionally
-requires bounded observed rate/runtime/cost, GPU and upload checks, the canary
-marker, source-artifact digests, and zero continuing spend. This is exact-image
-startup evidence only. It is not WAM/policy execution or SC3 rank-fidelity
-evidence and does not close `EVID-03`.
 
 ## Deploy gates
 
