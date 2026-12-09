@@ -1292,6 +1292,50 @@ def test_scene_configuration_terminal_evidence_carries_published_revision(
     assert "X-Amz-Signature=secret" not in json.dumps(refused)
 
 
+def test_terminal_result_missing_a_required_value_is_refused(tmp_path) -> None:
+    profile = {
+        "terminal_contract": {
+            "result_path": "{launch_run_root}/allocator/result.json",
+            "success_statuses": ["completed"],
+            "required_values": {
+                "continuing_spend_from_this_run": False,
+                "retry_cap": 0,
+            },
+            "required_path_fields": [
+                "teardown_manifest_path",
+                "artifact_manifest_path",
+            ],
+        }
+    }
+    allocator = tmp_path / "allocator"
+    allocator.mkdir()
+    artifact = allocator / "artifact-manifest.json"
+    teardown = allocator / "teardown-manifest.json"
+    artifact.write_text("{}\n", encoding="utf-8")
+    teardown.write_text("{}\n", encoding="utf-8")
+    result_path = allocator / "result.json"
+    result = {
+        "status": "completed",
+        "continuing_spend_from_this_run": False,
+        "retry_cap": 0,
+        "artifact_manifest_path": str(artifact),
+        "teardown_manifest_path": str(teardown),
+    }
+    _write(result_path, result)
+    terminal = dispatcher_module._terminal_evidence(
+        profile, execute=True, run_root=tmp_path
+    )
+    assert terminal["status"] == "passed"
+    assert terminal["blockers"] == []
+
+    result.pop("retry_cap")
+    _write(result_path, result)
+    refused = dispatcher_module._terminal_evidence(
+        profile, execute=True, run_root=tmp_path
+    )
+    assert "allocator_terminal_value_mismatch:retry_cap" in refused["blockers"]
+
+
 def test_dispatch_renders_all_output_paths_inside_the_launch_run_root(
     tmp_path: Path,
 ) -> None:

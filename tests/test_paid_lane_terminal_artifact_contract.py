@@ -45,7 +45,6 @@ PAID_LANE_MODULES = (
     # terminal `result.json` on every non-execute-ready path, so it is a
     # terminal write into the same contract and is verified as one.
     "sam31_gpu_admission.py",
-    "semantic_teacher_image_edit_vast.py",
     "task_evaluation_scene_configuration_vast.py",
 )
 
