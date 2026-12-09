@@ -72,9 +72,6 @@ retained clarifications. The existing Atlas controller and authorized capture
 execution can request one under the retained site grant. This resolves routing
 only; owner confirmation and execution qualification remain independent.
 
-See [task-family evaluation](docs/runbooks/task-family-evaluation.md) for the
-native contracts, state measurements and execution boundary.
-
 Placement into an open container uses the capture-derived floor, surrounding
 walls and unobstructed interior. Native scoring checks the whole oriented
 object volume, support, release and stability. A destination mask or the

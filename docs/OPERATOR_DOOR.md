@@ -1,22 +1,5 @@
 # Operator door
 
-The fixed [`install-public-franka-policy` operation](research/openwam-franka-integration-2026-10-30.md)
-installs OpenWAM Alpha on the distinct single-FR3 + nominal Robotiq2F85 simulation
-body from retained imported assets, with pinned public license evidence and no compute.
-
-The fixed [`install-scripted-robot-baselines` operation](scripted_robot_baseline_registration.md)
-registers all supported scripted configurations from one exact retained public
-robot preparation batch, with individual unavailable reasons and no compute.
-
-The fixed [`install-public-yam-policy` operation](research/molmoact2-yam-registration-2026-10-29.md)
-installs the public MolmoAct2 YAM screening registration from retained prepared
-assets and verified official license evidence, without launching compute.
-
-The fixed [`install-public-piper-policy` operation](research/openwam-piper-registration-2026-10-29.md)
-installs the public OpenWAM PiPER screening registration from retained prepared
-assets, with a registry digest check and scoped public-license evidence. It
-launches no compute and accepts no arbitrary paths, commands or endpoints.
-
 The operator door is a token-gated HTTPS window onto the control-plane host
 for agent sessions that cannot SSH to it. Claude Code cloud sessions send all
 egress through an HTTPS proxy, so `ssh root@<host>` has no path from them. The

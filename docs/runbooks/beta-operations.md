@@ -647,7 +647,8 @@ Only the owner, with SSH from the owner's Mac, can do these (WebApp
 - Repair the door: run `install.sh --upgrade` as root, from a commit on `main`
   ([`../OPERATOR_DOOR.md#install-tokens-upgrade-removal`](../OPERATOR_DOOR.md#install-tokens-upgrade-removal)).
   If the health check fails, the installer restores the previous door.
-- Edit `/etc/blueprint` config or env files, and rotate provider keys.
+- Edit `/etc/blueprint` config or env files, and rotate provider keys
+  ([Rotate a GPU provider key](#rotate-a-gpu-provider-key)).
 - Debug a process (py-spy, gdb), or SSH into a GPU machine.
 - Record a break-glass note for each change ([`break-glass.md`](break-glass.md)).
 
@@ -655,6 +656,113 @@ If SSH also fails, the host itself is down. Host recovery is the owner's
 action. To rebuild the host from the repository, the state backup and the owner's secrets, see
 [Control-plane state backup and host rebuild](#control-plane-state-backup-and-host-rebuild).
 That rebuild has never been run on a fresh host (unproven).
+
+### Rotate a GPU provider key
+
+The rotation helper records metadata and evidence for rotating Blueprint GPU
+provider API keys. It does not rotate secrets by itself and must not record raw
+secret values in artifacts.
+
+| Provider | Default local key file | File env override | Inline env accepted by adapters |
+| --- | --- | --- | --- |
+| Vast.ai | `~/.blueprint-secrets/vast_api_key` | `VAST_API_KEY_FILE` | `VAST_API_KEY` |
+| Lambda Cloud | `~/.blueprint-secrets/lambda_api_key` | `LAMBDA_API_KEY_FILE` | `LAMBDA_API_KEY` |
+| DigitalOcean | `~/.blueprint-secrets/digitalocean_api_token` | `DIGITALOCEAN_TOKEN_FILE`, `DIGITALOCEAN_API_TOKEN_FILE` | `DIGITALOCEAN_ACCESS_TOKEN`, `DIGITALOCEAN_API_TOKEN` |
+
+Do not rotate the RunPod key: RunPod is retired, and the owner step is to close
+the account and then delete the key file (see "RunPod is retired" above). A
+RunPod row in the manifest then reports a missing key; that is expected.
+
+The manifest helper checks local configuration and the rotation ledger only. A
+passing manifest proves that local key material is present and has fresh
+rotation metadata; it does not prove a live provider call, paid launch,
+teardown, simulator execution, or task success.
+
+1. Create a metadata-only baseline manifest:
+
+   ```bash
+   python -m blueprint_pipeline.gpu_provider_key_rotation \
+     --owner platform-security \
+     --output output/provider-security/gpu_provider_key_rotation_manifest.json
+   ```
+
+2. Rotate each key in the provider console or approved secret manager. Capture
+   the provider-side evidence as a durable record URI, such as a secret-manager
+   version, ticket, or access-controlled audit log URL.
+
+3. Update the local file-based secret. Use an editor, password manager CLI, or
+   secret manager sync path that does not put the new key in shell history.
+   Ensure the resulting local file is owner-readable only:
+
+   ```bash
+   chmod 600 "$HOME/.blueprint-secrets/vast_api_key"
+   chmod 600 "$HOME/.blueprint-secrets/lambda_api_key"
+   chmod 600 "$HOME/.blueprint-secrets/digitalocean_api_token"
+   ```
+
+   Where an env file sets a file override (`VAST_API_KEY_FILE`,
+   `LAMBDA_API_KEY_FILE`, `DIGITALOCEAN_TOKEN_FILE`,
+   `DIGITALOCEAN_API_TOKEN_FILE`), update the file it names. Where an env file
+   sets an inline key (`VAST_API_KEY`, `LAMBDA_API_KEY`,
+   `DIGITALOCEAN_ACCESS_TOKEN`, `DIGITALOCEAN_API_TOKEN`), the adapters accept
+   it, so replace that value too.
+
+   After a Vast rotation, also add a new version of the off-host GPU reaper's
+   Vast secret in Secret Manager (the secret named by
+   `off_host_gpu_reaper_vast_api_key_secret_name`; the reaper job mounts its
+   `latest` version as `VAST_API_KEY_FILE`, `deploy/terraform/main.tf`).
+
+4. Mark each provider rotated in the local ledger. Repeat once per provider:
+
+   ```bash
+   python -m blueprint_pipeline.gpu_provider_key_rotation \
+     --mark-rotated vast \
+     --rotation-record-uri "secret-manager://blueprint/vast_api_key/versions/<version-or-ticket>" \
+     --owner platform-security \
+     --output output/provider-security/gpu_provider_key_rotation_manifest.json
+   ```
+
+   Valid `--mark-rotated` values are `runpod`, `vast`, `lambda`, and
+   `digitalocean`.
+
+5. Generate the launch evidence manifest and fail closed on stale or missing
+   rotation proof:
+
+   ```bash
+   python -m blueprint_pipeline.gpu_provider_key_rotation \
+     --owner platform-security \
+     --output output/provider-security/gpu_provider_key_rotation_manifest.json \
+     --fail-on-blocked
+   ```
+
+   The default freshness window is 90 days. Override only with an explicit
+   launch or security decision:
+
+   ```bash
+   python -m blueprint_pipeline.gpu_provider_key_rotation \
+     --owner platform-security \
+     --max-age-days 30 \
+     --output output/provider-security/gpu_provider_key_rotation_manifest.json \
+     --fail-on-blocked
+   ```
+
+Artifact contract. The manifest schema is
+`gpu_provider_key_rotation_manifest.v1`; the ledger schema is
+`gpu_provider_key_rotation_ledger.v1`. Required before a beta/provider launch:
+
+- `status` is `passed`.
+- Every required provider has `configured_secret_present: true`.
+- Every required provider has `last_rotated_at`, `rotation_owner`, and
+  `rotation_record_uri`.
+- `days_since_rotation` is less than or equal to `max_age_days`.
+- `secret_values_recorded` is `false`.
+- Local credential file paths are redacted from publishable artifacts. The
+  manifest may record presence, mode, path source, and rotation metadata, but not
+  `~/.blueprint-secrets/...` or operator-specific absolute credential paths. See
+  [`../SECRET_ARTIFACT_DISCLOSURE_POLICY.md`](../SECRET_ARTIFACT_DISCLOSURE_POLICY.md).
+
+Keep this artifact separate from spend-guard, startup, teardown, review-media,
+and semantic-success proof. It is credential-rotation evidence only.
 
 ## 5. Roll back a bad deploy
 
