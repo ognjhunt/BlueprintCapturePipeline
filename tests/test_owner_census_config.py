@@ -43,3 +43,18 @@ def test_budget_expires_after_existing_bounded_symlink_query(monkeypatch):
 def test_none_mapping_does_not_import_or_touch_budget(monkeypatch):
     monkeypatch.setattr(ReferenceCollectionBudget, 'tick', lambda _: pytest.fail('None ticked'))
     assert door.config_from_mapping({'listen_port': 9001}).listen_port == 9001
+
+
+# Moved from the deleted tests/test_historical_generation_action.py: the key is read by
+# nothing since the historical-generation command was removed (owner, 2026-12-09), and an
+# older door.json that sets it must still load, with the same type check.
+@pytest.mark.parametrize('invalid', [0, 1, 'true', None])
+def test_historical_enablement_requires_bool(invalid):
+    with pytest.raises(door.DoorConfigError):
+        door.config_from_mapping({'historical_generation_actions_enabled': invalid})
+
+
+def test_historical_enablement_defaults_off_and_accepts_explicit_bool():
+    assert door.config_from_mapping({}).historical_generation_actions_enabled is False
+    assert door.config_from_mapping(
+        {'historical_generation_actions_enabled': True}).historical_generation_actions_enabled is True
