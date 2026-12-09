@@ -201,6 +201,9 @@ def main(argv: Sequence[str] | None = None, *, adapter_module: Any) -> int:
         ),
     )
     args = parser.parse_args(argv)
+    if args.provider_bundle_kind in adapter.RETIRED_LAUNCH_BUNDLE_KINDS:
+        print(f"provider_bundle_kind_retired:{args.provider_bundle_kind}", file=sys.stderr)
+        return 2
     if args.mode == "live-startup-probe":
         print("legacy_vast_provider_mutation_cli_disabled", file=sys.stderr)
         return 2
