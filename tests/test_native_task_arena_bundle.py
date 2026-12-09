@@ -36,17 +36,8 @@ from blueprint_pipeline.native_task_arena_execution_contract import (
     NATIVE_TASK_ARENA_POLICY_CANDIDATES,
     native_task_arena_execution_transport_completed,
 )
-from blueprint_pipeline.native_task_arena_destination_qualification_bundle import (
-    RESULT_FILENAME as DESTINATION_RESULT_FILENAME,
-    build_native_task_arena_destination_qualification_bundle,
-    load_verified_native_task_arena_destination_qualification_bundle,
-)
 from blueprint_pipeline.native_task_arena_runtime_preflight_worker import (
     _plain_nurec_volume_contract,
-)
-from blueprint_pipeline.native_task_arena_vast import (
-    run_native_task_arena_controls_vast,
-    run_native_task_arena_vast,
 )
 from blueprint_pipeline.native_task_runtime_source_packet import (
     ISAACLAB_PACKAGE_NAMES,
@@ -167,7 +158,6 @@ def _packet(
     *,
     scene_id: str,
     control_search: bool = False,
-    destination_support: bool = False,
 ) -> Path:
     packet = root / f"packet-{scene_id}"
     assets = packet / "assets"
@@ -186,19 +176,6 @@ def _packet(
         if role == "task_object":
             binding["asset_id"] = "admitted-can"
         source_bindings.append(binding)
-    if destination_support:
-        path = assets / "task_support.usd"
-        path.write_text(f"exact:{scene_id}:task_support\n", encoding="utf-8")
-        source_bindings.append(
-            {
-                "semantic_role": "task_support",
-                "asset_id": "blue-document-tray",
-                "source": {"root": "evidence", "relative_path": path.name},
-                "staged_relative_path": f"assets/{path.name}",
-                "staged_size_bytes": path.stat().st_size,
-                "staged_sha256": _sha(path),
-            }
-        )
     task_object = assets / "task_object.usd"
     packet_request: dict[str, object] = {"scene_id": scene_id}
     if control_search:
@@ -1209,138 +1186,6 @@ def test_construction_bundle_binds_customer_supplied_digest_pinned_image(
     assert loaded["container_image"] == image
 
 
-def test_destination_qualification_bundle_binds_policy_free_native_inputs(
-    tmp_path: Path,
-) -> None:
-    packet = _packet(tmp_path, scene_id="841757", destination_support=True)
-    packet_receipt = json.loads(
-        (packet / "native_task_arena_packet_receipt.v1.json").read_text()
-    )
-    bindings = {
-        row["semantic_role"]: row for row in packet_receipt["source_bindings"]
-    }
-    identity = {"id": "blue-document-tray", "version": "v1"}
-    support = tmp_path / "support-plane.json"
-    support.write_text(
-        json.dumps(
-            {
-                "schema_version": "task_evaluation_support_plane_input.v1",
-                "scene_id": "841757",
-                "sage_prim_path": "/Root/Cabinet",
-                "top_z_m": 0.275,
-            }
-        ),
-        encoding="utf-8",
-    )
-    static = tmp_path / "destination-static.json"
-    static.write_text(
-        json.dumps(
-            {
-                "replacement_identity": identity,
-                "observed_structure": {
-                    "collision_bounds_body_frame_m": {
-                        "minimum": [-0.165, -0.24, 0.0],
-                        "maximum": [0.165, 0.24, 0.03],
-                    }
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-    native = tmp_path / "destination-native.json"
-    native.write_text(json.dumps({"replacement_identity": identity}), encoding="utf-8")
-    geometry = tmp_path / "destination-geometry.json"
-    geometry_value = {
-        "destination_identity": identity,
-        "pose_world": {
-            "position_world_m": [1.0, 2.0, 0.275],
-            "orientation_xyzw": [0.0, 0.0, 0.0, 1.0],
-        },
-        "geometry_digest": "",
-    }
-    geometry_value["geometry_digest"] = canonical_digest(
-        geometry_value, digest_field="geometry_digest"
-    )
-    geometry.write_text(json.dumps(geometry_value), encoding="utf-8")
-    commit = "e" * 40
-    image_digest = "sha256:" + NATIVE_TASK_ARENA_IMAGE.rsplit("@sha256:", 1)[-1]
-    probe = {
-        "schema_version": "task_evaluation_rigid_destination_native_probe_request.v1",
-        "execution_commit": commit,
-        "runtime_identity": {"id": "isaac-arena", "version": "5.1"},
-        "container_identity": {
-            "image": NATIVE_TASK_ARENA_IMAGE,
-            "digest": image_digest,
-        },
-        "destination_identity": identity,
-        "configured_scene_revision_digest": "sha256:" + "1" * 64,
-        "configured_scene_collision_digest": bindings["scene_collision"][
-            "staged_sha256"
-        ],
-        "configured_scene_support_plane_digest": _sha(support),
-        "destination_asset_digest": bindings["task_support"]["staged_sha256"],
-        "destination_static_qualification_digest": _sha(static),
-        "destination_native_import_qualification_digest": _sha(native),
-        "destination_geometry_digest": geometry_value["geometry_digest"],
-        "pose_world": geometry_value["pose_world"],
-        "qualification_limits": {
-            "maximum_penetration_m": 0.001,
-            "minimum_support_contact_force_n": 0.01,
-            "maximum_forbidden_contact_force_n": 0.1,
-            "settle_translation_tolerance_m": 0.002,
-            "settle_rotation_tolerance_rad": 0.01,
-            "reset_translation_tolerance_m": 0.002,
-            "reset_rotation_tolerance_rad": 0.01,
-            "minimum_camera_pixels": {
-                "external": 100,
-                "wrist": 100,
-                "overview": 100,
-            },
-        },
-        "settle_sample_count": 3,
-        "settle_steps_per_sample": 60,
-        "candidate_policy_queried": False,
-        "policy_loaded": False,
-        "request_digest": "",
-    }
-    probe["request_digest"] = canonical_digest(probe, digest_field="request_digest")
-    probe_path = tmp_path / "probe.json"
-    probe_path.write_text(json.dumps(probe), encoding="utf-8")
-
-    receipt = build_native_task_arena_destination_qualification_bundle(
-        job_dir=tmp_path / "destination-bundle",
-        packet_dir=packet,
-        runtime_source_packet_receipt=_runtime_source_packet(tmp_path),
-        probe_request_path=probe_path,
-        configured_scene_support_plane_path=support,
-        destination_static_qualification_path=static,
-        destination_native_import_qualification_path=native,
-        destination_geometry_path=geometry,
-        implementation_commit=commit,
-        generated_at="fixed",
-    )
-    assert receipt["execution_mode"] == "destination_qualification"
-    assert receipt["expected_output_filename"] == DESTINATION_RESULT_FILENAME
-    assert receipt["candidate_policy_queried"] is False
-    with zipfile.ZipFile(receipt["bundle_path"]) as archive:
-        names = set(archive.namelist())
-    assert (
-        "provider_runtime/blueprint_pipeline/"
-        "task_evaluation_rigid_destination_native_observation.py"
-    ) in names
-    assert (
-        "provider_runtime/runtime_inputs/"
-        "rigid_destination_native_probe_request.v1.json"
-    ) in names
-    loaded = load_verified_native_task_arena_destination_qualification_bundle(
-        tmp_path
-        / "destination-bundle/native_task_arena_provider_bundle_receipt.v1.json",
-        expected_implementation_commit=commit,
-        expected_packet_receipt_digest=receipt["packet_receipt_digest"],
-    )
-    assert loaded["bundle_sha256"] == receipt["bundle_sha256"]
-
-
 def test_runtime_preflight_classifies_plain_volume_without_spg(tmp_path: Path) -> None:
     packet = tmp_path / "packet"
     asset = packet / "assets" / "scene_appearance.usdz"
@@ -1517,15 +1362,6 @@ def test_construction_bundle_passes_native_vast_static_preflight(
         enable_blueprint_bundle=True,
         provider_bundle_kind="native_task_arena",
     )
-
-    dry_run = run_native_task_arena_vast(
-        job_dir=tmp_path / "dry-run",
-        prepared_bundle=receipt,
-        paid_resource_admission_grant=None,
-        execute=False,
-    )
-    assert dry_run["status"] == "dry_run_ready", dry_run.get("blockers")
-    assert dry_run["provider_mutations_performed"] == 0
 
 
 def _native_bundle_preflight(tmp_path: Path, receipt: dict, *, name: str) -> dict:
@@ -1776,255 +1612,6 @@ def test_provider_output_recognizes_task_neutral_native_result(
     assert inspection["runtime_result_blockers"] == [
         "native_task_construction_dependency_preflight_failed"
     ]
-
-
-def test_explicit_concurrent_authority_uses_a_scoped_launch_lock(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from blueprint_pipeline import native_task_arena_vast as module
-
-    observed = []
-
-    def fake_run(**kwargs):
-        observed.append(kwargs)
-        return {"status": "dry_run_ready"}
-
-    monkeypatch.setattr(module, "run_arena_native_control_vast", fake_run)
-    prepared = {
-        "schema_version": "native_task_arena_provider_bundle.v1",
-        "execution_mode": "construction_canary",
-        "policy_candidate_id": None,
-        "candidate_policy_queried": False,
-        "expected_output_filename": "native_task_arena_construction_result.v1.json",
-        "container_image": "image@sha256:" + "a" * 64,
-    }
-
-    module.run_native_task_arena_vast(
-        job_dir=tmp_path / "serialized",
-        prepared_bundle=prepared,
-        paid_resource_admission_grant=None,
-        execute=False,
-    )
-    module.run_native_task_arena_vast(
-        job_dir=tmp_path / "concurrent",
-        prepared_bundle=prepared,
-        paid_resource_admission_grant=None,
-        execute=False,
-        allowed_active_instance_ids=(47358598,),
-    )
-
-    assert observed[0]["vast_launch_lock_file"] is None
-    assert observed[1]["allowed_active_instance_ids"] == (47358598,)
-    assert observed[1]["vast_launch_lock_file"] == (
-        (tmp_path / "concurrent").resolve()
-        / "native_task_arena_paid_launch.lock"
-    )
-
-
-def test_construction_vast_adapter_can_retain_warm_instance(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from blueprint_pipeline import native_task_arena_vast as module
-
-    observed = {}
-    monkeypatch.setattr(
-        module,
-        "run_arena_native_control_vast",
-        lambda **kwargs: observed.update(kwargs) or {"status": "dry_run_ready"},
-    )
-    prepared = {
-        "schema_version": "native_task_arena_provider_bundle.v1",
-        "execution_mode": "construction_canary",
-        "policy_candidate_id": None,
-        "candidate_policy_queried": False,
-        "expected_output_filename": "native_task_arena_construction_result.v1.json",
-        "container_image": "image@sha256:" + "a" * 64,
-    }
-
-    module.run_native_task_arena_vast(
-        job_dir=tmp_path / "retained-construction",
-        prepared_bundle=prepared,
-        paid_resource_admission_grant=None,
-        execute=False,
-        retain_warm_instance=True,
-    )
-
-    assert observed["retain_warm_instance"] is True
-
-
-@pytest.mark.parametrize(
-    ("runner", "execution_mode", "expected_output", "expected_prefix", "candidate"),
-    (
-        (
-            run_native_task_arena_vast,
-            "construction_canary",
-            "native_task_arena_construction_result.v1.json",
-            "blueprint-task-evaluation-native-arena-construction-",
-            None,
-        ),
-        (
-            run_native_task_arena_controls_vast,
-            "controls",
-            "native_task_arena_control_result.v1.json",
-            "blueprint-native-task-controls-",
-            None,
-        ),
-    ),
-)
-def test_each_native_task_arena_stage_requires_its_exact_watchdog_scope(
-    runner,
-    execution_mode,
-    expected_output,
-    expected_prefix,
-    candidate,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from blueprint_pipeline import native_task_arena_vast as module
-
-    observed: dict = {}
-    monkeypatch.setattr(
-        module,
-        "run_arena_native_control_vast",
-        lambda **kwargs: observed.update(kwargs) or {"status": "dry_run_ready"},
-    )
-    prepared = {
-        "schema_version": "native_task_arena_provider_bundle.v1",
-        "execution_mode": execution_mode,
-        "policy_candidate_id": candidate,
-        "candidate_policy_queried": False,
-        "expected_output_filename": expected_output,
-        "container_image": "image@sha256:" + "a" * 64,
-    }
-
-    runner(
-        job_dir=tmp_path / execution_mode,
-        prepared_bundle=prepared,
-        paid_resource_admission_grant=None,
-        execute=False,
-    )
-
-    assert observed["require_independent_watchdog"] is True
-    assert observed["instance_label_prefix"] == expected_prefix
-    assert observed["allowed_geolocation_country_codes"] == ("US",)
-    if execution_mode in {"construction_canary", "controls"}:
-        assert observed["min_gpu_ram_mb"] == 24_000
-        assert "RTX 4090" in observed["preferred_gpu_keywords"]
-        assert "RTX A6000" not in observed["preferred_gpu_keywords"]
-    else:
-        assert observed["min_gpu_ram_mb"] == 46_000
-        assert observed["min_compute_cap"] == 800
-        assert "RTX A6000" in observed["preferred_gpu_keywords"]
-        assert observed["expected_provider_download_bytes"] > 20_000_000_000
-        assert observed["expected_provider_upload_bytes"] == 1_000_000_000
-
-
-def test_controls_use_the_canonical_provider_semaphore(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from blueprint_pipeline import native_task_arena_vast as module
-    from blueprint_pipeline import vast_provider_adapter
-
-    canonical_lock = tmp_path / "provider-locks" / "vast_paid_launch.lock"
-    monkeypatch.setenv(
-        vast_provider_adapter.VAST_LAUNCH_LOCK_FILE_ENV,
-        str(canonical_lock),
-    )
-    observed: list[dict] = []
-    monkeypatch.setattr(
-        module,
-        "run_arena_native_control_vast",
-        lambda **kwargs: observed.append(kwargs) or {"status": "dry_run_ready"},
-    )
-    controls = {
-        "schema_version": "native_task_arena_provider_bundle.v1",
-        "execution_mode": "controls",
-        "policy_candidate_id": None,
-        "candidate_policy_queried": False,
-        "expected_output_filename": "native_task_arena_control_result.v1.json",
-        "container_image": "image@sha256:" + "a" * 64,
-    }
-
-    run_native_task_arena_controls_vast(
-        job_dir=tmp_path / "controls",
-        prepared_bundle=controls,
-        paid_resource_admission_grant=None,
-        execute=False,
-        allowed_active_instance_ids=(48606888,),
-    )
-
-    assert [row["vast_launch_lock_file"] for row in observed] == [None]
-    assert [row["allowed_active_instance_ids"] for row in observed] == [
-        (48606888,),
-    ]
-    expected_slots = [
-        canonical_lock,
-        canonical_lock.with_name("vast_paid_launch.slot1.lock"),
-        canonical_lock.with_name("vast_paid_launch.slot2.lock"),
-    ]
-    assert vast_provider_adapter.vast_launch_lock_paths() == expected_slots
-
-
-@pytest.mark.parametrize(
-    ("runner", "execution_mode", "expected_output", "candidate"),
-    (
-        (
-            run_native_task_arena_controls_vast,
-            "controls",
-            "native_task_arena_control_result.v1.json",
-            None,
-        ),
-    ),
-)
-def test_shared_semaphore_links_remain_retry_zero_when_authority_is_consumed(
-    runner,
-    execution_mode: str,
-    expected_output: str,
-    candidate: str | None,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from blueprint_pipeline import native_task_arena_vast as module
-
-    monkeypatch.setattr(
-        module,
-        "validate_native_task_arena_paid_attempt_authority",
-        lambda *_args, **_kwargs: {"authorization_digest": "sha256:" + "a" * 64},
-    )
-    monkeypatch.setattr(
-        module,
-        "consume_native_task_arena_authority_once",
-        lambda _authority: {
-            "status": "already_consumed",
-            "blockers": ["native_task_arena_paid_attempt_authority_already_consumed"],
-        },
-    )
-    monkeypatch.setattr(
-        module,
-        "run_arena_native_control_vast",
-        lambda **_kwargs: pytest.fail("consumed authority reached the provider seam"),
-    )
-    prepared = {
-        "schema_version": "native_task_arena_provider_bundle.v1",
-        "execution_mode": execution_mode,
-        "policy_candidate_id": candidate,
-        "candidate_policy_queried": False,
-        "expected_output_filename": expected_output,
-        "container_image": "image@sha256:" + "a" * 64,
-    }
-
-    result = runner(
-        job_dir=tmp_path / execution_mode,
-        prepared_bundle=prepared,
-        paid_resource_admission_grant=None,
-        execute=True,
-        allowed_active_instance_ids=(48606888,),
-        paid_attempt_authority={"authorization_digest": "sha256:" + "a" * 64},
-    )
-
-    assert result["status"] == "blocked"
-    assert result["retry_cap"] == 0
-    assert result["provider_mutations_performed"] == 0
 
 
 def test_bundle_rejects_an_unpinned_runtime_image(tmp_path: Path) -> None:
@@ -2342,21 +1929,6 @@ def test_zip_member_compression_stores_entropy_coded_bytes_and_deflates_text(
     assert zip_member_compression(text) == zipfile.ZIP_DEFLATED
     assert zip_member_compression(empty) == zipfile.ZIP_DEFLATED
     assert zip_member_compression(splat) == zip_member_compression(splat)
-
-
-def test_destination_collision_binding_preserves_configured_source_identity():
-    from blueprint_pipeline.native_task_arena_destination_qualification_bundle import _collision_binding_matches
-
-    original = "sha256:" + "a" * 64
-    binding = {"source": {"sha256": original, "size_bytes": 23}, "staged_sha256": original, "staged_size_bytes": 23}
-    assert _collision_binding_matches(binding, original)
-    binding.update(staged_sha256="sha256:" + "b" * 64, staged_size_bytes=21)
-    assert not _collision_binding_matches(binding, original)
-    adaptation = {"adaptation": "static_convex_to_triangle_mesh", "derived_from_sha256": original, "candidate_bytes_modified": False, "conversion_scope": "all_static_convex_collision_meshes", "converted_prim_paths": ["/Room/Shelf"]}
-    binding["static_scene_collision_adaptation"] = adaptation
-    assert _collision_binding_matches(binding, original)
-    adaptation["derived_from_sha256"] = "sha256:" + "c" * 64
-    assert not _collision_binding_matches(binding, original)
 
 
 def test_the_bundle_measures_the_external_camera_each_policy_cell_renders(tmp_path, monkeypatch):

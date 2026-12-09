@@ -1,7 +1,7 @@
 """Vast placement constants shared by the native Arena lanes.
 
-They live apart from ``native_task_arena_vast`` so that the rigid robot-free probe lane can read them
-without loading that module's retired control-search bundles.
+The rigid robot-free probe lane reads them here; the retired control-search launchers that also used
+them are gone.
 """
 
 from __future__ import annotations

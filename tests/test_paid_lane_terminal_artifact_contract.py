@@ -39,7 +39,6 @@ PAID_LANE_MODULES = (
     "adp_content_agents_vast.py",
     "adp_gaussian_excision_vast.py",
     "adp_retained_scene_render_vast.py",
-    "native_task_arena_vast.py",
     "native_task_arena_warm_vast.py",
     "public_scene_simready_isaac_vast.py",
     # Not a `*_vast*.py` transport at all: it writes the launch profile's

@@ -471,6 +471,34 @@ def test_runpod_requests_are_refused_before_detaching_or_any_provider_call(
         assert json.loads(admission_out.read_text())["blockers"] == ["runpod_provider_retired"]
 
 
+@pytest.mark.parametrize("probe_kind", allocator.RETIRED_NATIVE_TASK_ARENA_PROBE_KINDS)
+def test_a_retired_native_task_arena_kind_on_vast_is_refused_before_any_provider_call(
+    probe_kind, tmp_path, monkeypatch, capsys,
+) -> None:
+    assert set(allocator.RETIRED_NATIVE_TASK_ARENA_PROBE_KINDS) == {
+        "native-task-arena-destination-qualification",
+        "native-task-arena-construction",
+        "native-task-arena-controls",
+    }
+    monkeypatch.setattr(allocator, "configure_or_launch_detached_gpu_canary", lambda *a, **k: None)
+    for name in ("run_scene_configuration_allocator_probe", "isolated_native_task_arena_lane"):
+        monkeypatch.setattr(allocator, name, lambda *a, _n=name, **k: pytest.fail(f"{_n} reached"))
+    adapter_output = tmp_path / "adapter.json"
+
+    code = allocator.main([
+        "gpu-canary", "--provider", "vast", "--probe-kind", probe_kind,
+        "--adapter-output", str(adapter_output), "--execute",
+    ])
+
+    assert code == 2
+    assert json.loads(capsys.readouterr().out) == {"success": False}
+    assert json.loads(adapter_output.read_text()) == {
+        "status": "blocked",
+        "blockers": ["native_task_arena_allocator_lane_removed"],
+        "provider_mutations_performed": 0,
+    }
+
+
 def test_runpod_refusal_never_blocks_a_terminal_vast_release_or_a_vast_request() -> None:
     from blueprint_pipeline import paid_resource_admission as admission
 

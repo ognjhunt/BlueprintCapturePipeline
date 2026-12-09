@@ -21,18 +21,16 @@ that measures a retained Quick-10 and seals the record:
 --contract policy_canary_output_member_contract.v1 --record``. Neither check
 raises: whatever cannot be read is a reason to download.
 
-Only the Quick-10 session
-(``native_task_arena_vast.run_native_task_arena_policy_canary_session_vast``)
-resolves the setting, before its session authority is consumed; any other
-value, however close (``Stream``, ``stream ``, ``auto``), refuses there with
-``policy_canary_output_delivery_mode_invalid`` and zero provider mutations. An
-explicit ``stream`` is the owner's override: it needs no measurement, and
-refuses there without the store (review I4). The session records the effective
-mode and why (``REASON_MODES``) in every result it returns once resolved, the
-lane result included, as ``provider_output_delivery_resolution``. Every other
-arena caller keeps the lane's ``download`` default and records nothing.
-Readers never read the environment: they learn the mode from the records on
-disk (the lane result, a member view descriptor).
+Nothing in the package calls ``resolve_output_delivery`` today, so every
+arena caller keeps the lane's ``download`` default and records nothing. When
+called, it refuses any other value, however close (``Stream``, ``stream ``,
+``auto``), with ``policy_canary_output_delivery_mode_invalid``; an explicit
+``stream`` is the owner's override and needs no measurement. The effective
+mode and why (``REASON_MODES``) is recorded with ``record_resolution`` and
+read back with ``resolved_for_attempt``; a lane result carries it as
+``provider_output_delivery_resolution``. Readers never read the environment:
+they learn the mode from the records on disk (the lane result, a member view
+descriptor).
 
 Contract ``policy_canary_output_member_contract.v1``. A streamed attempt
 materializes under ``immutable_execution/`` every file member whose name ends
