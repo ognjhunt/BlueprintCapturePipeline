@@ -559,6 +559,34 @@ def test_dispatcher_blocks_source_tamper_before_staging(
     assert calls == []
 
 
+def test_dispatcher_refuses_a_policy_run_profile_as_retired_before_any_provider_call(
+    tmp_path: Path,
+) -> None:
+    from tests.test_task_evaluation_policy_run_contract import setup as policy_setup
+
+    profile = _profile(tmp_path)
+    profile["policy_run_setup"] = policy_setup()
+    profile["profile_digest"] = canonical_digest(
+        profile, digest_field="profile_digest"
+    )
+    # A stored profile still reads as before: the retirement is a dispatch refusal.
+    assert dispatcher_module.POLICY_RUNS_RETIRED_BLOCKER not in (
+        dispatcher_module.validate_launch_profile_structure(profile)
+    )
+    profile_dir, request_path = _write_profile_and_request(tmp_path, profile)
+    calls: list[list[str]] = []
+    receipt = dispatch_launch_request(
+        request_path=request_path,
+        profile_dir=profile_dir,
+        state_root=tmp_path / "state",
+        allocator_runner=lambda argv: calls.append(list(argv)) or 0,
+    )
+
+    assert receipt["status"] == "blocked"
+    assert "launch_profile_policy_runs_retired_2026_11_14" in receipt["blockers"]
+    assert calls == []
+
+
 def test_dispatcher_refuses_embedded_immutable_input_path(
     tmp_path: Path,
 ) -> None:

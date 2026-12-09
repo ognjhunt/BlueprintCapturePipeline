@@ -1498,7 +1498,11 @@ def test_prepared_statuses_are_exactly_those_the_activation_worker_writes() -> N
     from blueprint_pipeline import task_evaluation_launch_preparation_queue as preparation_queue
 
     assert pin_proofs.PREPARATION_ENVELOPE_SCHEMA_VERSION == preparation_queue.ENVELOPE_SCHEMA_VERSION
-    assert written - {"blocked"} == pin_proofs.PREPARED_ACTIVATION_STATUSES
+    # Policy runs were retired on 2026-11-14: the worker no longer writes the
+    # policy-campaign status, but stored results still carry it and the proof reads them.
+    stored_only = {"policy_campaign_queue_materialized_no_execution"}
+    assert not written & stored_only
+    assert (written - {"blocked"}) | stored_only == pin_proofs.PREPARED_ACTIVATION_STATUSES
     assert pin_proofs.activation_queue_root_of(["/q/task-evaluation-launches", "/q/task-evaluation-launch-activations/"]) == Path(
         "/q/task-evaluation-launch-activations")
     assert pin_proofs.activation_queue_root_of(["/q/task-evaluation-launches"]) is None
