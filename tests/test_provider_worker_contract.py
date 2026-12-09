@@ -70,7 +70,7 @@ def test_provider_worker_contract_allows_http_worker_endpoint() -> None:
 
 def test_provider_worker_contract_classifies_persistent_backend_client_command() -> None:
     classification = classify_policy_worker_command(
-        "blueprint-unitree-groot-n17-sonic-policy-server-command"
+        "blueprint-unitree-unifolm-vla-server-bridge"
     )
 
     assert classification["status"] == "compatible"

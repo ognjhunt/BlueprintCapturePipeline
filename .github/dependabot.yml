@@ -43,7 +43,6 @@ updates:
       - /deploy/docker/deepprivacy2
       - /deploy/docker/policy_model_cpu
       - /deploy/docker/reconstruction_worker
-      - /deploy/docker/robot_eval_worker/unitree_groot_sonic_wam
       - /deploy/docker/sam3
       - /deploy/docker/sam31_source_tracks
       - /deploy/docker/video_to_world

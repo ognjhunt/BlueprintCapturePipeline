@@ -64,27 +64,11 @@ Implemented:
   Blueprint observation packets and emit Blueprint-compatible actions.
 - Provider-smoke/import artifacts for Unitree UnifoLM, with OpenVLA kept as a
   comparison path rather than the selected G1 policy.
-- GR00T N1.7 + UNITREE_G1_SONIC runtime audit, provider-smoke bundle, and
-  action-command adapter contracts. These write
-  `unitree_groot_n17_sonic_installation_audit.json`,
-  `unitree_groot_n17_sonic_policy_runtime_truth_boundary.json`, and
-  `unitree_groot_n17_sonic_policy_runtime_summary.json`, but runtime
-  configuration artifacts are not model execution.
-- Local GR00T/SONIC source and SONIC checkpoint setup under
-  `robot_eval_jobs/unitree_groot_n17_sonic_runtime_setup_20260622T152243Z/`.
-  The setup cloned official Isaac-GR00T and GR00T-WholeBodyControl sources,
-  downloaded bounded GEAR-SONIC deployment/training/sample assets, created the
-  `.venv_sim` MuJoCo environment, and started `run_sim_loop.py` until a bounded
-  harness timeout. This is Sim2Sim startup evidence only, not an action-command
-  proof or manipulation success.
-- A concrete Blueprint PolicyServer command wrapper,
-  `blueprint-unitree-groot-n17-sonic-policy-server-command`, now converts the
-  simulated egocentric frame plus MuJoCo-derived UNITREE_G1_SONIC joint-group
-  state into the GR00T PolicyServer request schema. The current bounded proof
-  under
-  `robot_eval_jobs/unitree_groot_n17_sonic_policy_server_timeout_blocked_20260622T160942Z/`
-  reaches the wrapper and then blocks at `gr00t_policy_server_timeout:ping`
-  because no GR00T PolicyServer is listening at the configured endpoint.
+- The GR00T N1.7 + UNITREE_G1_SONIC runtime audit, provider smoke, command
+  adapter, PolicyServer wrapper, Sim2Sim command and Vast image canary were
+  removed on 2026-12-09: Blueprint no longer runs robot software in the
+  simulation (owner, 2026-11-14), and the owner dropped the GPU canary lane on
+  2026-12-09.
 - Vast and RunPod provider-bundle plumbing for
   `provider_bundle_kind=unitree_unifolm`. This runs a Unitree UnifoLM provider
   bundle as a Unitree policy smoke, not as a WAM bundle, and expects
@@ -374,50 +358,6 @@ Do not point `BLUEPRINT_UNITREE_LEROBOT_MANIPULATION_CHECKPOINT` at a dataset
 repo. Public Unitree Hugging Face entries such as
 `unitreerobotics/G1_Dex3_ToastedBread_Dataset` are datasets for training or
 validation, not trained policy checkpoints.
-
-For GR00T N1.7 + UNITREE_G1_SONIC:
-
-```bash
-export BLUEPRINT_UNITREE_GROOT_N17_SONIC_ROOT='<Isaac-GR00T checkout>'
-export BLUEPRINT_UNITREE_GROOT_N17_SONIC_WBC_ROOT='<GR00T-WholeBodyControl checkout>'
-export BLUEPRINT_UNITREE_GROOT_N17_CHECKPOINT='<finetuned GR00T N1.7 UNITREE_G1_SONIC checkpoint path or repo id>'
-export BLUEPRINT_UNITREE_G1_SONIC_CHECKPOINT='<nvidia/GEAR-SONIC or local SONIC checkpoint path>'
-export BLUEPRINT_UNITREE_GROOT_N17_SONIC_HF_TOKEN_FILE='<optional file containing an HF token for private or gated checkpoint access>'
-export BLUEPRINT_UNITREE_GROOT_N17_SONIC_POLICY_COMMAND='blueprint-unitree-groot-n17-sonic-policy-server-command'
-export BLUEPRINT_UNITREE_GROOT_N17_SONIC_POLICY_SERVER_URL='tcp://127.0.0.1:5550'
-export BLUEPRINT_UNITREE_GROOT_N17_SONIC_SIM2SIM_COMMAND='<MuJoCo SONIC Sim2Sim command>'
-```
-
-The Blueprint adapter command is still available when an outer command-adapter
-artifact is needed:
-
-```bash
-blueprint-unitree-groot-n17-sonic-policy-command-adapter
-```
-
-The runtime audit and provider-smoke helpers are:
-
-```bash
-blueprint-run-unitree-groot-n17-sonic-policy-runtime --job-dir robot_eval_jobs/<job_id>
-blueprint-run-unitree-groot-n17-sonic-policy-provider-smoke \
-  --job-dir robot_eval_jobs/<job_id> \
-  --frame-path <simulated-policy-frame>
-```
-
-These commands are simulator/proof-lane commands. They must use the configured
-simulation/provider lane, and a dry run or provider-output import is not fresh
-model execution.
-
-When using repository checkpoints, keep Hugging Face auth file-based. The runtime
-and preflight audits record whether `BLUEPRINT_UNITREE_GROOT_N17_SONIC_HF_TOKEN_FILE`
-exists without writing the token value. The current setup can authenticate to
-`nvidia/GR00T-N1.7-3B` and `nvidia/Cosmos-Reason2-2B`, but the base N1.7 repo is
-not a `UNITREE_G1_SONIC` manipulation checkpoint. The third-party
-`LucaFrat/groot-bs16/checkpoint-4000` checkpoint has run through the Blueprint
-action-command contract, simulator-only SONIC action consumption, and WAM loop
-in simulator-only mode. Do not promote that to trusted Unitree deployment proof,
-generated-world rank fidelity, or task success until a trusted checkpoint and a
-policy-chunk-integrated successful contact/manipulation rollout are proven.
 
 ## Unitree LeRobot G1 Sim-Eval Provider
 

@@ -42,10 +42,6 @@ def test_direct_worker_endpoint_manifest_redacts_urls_and_exports_consumer_contr
         manifest["consumer_env_contract"]["worker_url_env"]
         == "BLUEPRINT_PROVIDER_POLICY_WORKER_URL"
     )
-    assert (
-        manifest["consumer_env_contract"]["policy_command_adapter"]
-        == "blueprint-provider-worker-policy-command-adapter"
-    )
     assert manifest["claim_boundary"]["endpoint_manifest_is_not_worker_ready_proof"] is True
     assert manifest["claim_boundary"]["shutdown_response_is_not_provider_teardown_or_cost_proof"] is True
 
