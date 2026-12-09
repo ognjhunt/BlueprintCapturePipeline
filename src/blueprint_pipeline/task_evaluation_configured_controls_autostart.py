@@ -18,6 +18,8 @@ from .task_evaluation_configured_controls_autostart_validation import (
     _artifact as _artifact,
     _intent_paths as _intent_paths,
     validate_configured_controls_autostart_intent as validate_configured_controls_autostart_intent,
+    configured_controls_autostart_registry_name as configured_controls_autostart_registry_name,
+    configured_controls_autostart_adoption_registry_name as configured_controls_autostart_adoption_registry_name,
     _validate_result as _validate_result,
 )
 
@@ -514,36 +516,6 @@ def materialize_configured_controls_autostart_intent(
                 "configured_controls_autostart_intent_conflict"
             ) from None
     return draft
-
-
-def configured_controls_autostart_registry_name(
-    *, team_namespace: str, scene_id: str, task_id: str, evaluation_run_id: str | None = None
-) -> str:
-    identity = canonical_digest(
-        {
-            **evaluation_scope(evaluation_run_id),
-            "team_namespace": team_namespace,
-            "scene_id": scene_id,
-            "task_id": task_id,
-        }
-    ).removeprefix("sha256:")
-    return f"{identity}.json"
-
-
-def configured_controls_autostart_adoption_registry_name(
-    *, team_namespace: str, scene_id: str, task_id: str, source_launch_id: str,
-    evaluation_run_id: str | None = None,
-) -> str:
-    identity = canonical_digest(
-        {
-            **evaluation_scope(evaluation_run_id),
-            "team_namespace": team_namespace,
-            "scene_id": scene_id,
-            "task_id": task_id,
-            "source_launch_id": source_launch_id,
-        }
-    ).removeprefix("sha256:")
-    return f"adoption-{identity}.json"
 
 
 def stage_configured_controls_autostart_intent(

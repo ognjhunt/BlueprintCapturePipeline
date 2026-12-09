@@ -439,3 +439,33 @@ def _validate_result(
             "configured_controls_autostart_result_invalid"
         )
     return result
+
+
+def configured_controls_autostart_registry_name(
+    *, team_namespace: str, scene_id: str, task_id: str, evaluation_run_id: str | None = None
+) -> str:
+    identity = canonical_digest(
+        {
+            **evaluation_scope(evaluation_run_id),
+            "team_namespace": team_namespace,
+            "scene_id": scene_id,
+            "task_id": task_id,
+        }
+    ).removeprefix("sha256:")
+    return f"{identity}.json"
+
+
+def configured_controls_autostart_adoption_registry_name(
+    *, team_namespace: str, scene_id: str, task_id: str, source_launch_id: str,
+    evaluation_run_id: str | None = None,
+) -> str:
+    identity = canonical_digest(
+        {
+            **evaluation_scope(evaluation_run_id),
+            "team_namespace": team_namespace,
+            "scene_id": scene_id,
+            "task_id": task_id,
+            "source_launch_id": source_launch_id,
+        }
+    ).removeprefix("sha256:")
+    return f"adoption-{identity}.json"
