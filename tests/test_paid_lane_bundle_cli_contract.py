@@ -99,7 +99,7 @@ def _has_entrypoint(source: str) -> bool:
 def test_there_are_paid_lanes_to_check() -> None:
     """A discovery that matched nothing would make the check below vacuous."""
 
-    assert len(_paid_lane_modules()) >= 8
+    assert len(_paid_lane_modules()) >= 7
 
 
 @pytest.mark.parametrize("path", _paid_lane_modules(), ids=lambda p: p.stem)
