@@ -967,7 +967,7 @@ def test_a_real_mount_inside_the_tree_is_left_alone(tmp_path, monkeypatch):
     """Review probe P12, with a real bind mount.
 
     Only the mount and the unmount need root. On the disposable CI runner
-    (``BLUEPRINT_DISPOSABLE_LINUX_TEST=1``, as in ``test_registered_feature_linux``)
+    (``BLUEPRINT_DISPOSABLE_LINUX_TEST=1``, as in ``test_legacy_owner_linux``)
     they run through ``sudo -n`` and a failure there fails the test; only a
     developer machine without mount rights and without that opt-in skips. The
     restore always runs as the test's own user.

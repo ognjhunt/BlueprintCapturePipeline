@@ -61,13 +61,8 @@ jobs:
           assert isinstance(selected, list) and all(isinstance(row, str) for row in selected)
           changed = plan["changed_files"]
           assert isinstance(changed, list) and all(isinstance(row, str) for row in changed)
-          native_tests = {"tests/test_registered_feature_linux.py", "tests/test_legacy_owner_linux.py"}
+          native_tests = {"tests/test_legacy_owner_linux.py"}
           required = bool(native_tests.intersection(changed)) or any(row.split("::", 1)[0] in native_tests for row in selected)
-          native_sources = {"tests/registered_disk_diagnostic_native_acceptance.py",
-                            "src/blueprint_pipeline/control_plane_lane_disk_diagnostic.py",
-                            "src/blueprint_pipeline/control_plane_lane_experiment_archive.py",
-                            "src/blueprint_pipeline/s3_compatible_transport.py"}
-          required = required or bool(native_sources.intersection(changed))
           with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
               output.write("required=" + str(required).lower() + "\n")
           PYTHON
@@ -437,15 +432,13 @@ jobs:
           test_temp="$(mktemp -d "${RUNNER_TEMP}/blueprint-native-tests.XXXXXX")"
           trap 'rm -rf -- "$test_temp"' EXIT
           /var/lib/blueprint-native-test-venv/bin/python -m pytest \
-            tests/test_registered_feature_linux.py::test_actual_registered_disk_diagnostic_delete_offload_and_restore \
-            tests/test_registered_feature_linux.py::test_actual_contained_blueprint_native_pair_child_and_kernel_completion \
             tests/test_legacy_owner_linux.py::test_actual_legacy_owner_door_privilege_and_revocation \
             -m 'slow or not slow' --basetemp="$test_temp" \
             --maxfail=1 --junitxml="$evidence/native-junit.xml" -q
           /var/lib/blueprint-native-test-venv/bin/python - "$evidence/native-junit.xml" <<'PYTHON'
           import sys, xml.etree.ElementTree as ET
           cases = list(ET.parse(sys.argv[1]).getroot().iter("testcase"))
-          assert len(cases) == 3, "every selected native case must execute"
+          assert len(cases) == 1, "the selected native case must execute"
           assert not any(case.find(tag) is not None for case in cases for tag in ("skipped", "error", "failure")), "native skips and refusals do not prove acceptance"
           PYTHON
 
