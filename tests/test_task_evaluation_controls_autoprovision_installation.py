@@ -1,14 +1,13 @@
-"""The installer materializes a config the REAL autoprovisioner consumes.
+"""The installer materializes a config the kept owner-store readers consume.
 
-Only external publication is replaced; ``process_config`` runs the canonical
-producer and ``_preparation_context`` against the completed-scene-factory scene
-intent and its retained preparation (construction) result.
+The controls autoprovisioner that once read it is retired (owner, 2026-12-09);
+``scene_policy_binding.scene_store`` and the scene-progression lookup still read
+the installed config.
 """
 import grp
 import json
 import os
 import pwd
-import time as _time
 from pathlib import Path
 
 import pytest
@@ -18,10 +17,7 @@ from blueprint_pipeline import task_evaluation_controls_autoprovision as worker
 import blueprint_pipeline.task_evaluation_controls_autoprovision_installation as installer
 from blueprint_pipeline import task_evaluation_scene_intake as intake
 from blueprint_pipeline.task_evaluation_scene_progression_state import atomic_json
-from tests.test_task_evaluation_controls_autoprovision import _configured_scene, _corrupt_preparation_task_id
-from tests.test_task_evaluation_configured_controls_continuation_provisioning import (
-    COMMIT, NOW, TASK_ID,
-)
+from tests.test_task_evaluation_controls_autoprovision import _configured_scene
 
 
 @pytest.fixture(autouse=True)
@@ -60,11 +56,7 @@ def _install(tmp_path, kwargs, config_root, *, bindings=None):
     return installer.install_controls_autoprovision(bootstrap_path=bootstrap_path)
 
 
-def _fake_clock(monkeypatch, offset=1.0):
-    monkeypatch.setattr(_time, "time", lambda: NOW.timestamp() + offset)
-
-
-def test_installed_config_drives_real_autoprovisioner_to_installed_intent(tmp_path, monkeypatch):
+def test_installed_config_is_read_by_the_owner_store(tmp_path, monkeypatch):
     kwargs = _configured_scene(tmp_path)
     config_root = tmp_path / "etc"
     config_root.mkdir()
@@ -84,29 +76,17 @@ def test_installed_config_drives_real_autoprovisioner_to_installed_intent(tmp_pa
     assert catalog["schema_version"] == worker.CONTENT_CATALOG_SCHEMA
     assert "expected_production_commit" not in catalog["bindings"]["franka-droid"]
 
-    # Run the REAL config consumer; only publication is faked.
-    monkeypatch.setattr(worker.producer, "provision_configured_controls_continuation",
-                        kwargs["provisioner"])
-    _fake_clock(monkeypatch)
-    rows = worker.process_config(str(config_path), expected_production_commit=COMMIT)
-    assert [row["status"] for row in rows] == ["installed"]
-    provisioning = rows[0]["provisioning"]
-    assert provisioning["task_id"] == TASK_ID
-    assert provisioning["expected_production_commit"] == COMMIT
-    installed = json.loads(Path(rows[0]["installation"]["registry_path"]).read_text())
-    assert installed["intent_digest"] == provisioning["intent_digest"]
-    # The receipt itself is digest-bound.
-    assert rows[0]["receipt_digest"] == worker.canonical_digest(rows[0], digest_field="receipt_digest")
+    # The kept owner-store reader resolves the scene root and trusted clients from it.
+    from blueprint_pipeline.task_evaluation_scene_policy_binding import scene_store
+    monkeypatch.delenv(intake.ROOT_ENV, raising=False)
+    monkeypatch.setenv(worker.CONFIG_ENV, str(config_path))
+    assert scene_store() == (Path(kwargs["scene_root"]), set(kwargs["trusted_clients"]))
 
     # Idempotent installer: byte-identical config/catalog/env on the next tick.
     receipt_again = _install(tmp_path, kwargs, config_root)
     assert receipt_again["config"] == receipt["config"]
     assert receipt_again["catalog"] == receipt["catalog"]
     assert receipt_again["environment"] == receipt["environment"]
-    # Idempotent consumer: same receipt, no new reservations.
-    assert worker.process_config(str(config_path), expected_production_commit=COMMIT) == rows
-    attempts = list((kwargs["scene_root"] / kwargs["intent_id"] / "attempts").glob("*.json"))
-    assert len(attempts) == 3
 
 
 @pytest.mark.parametrize("asset_field", ["robot_asset_usd", "embodiment_camera_template"])
@@ -138,35 +118,6 @@ def test_installer_rejects_changed_runtime_bytes(tmp_path):
     with pytest.raises(ValueError):
         installer.install_controls_autoprovision(bootstrap_path=bootstrap_path)
     assert not (config_root / Path(installer.DEFAULT_ENVIRONMENT).name).exists()
-
-
-@pytest.mark.parametrize("mutation,blocker", [
-    ("expired", "authority_expired"),
-    ("construction", "task_mismatch"),
-])
-def test_installed_config_consumer_refuses_expiry_and_mismatched_construction(
-    tmp_path, monkeypatch, mutation, blocker
-):
-    kwargs = _configured_scene(tmp_path)
-    config_root = tmp_path / "etc"
-    config_root.mkdir()
-    receipt = _install(tmp_path, kwargs, config_root)
-    config_path = Path(receipt["config"]["path"])
-
-    def unexpected(**_):
-        pytest.fail("producer must not run for a refused scene")
-
-    monkeypatch.setattr(worker.producer, "provision_configured_controls_continuation", unexpected)
-    if mutation == "expired":
-        _fake_clock(monkeypatch, offset=7201.0)
-    else:
-        _fake_clock(monkeypatch)
-        _corrupt_preparation_task_id(kwargs, "someone-elses-task")
-    rows = worker.process_config(str(config_path), expected_production_commit=COMMIT)
-    assert rows[0]["status"] == "controls_autoprovision_refused"
-    assert blocker in rows[0]["blocker"]
-    # No reservation or installed intent is left behind by a refused scene.
-    assert not (kwargs["scene_root"] / kwargs["intent_id"] / "attempts").exists()
 
 
 def test_installer_rejects_operator_owned_config_conflict(tmp_path):

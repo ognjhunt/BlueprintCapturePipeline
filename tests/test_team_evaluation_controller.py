@@ -96,8 +96,7 @@ def test_controller_provisions_two_independent_runs_without_changing_preparation
     plan={'source_launch_id':'source-launch', 'source_launch_receipt_digest':'sha256:'+'5'*64,
         'evaluation_run_id':selected_intent['evaluation_run_id'],
         'evaluation_authority':selected_intent['evaluation_authority']}
-    scope=worker.ProgressionOwnerScope([], {('team','scene','task')}, False)
-    assert scope.plan_blocker(_put(tmp_path/'plan.json',plan), Path(config['launch_state_root'])) is None
+    assert controller.plan_authority_blocker(plan, Path(config['launch_state_root'])) is None
     assert controller.plan_authority_blocker({**plan,'source_launch_receipt_digest':'sha256:'+'9'*64},
         config['launch_state_root']) == 'controls_autoprovision_team_evaluation_source_changed'
 

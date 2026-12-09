@@ -6,15 +6,15 @@ into a validated service-owned config plus a service-owned ``EnvironmentFile``;
 scenes and release SHAs are never hand-edited into the worker configuration.
 
 Materializing the config *before* its environment pointer is the whole point.
-``task_evaluation_controls_autoprovision.progression_owner_scope`` fails closed
-when ``BLUEPRINT_TASK_EVALUATION_CONTROLS_AUTOPROVISION_CONFIG`` names a file it
-cannot read or parse -- ``unresolved`` becomes true and the progression worker
-returns a blocked report, stopping *every* scene.  So this installer writes the
+The owner-store reader (``task_evaluation_scene_policy_binding.scene_store``)
+fails when ``BLUEPRINT_TASK_EVALUATION_CONTROLS_AUTOPROVISION_CONFIG`` names a
+file it cannot read or parse.  So this installer writes the
 sealed content catalog and the config first, validates the retained assets by
 running the real ``resolve_robot_catalog`` resolver, and only then writes the
 ``EnvironmentFile`` that exports the config path.  The stored catalog is the
-release-independent content-catalog schema, so the worker re-binds it to the
-active deployed release each tick without this installer mutating source bytes.
+release-independent content-catalog schema, re-bound to a release by its
+reader without this installer mutating source bytes.  The controls
+autoprovisioner that consumed the whole config is retired (owner, 2026-12-09).
 
 This module neither starts units nor submits a run; the installed configuration
 cannot activate a paid execution.
@@ -64,7 +64,7 @@ DEFAULT_PREPARATION_QUEUE_ROOT = (
 #: schema and the worker re-binds it to the active release each tick.
 _VALIDATION_COMMIT = "0" * 40
 
-#: Fields ``task_evaluation_controls_autoprovision.process_config`` reads.
+#: Fields the retired controls autoprovisioner read; kept so the stored config keeps its shape.
 _CONFIG_KEYS = (
     "scene_root", "preparation_queue_root", "controls_root", "intent_root",
     "profile_dir", "robot_catalog_path", "trusted_clients", "service_group",

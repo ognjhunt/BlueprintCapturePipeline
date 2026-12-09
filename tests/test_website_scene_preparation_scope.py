@@ -5,7 +5,7 @@ from blueprint_pipeline import task_evaluation_scene_intake as intake
 from blueprint_pipeline.task_evaluation_scene_policy_capability import policy_capability_blockers
 from tests.test_task_evaluation_scene_intake import request
 from tests.test_task_evaluation_controls_autoprovision import setup
-from blueprint_pipeline import task_evaluation_controls_autoprovision as controls
+from blueprint_pipeline.task_evaluation_scene_scope_restriction import preparation_only
 
 
 def preparation_request():
@@ -41,25 +41,12 @@ def test_evaluation_still_requires_its_explicit_candidates():
     assert policy_capability_blockers(value)
 
 
-def test_preparation_never_reserves_or_installs_robot_controls(tmp_path):
+def test_preparation_is_scene_preparation_only_without_a_robot(tmp_path):
     kwargs = setup(tmp_path, robot_binding_id=None, purpose='scene_preparation')
-    def forbidden(**kw):
-        pytest.fail('site preparation must not provision robot controls')
-    kwargs.update(provisioner=forbidden, installer=forbidden)
-    result = controls.provision_link(**kwargs)
-    assert result['status'] == 'scene_preparation_only'
-    assert not list((kwargs['link_path'].parent / 'attempts').glob('*.json'))
-    assert not kwargs['controls_root'].exists()
-
-
-def test_preparation_worker_does_not_need_a_robot_catalog(tmp_path, monkeypatch):
-    import json
-    kwargs = setup(tmp_path, robot_binding_id=None, purpose='scene_preparation')
-    config = tmp_path / 'controls.json'
-    config.write_text(json.dumps({
-        'scene_root': str(kwargs['scene_root']), 'trusted_clients': ['webapp'],
-        'preparation_queue_root': str(kwargs['preparation_queue_root']),
-    }))
-    monkeypatch.setattr(controls, '_registered_terminal_adoption', lambda **kw: pytest.fail('no robot controls'))
-    result = controls.process_config(config, expected_production_commit=kwargs['expected_production_commit'])
-    assert len(result) == 1 and result[0]['status'] == 'scene_preparation_only'
+    directory = kwargs['link_path'].parent
+    intent = intake._read(directory / 'intent.json', 'intent_digest')
+    assert 'robot_binding_id' not in intent['request']['task']
+    assert preparation_only(directory=directory, intent=intent)
+    assert not preparation_only(directory=directory, intent={**intent, 'request': {
+        **intent['request'], 'execution': {**intent['request']['execution'], 'purpose': 'evaluation'}}})
+    assert not list((directory / 'attempts').glob('*.json'))

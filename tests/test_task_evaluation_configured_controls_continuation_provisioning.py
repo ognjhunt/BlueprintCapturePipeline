@@ -571,11 +571,3 @@ def test_phase_budget_passes_real_native_authority_without_increasing_cap(cap):
     assert budget["maximum_hourly_rate_usd"] <= 0.8
     assert budget["phase_ttl_seconds"] >= MIN_TTL_SECONDS
     assert native_task_arena_attempt_budget_blockers(max_hourly_rate_usd=budget["maximum_hourly_rate_usd"], hard_cap_usd=cap, hard_ttl_seconds=budget["phase_ttl_seconds"]) == ()
-
-
-@pytest.mark.parametrize("argv", [["provision"], ["install-intent"], []])
-def test_command_line_is_refused_before_reading_arguments(argv):
-    """Retired with control search (owner, 2026-12-09); the provisioning code stays until a later change."""
-    from blueprint_pipeline import task_evaluation_configured_controls_continuation_provisioning as provisioning
-    with pytest.raises(SystemExit, match="^configured_controls_retired_2026_12_09$"):
-        provisioning.main(argv)

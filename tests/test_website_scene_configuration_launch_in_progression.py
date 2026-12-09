@@ -243,27 +243,24 @@ def _website_scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queue: Path)
     return staged
 
 
-def test_controls_owner_scope_reports_website_jobs_and_writes_nothing_for_them(
+def test_controls_activation_rows_report_website_jobs_and_write_nothing_for_them(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     queue = tmp_path / "task-evaluation-owned-scene-preparations"
     staged = _website_scope(tmp_path, monkeypatch, queue)
     _owned_preparation(tmp_path, queue, scene_intent_digest=staged["intent_digest"])
-    scope = autoprovision.progression_owner_scope(COMMIT)
-    assert scope.scene_progression_intent_digests == {staged["intent_digest"]}
-    assert not scope.unresolved
     monkeypatch.setattr(automation, "advance_scene_configuration_activation",
                         lambda **_: pytest.fail("the controls worker must not stage a Website job"))
     monkeypatch.setattr(automation, "running_release_commit", lambda: COMMIT)
     intent_root = tmp_path / "scene-configuration-intents"
     intent_root.mkdir()
-    rows = scope.configuration_activation_rows(
+    rows = automation.progression_rows(
         intent_root=intent_root, configured_controls_intent_root=tmp_path / "intents",
         profile_dir=tmp_path / "profiles", standing_authorization_dir=tmp_path / "standing",
-        context={"preparation_queue_root": tmp_path / "cli-launch-preparations",
-                 "activation_queue_root": tmp_path / "activations",
-                 "progression_root": tmp_path / "progression", "repo_root": tmp_path / "repo",
-                 "webapp_secret_file": tmp_path / "secret",
-                 "webapp_endpoint": "https://tryblueprint.io/api/internal/task-evaluation-launch-submissions"})
+        preparation_queue_root=queue, activation_queue_root=tmp_path / "activations",
+        progression_root=tmp_path / "progression", repo_root=tmp_path / "repo",
+        webapp_secret_file=tmp_path / "secret",
+        webapp_endpoint="https://tryblueprint.io/api/internal/task-evaluation-launch-submissions",
+        scene_progression_intent_digests={staged["intent_digest"]})
     rows = [row for row in rows if row.get("lane") == automation.LANE]
     assert rows == [{"lane": automation.LANE, "preparation_id": PREPARATION_ID,
                      "status": automation.SCENE_PROGRESSION_OWNED_STATUS}]
