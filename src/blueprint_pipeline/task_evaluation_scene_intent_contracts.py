@@ -39,7 +39,8 @@ TASK_OPTIONAL_FIELDS = ("reuse_completed_stages", "robot_binding_id", "robot_bin
                         "evaluation_source")
 #: The task keys that ask for the configured-controls path: a team evaluation or a robot binding. The path is
 #: retired with control search (owner, 2026-12-09; Blueprint runs no robot software in the simulation since
-#: 2026-11-14). Intake refuses a new request naming one; scene progression refuses a stored intent naming one.
+#: 2026-11-14). Intake refuses a new request naming one. Scene progression refuses a stored intent naming a team
+#: evaluation, and a stored intent naming a robot binding when it is not preparation-only.
 #: They stay in ``TASK_OPTIONAL_FIELDS`` so stored intents stay readable.
 CONFIGURED_CONTROLS_FIELDS = ("evaluation_source", "robot_binding_id", "robot_binding_digest")
 CONFIGURED_CONTROLS_RETIRED_BLOCKER = "configured_controls_retired_2026_12_09"

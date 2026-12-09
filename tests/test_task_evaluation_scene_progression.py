@@ -304,6 +304,43 @@ def test_adopted_controls_state_is_refused_without_reading_the_controls_registry
     assert sorted(directory.joinpath('attempts').glob('*.json')) == before
 
 
+def _raise_retired_scope(**kw):
+    raise ValueError('terminal_adoption_retired_scope_invalid')
+
+
+@pytest.mark.parametrize("found", ["registry_adoption", "terminal_adoption_source", "reader_raises"])
+def test_registered_terminal_adoption_does_not_restart_completed_scene_factory(context, monkeypatch, found):
+    """An activated intent with no robot fields and no recorded adoption, the controls config set: wherever the
+    old controls lookup stopped it (parked or blocked), it is now refused; it never goes further than before."""
+    from blueprint_pipeline import task_evaluation_controls_autoprovision as controls
+    from blueprint_pipeline import task_evaluation_controls_terminal_adoption as adoption
+    from blueprint_pipeline import task_evaluation_scene_intake as intake
+    config_path = configuration(context, monkeypatch)
+    engine.process_scene_intents(config_path=config_path)
+    directory = context[0]['intent_path'].parent
+    intent = json.loads((directory/'intent.json').read_text())
+    previous = state.load_progression(directory, intent)
+    state.advance(directory, intent, previous, status='running', phase='scene_configuration',
+        state={**previous['state'], 'activation': {'path': 'retained-activation'}}, blockers=[], now=time.time())
+    controls_config = write(config_path.parent/'controls-config.json', {'scene_root': str(directory.parent)})
+    monkeypatch.setenv(controls.CONFIG_ENV, str(controls_config))
+    monkeypatch.setattr(controls, '_registered_terminal_adoption',
+        _raise_retired_scope if found == 'reader_raises' else
+        lambda **kw: {'status': 'installed_terminal_adoption', 'source_launch_id': 'completed-scene'}
+        if found == 'registry_adoption' else None)
+    monkeypatch.setattr(adoption, 'terminal_adoption_source',
+                        lambda **kw: {'adoption': {'source_launch_id': 'completed-scene'}})
+    monkeypatch.setattr(engine, '_source', lambda *a, **kw: pytest.fail('completed scene must not be reconstructed'))
+    monkeypatch.setattr(intake, 'reserve_scene_attempt', lambda **kw: pytest.fail('no reservation'))
+    before = sorted(directory.joinpath('attempts').glob('*.json'))
+    result = engine.process_scene_intents(config_path=config_path)
+    row = result['results'][0]
+    assert (row['status'], row['phase'], row['blockers']) == (
+        'needs_input', 'configured_controls', ['configured_controls_retired_2026_12_09']), result
+    assert result['provider_allocation_performed'] is False
+    assert sorted(directory.joinpath('attempts').glob('*.json')) == before
+
+
 def test_configured_owner_scope_does_not_touch_other_intents_or_shared_cursor(context, monkeypatch):
     config = configuration(context, monkeypatch)
     value = json.loads(config.read_text())
