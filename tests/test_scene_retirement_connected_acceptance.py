@@ -1507,7 +1507,6 @@ def _produce_current_activation(args, context, base, monkeypatch, policy, source
         standing_authorization_dir=owned / 'standing-authorizations',
         scene_construction_queue_root=source['base'] / 'construction',
         scene_configuration_toolchain_root=toolchain,
-        configured_controls_autostart_intent_root=controls,
         source_commit=request['expected_production_commit'], fetcher=fetch, preparer=prepare)
     assert plans and plans[0]['status'] == 'validated_no_commands_run', run
     assert run['results'][0]['status'] == 'profile_authority_materialized_no_execution', run

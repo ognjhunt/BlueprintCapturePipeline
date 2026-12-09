@@ -28,9 +28,6 @@ from blueprint_pipeline.task_evaluation_scene_configuration_paid_authority impor
     MIN_TTL_SECONDS,
     validate_scene_configuration_paid_authority,
 )
-from blueprint_pipeline.task_evaluation_configured_controls_autostart import (
-    validate_configured_controls_autostart_intent,
-)
 from blueprint_pipeline.task_evaluation_scene_owner_attempt_profiles import profile_owner_fields
 
 
@@ -74,27 +71,6 @@ def _blockers(context: LaneLiveProfileContext) -> list[str]:
         blockers.append("scene_configuration_live_profile_ttl_mismatch")
     if authority.get("hard_attempt_spend_cap_usd") != context.max_spend_usd:
         blockers.append("scene_configuration_live_profile_spend_mismatch")
-    autostart_intent_path = context.extra_paths.get(
-        "configured_controls_autostart_intent"
-    )
-    if autostart_intent_path is None:
-        # No controls continuation is authorized for this scene yet. The
-        # profile is published without one, and the progression worker leaves
-        # every profile carrying no intent untouched.
-        return blockers
-    try:
-        intent = json.loads(autostart_intent_path.read_text(encoding="utf-8"))
-        intent = validate_configured_controls_autostart_intent(intent)
-    except (OSError, json.JSONDecodeError, ValueError):
-        blockers.append("scene_configuration_live_profile_autostart_intent_invalid")
-    else:
-        if (
-            intent["expected_production_commit"] != context.source_commit
-            or intent["team_namespace"] != context.extra_values["team_namespace"]
-            or intent["scene_id"] != context.extra_values["scene_id"]
-            or intent["task_id"] != context.extra_values["task_id"]
-        ):
-            blockers.append("scene_configuration_live_profile_autostart_intent_mismatch")
     return blockers
 
 
@@ -128,17 +104,6 @@ def _inputs(context: LaneLiveProfileContext) -> list[dict[str, Any]]:
             "digest": file_digest(authority),
         },
     ]
-    autostart_intent_path = context.extra_paths.get(
-        "configured_controls_autostart_intent"
-    )
-    if autostart_intent_path is not None:
-        rows.append(
-            {
-                "name": "configured_controls_autostart_intent",
-                "path": str(autostart_intent_path),
-                "digest": file_digest(autostart_intent_path),
-            }
-        )
     owner_path = context.extra_paths.get("scene_owner_attempt")
     if owner_path is not None:
         rows.append({"name": "scene_owner_attempt", "path": str(owner_path), "digest": file_digest(owner_path)})
@@ -173,7 +138,7 @@ SPEC = LaneLiveProfileSpec(
     declared_spend=lambda context: context.max_spend_usd,
     claim_ceiling="development_only",
     extra_path_names=("attempt_authority",),
-    optional_extra_path_names=("configured_controls_autostart_intent", "scene_owner_attempt"),
+    optional_extra_path_names=("scene_owner_attempt",),
     one_use_standing_authority_required=True,
     additional_terminal_path_fields=(
         "execution_result_path",
@@ -196,7 +161,6 @@ def build_scene_configuration_live_profile(
     team_namespace: str,
     scene_id: str,
     task_id: str,
-    configured_controls_autostart_intent_path: str | Path | None = None,
     scene_owner_attempt_path: str | Path | None = None,
     pod_name: str | None = None,
 ) -> dict[str, Any]:
@@ -216,9 +180,6 @@ def build_scene_configuration_live_profile(
         profile_binding_identity=pod_name,
         extra_paths={
             "attempt_authority": attempt_authority_path,
-            "configured_controls_autostart_intent": (
-                configured_controls_autostart_intent_path
-            ),
             "scene_owner_attempt": scene_owner_attempt_path,
         },
         extra_values={
@@ -267,7 +228,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--team-namespace", required=True)
     parser.add_argument("--scene-id", required=True)
     parser.add_argument("--task-id", required=True)
-    parser.add_argument("--configured-controls-autostart-intent", default=None)
     parser.add_argument("--scene-owner-attempt", default=None)
     parser.add_argument(
         "--pod-name",
@@ -294,9 +254,6 @@ def main(argv: list[str] | None = None) -> int:
             team_namespace=args.team_namespace,
             scene_id=args.scene_id,
             task_id=args.task_id,
-            configured_controls_autostart_intent_path=(
-                args.configured_controls_autostart_intent
-            ),
             scene_owner_attempt_path=args.scene_owner_attempt,
             pod_name=args.pod_name,
         )
