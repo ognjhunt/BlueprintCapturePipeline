@@ -125,10 +125,8 @@ def test_completed_placement_rebinds_native_plan_without_new_model_or_search(
         })
     seen = []
 
-    def forbid(**kwargs):
-        raise AssertionError("completed placement must not rerun")
-
-    monkeypatch.setattr(auto, "run_robot_placement_cli", forbid)
+    # Completed placement must not rerun: autostart no longer carries a placement runner.
+    assert not hasattr(auto, "run_robot_placement_cli")
 
     def native_universe(**kwargs):
         assert kwargs["run_id"] == "retained-run"

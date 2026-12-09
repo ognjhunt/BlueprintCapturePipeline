@@ -59,42 +59,6 @@ def source_for_evaluation(*, config, intent, now=None):
         'source_intent': original, 'preparation_queue_root': queue, 'evaluation_authority': binding}
 
 
-def materialize_selected_evaluations(*, intent_root, launch_state_root, progression_root, plan_root,
-                                     release, materializer=None):
-    """Each installed team request gets its own plan, even on the same scene."""
-    from .task_evaluation_configured_controls_autostart import (
-        materialize_configured_controls_autostart, validate_configured_controls_autostart_intent)
-    rows = []
-    if intent_root is None:
-        return rows
-    for path in sorted(Path(intent_root).glob('adoption-*.json')):
-        try:
-            value = worker._json(path)
-            if value.get('evaluation_authority') is None:
-                continue
-            if release and value.get('expected_production_commit') != release:
-                continue
-            value = validate_configured_controls_autostart_intent(value)
-            binding = value['evaluation_authority']
-            profile = worker._json(Path(launch_state_root) / binding['source_launch_id'] / 'launch_profile.json')
-            owner = authority.evaluation_owner(source_profile=profile, authority=binding,
-                source_launch_id=binding['source_launch_id'],
-                configured_scene_revision_digest=binding['configured_scene_revision_digest'],
-                evaluation_run_id=value['evaluation_run_id'])
-            if os.getenv(worker.CONFIG_ENV):
-                from .task_evaluation_unused_team_holds import retire
-                config = worker._json(Path(os.environ[worker.CONFIG_ENV]))
-                retire(config=config, intent_id=owner['intent_id'], current_intent_path=path)
-            result = (materializer or materialize_configured_controls_autostart)(
-                source_launch_id=binding['source_launch_id'], launch_state_root=Path(launch_state_root),
-                progression_root=progression_root, plan_root=plan_root, intent_path_override=path)
-            rows.append({'status': result['status'], 'evaluation_run_id': value['evaluation_run_id'],
-                'source_launch_id': binding['source_launch_id'], 'plan_digest': result['plan_digest']})
-        except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
-            rows.append({'status': 'team_evaluation_refused', 'intent': path.name, 'blockers': [str(exc)]})
-    return rows
-
-
 def plan_authority_blocker(value, launch_root):
     """A new evaluation reopens its own authority, not the expired preparation budget."""
     try:
