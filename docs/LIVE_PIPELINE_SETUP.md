@@ -650,34 +650,9 @@ The default Arena package path already writes a local `delivery_bundle/`.
 Gated delivery commands are optional and must write `delivery_upload.command.json`
 or `signed_access.command.json` in the Arena package output directory.
 
-Built-in local delivery:
-
-```bash
-BLUEPRINT_ALLOW_PACKAGE_DELIVERY_UPLOAD=true
-BLUEPRINT_LOCAL_DELIVERY_ROOT=/var/lib/blueprint/pipeline-control-plane/deliveries
-BLUEPRINT_PACKAGE_DELIVERY_UPLOAD_COMMAND="blueprint-deliver-arena-package-local --output-dir ."
-```
-
-`blueprint-deliver-arena-package-local` copies the delivery bundle into the
-local delivery root and returns local access paths.
-
-Built-in GCS delivery source for WebApp signed-URL handoff:
-
-```bash
-BLUEPRINT_ALLOW_PACKAGE_DELIVERY_UPLOAD=true
-BLUEPRINT_PACKAGE_DELIVERY_GCS_PREFIX=gs://blueprint-buyer-artifacts/post-training-packages
-BLUEPRINT_PACKAGE_DELIVERY_ENTITLEMENT_ID=<marketplaceEntitlements doc id>
-BLUEPRINT_PACKAGE_DELIVERY_UPLOAD_COMMAND="blueprint-deliver-arena-package-local --output-dir ."
-```
-
-With `BLUEPRINT_PACKAGE_DELIVERY_GCS_PREFIX`, the command uploads the
-`delivery_bundle/` plus package archive to GCS, writes
-`artifact_uri` / `post_training_data_package_uri`, and prepares a
-`marketplace_entitlement_patch` payload for the WebApp entitlement record. Set
-`BLUEPRINT_PACKAGE_DELIVERY_SIGNED_URLS=true` only for an owner-reviewed proof
-run that should mint short-lived signed URLs locally. Entitlement authorization
-and buyer access remain WebApp responsibilities; a cloud object URI is delivery
-source proof, not buyer authorization or deployment approval.
+Entitlement authorization and buyer access remain WebApp responsibilities; a
+cloud object URI is delivery source proof, not buyer authorization or deployment
+approval.
 
 ## DigitalOcean Droplet Boundary
 
