@@ -634,6 +634,8 @@ def _validate_launch_profile(
 #: immutable history: the catalog does not serve it, and a launch that names it is refused
 #: (``launch_profile_policy_canary_setup_invalid:retired``, ``policy_canary_launch_retired``).
 RETIRED_LAUNCH_PROFILE_MARKERS = ("internal_policy_canary_setup",)
+#: A launch whose profile carries a policy-run setup is refused at dispatch.
+POLICY_RUNS_RETIRED_BLOCKER = "launch_profile_policy_runs_retired_2026_11_14"
 
 
 def retired_launch_profile_lane(profile: Mapping[str, Any]) -> str | None:
@@ -1394,6 +1396,11 @@ def dispatch_launch_request(
             if refusal:
                 blockers.append(refusal)
                 profile = {}
+            elif "policy_run_setup" in profile:
+                # Blueprint no longer runs robot software in the simulation
+                # (the early trial was dropped on 2026-11-14). The shared
+                # profile validators still read the field on stored profiles.
+                blockers.append(POLICY_RUNS_RETIRED_BLOCKER)
         except (OSError, json.JSONDecodeError, TaskEvaluationLaunchError):
             blockers.append("launch_profile_invalid_json")
     if profile:

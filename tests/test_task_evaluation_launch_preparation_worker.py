@@ -1042,6 +1042,49 @@ def test_worker_blocks_unapproved_storage_prefix_before_fetch(tmp_path) -> None:
     )["status"] == "blocked"
 
 
+@pytest.mark.parametrize(
+    "field", ["policy_run_configuration", "policy_run_setup", "policy_run_selection"]
+)
+def test_worker_refuses_a_policy_run_request_as_retired_before_fetch(
+    tmp_path, field
+) -> None:
+    value, _payloads = request_with_fetchable_bytes()
+    queue = tmp_path / "queue"
+    stage_launch_preparation_request(
+        value=value, queue_root=queue, submitted_by="blueprint-webapp"
+    )
+    (pending,) = (queue / "pending").glob("*.json")
+    envelope = json.loads(pending.read_text(encoding="utf-8"))
+    envelope["request"][field] = {"run_kind": "qualified_evaluation"}
+    envelope["envelope_digest"] = canonical_digest(
+        envelope, digest_field="envelope_digest"
+    )
+    pending.write_text(json.dumps(envelope), encoding="utf-8")
+
+    def forbidden_fetch(*_args):
+        raise AssertionError("a retired policy run must be refused before fetch")
+
+    run = process_launch_preparation_queue(
+        queue_root=queue,
+        input_root=tmp_path / "inputs",
+        allowed_uri_prefixes=["s3://blueprint-production-inputs/"],
+        service_account=SERVICE_ACCOUNT,
+        source_commit=value["expected_production_commit"],
+        fetcher=forbidden_fetch,
+        adapter_materializer=fake_adapter,
+    )
+    result = run["results"][0]
+    assert result["status"] == "blocked"
+    assert result["blockers"] == ["launch_preparation_policy_runs_retired_2026_11_14"]
+    assert result["paid_execution_requested"] is False
+    assert result["provider_mutation_performed"] is False
+    assert "policy_run_plan" not in result
+    assert not (tmp_path / "inputs" / value["preparation_id"]).exists()
+    assert launch_preparation_status(
+        preparation_id=value["preparation_id"], queue_root=queue
+    )["status"] == "blocked"
+
+
 def test_worker_cli_fails_closed_without_production_configuration(capsys) -> None:
     assert main([]) == 2
     receipt = json.loads(capsys.readouterr().out)

@@ -64,10 +64,6 @@ from .task_evaluation_launch_preparation_worker import (
     running_worker_source_commit,
     validate_allowed_uri_prefixes,
 )
-from .task_evaluation_policy_run_contract import (
-    TaskEvaluationPolicyRunContractError,
-    build_policy_campaign_activation_manifest,
-)
 from .task_evaluation_native_arena_preparation_adapter import (
     RESULT_SCHEMA_VERSION as ADAPTER_RESULT_SCHEMA_VERSION,
     control_search_warm_retention_requested as _control_search_warm_retention_requested,
@@ -135,6 +131,19 @@ ActivationPreparer = Callable[..., dict[str, Any]]
 
 class TaskEvaluationLaunchActivationWorkerError(RuntimeError):
     """One authority-gated activation could not be completed safely."""
+
+
+#: Blueprint no longer runs robot software in the simulation (the early trial
+#: was dropped on 2026-11-14). An activation of the policy lane, or of a
+#: preparation that asked for a policy run, is refused before any reference is
+#: fetched or any lane is prepared.
+POLICY_EVALUATION_LANE = "native_task_arena_policy_evaluation"
+POLICY_RUN_FIELDS = (
+    "policy_run_configuration",
+    "policy_run_setup",
+    "policy_run_selection",
+)
+POLICY_RUNS_RETIRED_BLOCKER = "launch_activation_policy_runs_retired_2026_11_14"
 
 
 def _acquire_processing_lease(path: Path) -> Any:
@@ -331,31 +340,8 @@ def _load_verified_preparation(
         raise TaskEvaluationLaunchActivationWorkerError(
             "launch_activation_preparation_binding_mismatch"
         )
-    if activation_request.get("lane") == "native_task_arena_policy_evaluation":
-        policy_configuration = request.get("policy_run_configuration")
-        policy_plan = result.get("policy_run_plan")
-        configuration_run_kind = (
-            policy_configuration.get("run_kind", "qualified_evaluation")
-            if isinstance(policy_configuration, Mapping)
-            else None
-        )
-        if (
-            not isinstance(policy_configuration, Mapping)
-            or not isinstance(policy_plan, Mapping)
-            or policy_plan.get("schema_version")
-            != "task_evaluation_policy_run_plan.v1"
-            or policy_plan.get("configuration_digest")
-            != policy_configuration.get("configuration_digest")
-            or policy_plan.get("plan_digest")
-            != canonical_digest(policy_plan, digest_field="plan_digest")
-            or policy_plan.get("execution_performed") is not False
-            or policy_plan.get("provider_mutation_performed") is not False
-            or activation_request.get("run_kind", "qualified_evaluation")
-            != configuration_run_kind
-        ):
-            raise TaskEvaluationLaunchActivationWorkerError(
-                "launch_activation_policy_run_plan_invalid"
-            )
+    if any(request.get(field) is not None for field in POLICY_RUN_FIELDS):
+        raise TaskEvaluationLaunchActivationWorkerError(POLICY_RUNS_RETIRED_BLOCKER)
     preparation_root = (preparation_input_root / preparation_id).resolve()
     expected_references: dict[str, tuple[str, int]] = {
         row["contract_path"]: (row["digest"], row["size_bytes"])
@@ -680,7 +666,6 @@ def _build_native_context(
     *,
     activation_request: Mapping[str, Any],
     preparation_request: Mapping[str, Any],
-    policy_run_plan: Mapping[str, Any] | None,
     adapter: Mapping[str, Any] | None = None,
     preparation_materialized: Mapping[str, Path],
     activation_materialized: Mapping[str, Path],
@@ -853,24 +838,6 @@ def _build_native_context(
         },
         "operations": operations,
     }
-    policy_configuration = preparation_request.get("policy_run_configuration")
-    if policy_configuration is not None:
-        if not isinstance(policy_run_plan, Mapping):
-            raise TaskEvaluationLaunchActivationWorkerError(
-                "launch_activation_policy_run_plan_missing"
-            )
-        context["references"]["policy_run"] = {
-            "configuration_digest": policy_configuration[
-                "configuration_digest"
-            ],
-            "plan_digest": policy_run_plan["plan_digest"],
-            "setup_digest": policy_configuration["setup_digest"],
-            "source_launch_id": policy_configuration["source_launch_id"],
-            "offering_digest": policy_configuration["offering_digest"],
-            "candidate_ids": policy_configuration["candidate_ids"],
-            "run_kind": policy_configuration.get("run_kind", "qualified_evaluation"),
-            "claim_ceiling": policy_configuration.get("claim_ceiling"),
-        }
     return context
 
 
@@ -1224,118 +1191,6 @@ def _activation_result(
     return result
 
 
-def _policy_campaign_activation_result(
-    *,
-    request: Mapping[str, Any],
-    preparation_request: Mapping[str, Any],
-    preparation_result: Mapping[str, Any],
-    window: Mapping[str, Any],
-    activation_materialized: Mapping[str, Path],
-    activation_root: Path,
-    adapter: Mapping[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Seal the N-cell paired-campaign queue without profile or paid mutation."""
-
-    try:
-        controls_path = activation_materialized.get(
-            "lineage.controls_qualification_manifest"
-        )
-        qualification = (
-            _read_json(
-                controls_path,
-                blocker="launch_activation_controls_qualification_manifest_invalid",
-            )
-            if controls_path is not None
-            else None
-        )
-        manifest = build_policy_campaign_activation_manifest(
-            configuration=preparation_request["policy_run_configuration"],
-            plan=preparation_result["policy_run_plan"],
-            controls_qualification=qualification,
-        )
-    except (KeyError, TaskEvaluationPolicyRunContractError) as exc:
-        raise TaskEvaluationLaunchActivationWorkerError(
-            f"launch_activation_policy_campaign_invalid:{exc}"
-        ) from exc
-    manifest_path = (
-        activation_root / "task_evaluation_policy_campaign_activation.v1.json"
-    )
-    write_launch_preparation_record_exclusive(manifest_path, manifest)
-    runtime_inputs_path: Path | None = None
-    runtime_inputs: dict[str, Any] | None = None
-    if manifest["run_kind"] == "internal_policy_canary":
-        raise TaskEvaluationLaunchActivationWorkerError(
-            "launch_activation_policy_canary_retired"
-        )
-    else:
-        website_request_digest = None
-    result: dict[str, Any] = {
-        "schema_version": RESULT_SCHEMA_VERSION,
-        "status": "policy_campaign_queue_materialized_no_execution",
-        "activation_id": request["activation_id"],
-        "preparation_id": request["preparation"]["preparation_id"],
-        "team_namespace": request["team_namespace"],
-        "lane": request["lane"],
-        "source_commit": request["expected_production_commit"],
-        "preparation_result_digest": preparation_result["result_digest"],
-        "release_window_digest": window["window_digest"],
-        "policy_campaign_activation_digest": manifest["activation_digest"],
-        **({"scene_intent_digest": preparation_request["scene_intent_digest"]} if "scene_intent_digest" in preparation_request else {}),
-        "policy_campaign_activation_sha256": _sha256_file(manifest_path),
-        "campaign_unit_count": manifest["campaign_unit_count"],
-        "run_kind": manifest["run_kind"],
-        "claim_ceiling": manifest.get("claim_ceiling"),
-        **(
-            {
-                "policy_canary_runtime_inputs_digest": runtime_inputs[
-                    "runtime_inputs_digest"
-                ],
-                "policy_canary_runtime_inputs_sha256": _sha256_file(
-                    runtime_inputs_path
-                ),
-                "policy_canary_runtime_inputs_path": str(runtime_inputs_path),
-                "capture_session_id": request["capture_session_id"],
-                "intake_id": request["intake_id"],
-                "request_digest": request["preparation"]["request_digest"],
-                "website_request_digest": website_request_digest,
-                "task_success_contract": runtime_inputs[
-                    "task_success_contract"
-                ],
-                "task_success_contract_digest": runtime_inputs[
-                    "task_success_contract_digest"
-                ],
-                **(
-                    {
-                        "episode_interpretation_authority": request[
-                            "episode_interpretation_authority"
-                        ],
-                        "episode_interpretation_source_rights_admission": request[
-                            "episode_interpretation_source_rights_admission"
-                        ],
-                    }
-                    if "episode_interpretation_authority" in request
-                    else {}
-                ),
-            }
-            if runtime_inputs is not None and runtime_inputs_path is not None
-            else {}
-        ),
-        "full_byte_activation_reference_readback_passed": True,
-        "profile_publication_performed": False,
-        "catalog_mutation_performed": False,
-        "standing_authorization_published": False,
-        "provider_mutation_performed": False,
-        "paid_execution_requested": False,
-        "blockers": [],
-        "observed_at_iso": datetime.now(timezone.utc).isoformat(),
-        "result_digest": "",
-    }
-    result["result_digest"] = canonical_digest(
-        result, digest_field="result_digest"
-    )
-    return result
-
-
 def _release_created_early_storage_pins(request, created_pins):
     """A failed activation releases only an unchanged pin this invocation created."""
     pins_root = storage_pins.pins_root_from_environment()
@@ -1374,6 +1229,7 @@ def process_launch_activation_queue(
     scene_construction_queue_root: str | Path | None = None,
     scene_configuration_toolchain_root: str | Path | None = None,
     configured_controls_autostart_intent_root: str | Path | None = None,
+    # Still accepted because the deployed unit passes it; nothing is queued there.
     policy_canary_dispatch_queue_root: str | Path | None = None,
     source_commit: str | None = None,
     max_messages: int = 1,
@@ -1432,6 +1288,10 @@ def process_launch_activation_queue(
                 digest_field="envelope_digest",
             )
             request = validate_launch_activation_request(envelope["request"])
+            if request["lane"] == POLICY_EVALUATION_LANE:
+                raise TaskEvaluationLaunchActivationWorkerError(
+                    POLICY_RUNS_RETIRED_BLOCKER
+                )
             if disk_reservation_root is not None:
                 disk_reservation = disk_budget.reserve_control_plane_disk(
                     "launch_activation",
@@ -1556,7 +1416,6 @@ def process_launch_activation_queue(
                 context = _build_native_context(
                     activation_request=request,
                     preparation_request=preparation_request,
-                    policy_run_plan=preparation_result.get("policy_run_plan"),
                     adapter=adapter,
                     preparation_materialized=preparation_materialized,
                     activation_materialized=materialized,
@@ -1576,30 +1435,19 @@ def process_launch_activation_queue(
                     / "native_task_arena_launch_preparation_context.v2.json"
                 )
             write_launch_preparation_record_exclusive(context_path, context)
-            if request["lane"] == "native_task_arena_policy_evaluation":
-                result = _policy_campaign_activation_result(
-                    request=request,
-                    preparation_request=preparation_request,
-                    preparation_result=preparation_result,
-                    window=window,
-                    activation_materialized=materialized,
-                    activation_root=owned_root,
-                    adapter=adapter,
-                )
-            else:
-                receipt_path = owned_root / "paid_lane_launch_preparation.v1.json"
-                preparation_receipt = preparer(
-                    lane=request["lane"],
-                    context_path=context_path,
-                    receipt_path=receipt_path,
-                    repository_root=repository,
-                )
-                result = _activation_result(
-                    request=request,
-                    preparation_result=preparation_result,
-                    window=window,
-                    preparation_receipt=preparation_receipt,
-                )
+            receipt_path = owned_root / "paid_lane_launch_preparation.v1.json"
+            preparation_receipt = preparer(
+                lane=request["lane"],
+                context_path=context_path,
+                receipt_path=receipt_path,
+                repository_root=repository,
+            )
+            result = _activation_result(
+                request=request,
+                preparation_result=preparation_result,
+                window=window,
+                preparation_receipt=preparation_receipt,
+            )
             result = adoption_rule.with_adoption(result, adoption, observed_commit)
         except Exception as exc:
             terminal_state = "blocked"
@@ -1681,28 +1529,6 @@ def process_launch_activation_queue(
                 result = conflict
             else:
                 result = existing
-        if (
-            terminal_state == "prepared"
-            and result.get("run_kind") == "internal_policy_canary"
-            and result.get("status") == "policy_campaign_queue_materialized_no_execution"
-        ):
-            if policy_canary_dispatch_queue_root is None:
-                raise TaskEvaluationLaunchActivationWorkerError(
-                    "policy_canary_dispatch_queue_root_missing"
-                )
-            dispatch_root = Path(policy_canary_dispatch_queue_root).expanduser().resolve()
-            for name in ("pending", "processing", "completed", "blocked"):
-                (dispatch_root / name).mkdir(parents=True, exist_ok=True, mode=0o750)
-            from .task_evaluation_owner_dispatch_scope import policy_dispatch_envelope
-            dispatch_envelope = policy_dispatch_envelope(result, result_path)
-            dispatch_path = (
-                dispatch_root
-                / "pending"
-                / f"{result['activation_id']}-{dispatch_envelope['envelope_digest'][7:]}.json"
-            )
-            write_launch_preparation_record_exclusive(
-                dispatch_path, dispatch_envelope
-            )
         if terminal_state == "blocked":
             _release_created_early_storage_pins(request, created_storage_pins)
         os.replace(claimed, root / terminal_state / source.name)
