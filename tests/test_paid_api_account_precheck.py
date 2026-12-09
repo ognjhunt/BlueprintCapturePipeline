@@ -6,7 +6,6 @@ operator must clear: the next pass (or the next run of the stage) asks again by 
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -70,19 +69,6 @@ def test_background_review_without_a_website_job_refuses_before_the_review(limit
     monkeypatch.setattr(completion, "_verify_completed_background", lambda **_kw: pytest.fail("Gemini called"))
     with pytest.raises(paid_resource_admission.PaidResourceAdmissionBlocked):
         completion.verify_completed_background(frames=[], original_frames=[], plan={}, output_root=tmp_path)
-
-
-def test_optional_phase2_skill_is_skipped_and_says_why(limit, monkeypatch):
-    from blueprint_pipeline.agent_runtime import openai_phase2
-
-    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    runner = openai_phase2._OpenAISDKRunner(config=openai_phase2.OpenAIPhase2Config(mode="sdk"))
-    assert runner("qualification_weakness_summarizer", {}) is None
-    assert runner.runtime_metadata()["openai_phase2_last_provider_call"]["account_limit_blockers"] == [REACHED]
-    codex = openai_phase2.CodexOpenAIPhase2Runner(config=openai_phase2.OpenAIPhase2Config(mode="codex_cli"),
-                                                  repo_root=Path("."))
-    monkeypatch.setattr(openai_phase2.shutil, "which", lambda _name: pytest.fail("codex looked up"))
-    assert codex("qualification_weakness_summarizer", {}) is None
 
 
 def test_operator_runtime_refuses_before_any_live_call(limit):

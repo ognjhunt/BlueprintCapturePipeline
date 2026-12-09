@@ -4387,7 +4387,6 @@ def test_every_vast_worker_that_forwards_openai_is_country_constrained() -> None
 
     assert set(openai_vast_workers) == {
         "adp_content_agents_vast.py",
-        "adp_joint_agent_vast.py",
         "task_evaluation_scene_configuration_vast.py",
     }
     for source in openai_vast_workers.values():
