@@ -123,3 +123,21 @@ def test_source_clone_override_stays_directly_under_trusted_config_tools_root(tm
     path.write_text(json.dumps({"source_clone": "/opt/blueprint/control-plane-config-tools/alternate"}),
                     encoding="utf-8")
     assert load_config(path).source_clone == "/opt/blueprint/control-plane-config-tools/alternate"
+
+
+def test_experiment_flags_default_off_and_their_paths_are_derived() -> None:
+    from operator_door.config import config_from_mapping
+
+    config = config_from_mapping({"state_root": "/state"})
+    assert config.experiment_creation_enabled is False and config.experiment_retirement_enabled is False
+    assert config.experiment_record_store == "/state/requests/experiment-records"
+    assert config.experiment_authority_root == "/state/experiment-authority"
+
+
+@pytest.mark.parametrize("field", ["experiment_creation_enabled", "experiment_retirement_enabled"])
+@pytest.mark.parametrize("bad", [0, 1, "true", None])
+def test_experiment_enablement_requires_actual_bool(field, bad) -> None:
+    from operator_door.config import config_from_mapping
+
+    with pytest.raises(DoorConfigError):
+        config_from_mapping({field: bad})
