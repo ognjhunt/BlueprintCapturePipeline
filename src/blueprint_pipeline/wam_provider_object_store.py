@@ -161,12 +161,28 @@ def _job_key_component(path: Path) -> str:
     return _safe_key_component("__".join(parts))
 
 
-def _sha256_file(path: Path, *, _cache_use=None) -> str:
-    from .control_plane_registered_checkpoint_cache import (
-        is_registered_checkpoint_path, require_cache_use, NeededCheckpointCacheError,
-    )
-    if _cache_use is not None:
-        return require_cache_use(_cache_use).hash_file(path)[0]
+class NeededCheckpointCacheError(ValueError):
+    """Fixed typed refusal; no policy, URL, path or credentials in errors."""
+
+
+def _registered_roots():
+    from .control_plane_scratch_lifetime import LANE_ROOTS
+    return LANE_ROOTS
+
+
+def is_registered_checkpoint_path(path):
+    """Refuse alias spellings of a registered G1 checkpoint folder as an ordinary input."""
+    from .control_plane_lane_experiment_consumer import _canonical_reader_path
+    from .control_plane_lane_owner_target_versions import OwnerTargetVersionError
+    try:
+        value = _canonical_reader_path(Path(path))
+    except OwnerTargetVersionError:
+        raise NeededCheckpointCacheError('needed_cache_path_unsafe') from None
+    return any(value == root / 'g1-checkpoint' or root / 'g1-checkpoint' in value.parents
+               for root in _registered_roots())
+
+
+def _sha256_file(path: Path) -> str:
     if is_registered_checkpoint_path(path):
         raise NeededCheckpointCacheError("needed_cache_use_required")
     digest = hashlib.sha256()
@@ -185,18 +201,9 @@ def stage_cached_runtime_dependency_object_store(
     expiration_seconds: int,
     generated_at: str | None = None,
     artifact_kind: str = "runtime_dependency",
-    _cache_use=None,
 ) -> dict[str, Any]:
     """Publish one immutable dependency once and issue a run-local GET URL."""
 
-    from .control_plane_registered_checkpoint_cache import (
-        is_registered_checkpoint_path, require_cache_use, NeededCheckpointCacheError,
-    )
-    if _cache_use is not None:
-        require_cache_use(_cache_use)
-        return _stage_registered_runtime_dependency(job_dir=job_dir, dependency_path=dependency_path,
-            expected_sha256=expected_sha256, key_prefix=key_prefix, expiration_seconds=expiration_seconds,
-            generated_at=generated_at, artifact_kind=artifact_kind, use=_cache_use)
     if is_registered_checkpoint_path(dependency_path):
         raise NeededCheckpointCacheError("needed_cache_use_required")
     generated = generated_at or utc_now_iso()
@@ -1979,16 +1986,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(json.dumps(_mapping(manifest), sort_keys=True))
     return 0 if manifest.get("status") == "completed" else 1
 
-
-
-def _upload_registered_checkpoint_file(*args, **kwargs):
-    from .wam_registered_checkpoint_object_store import _upload_registered_checkpoint_file as upload
-    return upload(*args, **kwargs)
-
-
-def _stage_registered_runtime_dependency(**kwargs):
-    from .wam_registered_checkpoint_object_store import _stage_registered_runtime_dependency as stage
-    return stage(**kwargs)
 
 if __name__ == "__main__":  # pragma: no cover
     raise SystemExit(main())
