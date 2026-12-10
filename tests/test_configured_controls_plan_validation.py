@@ -614,6 +614,7 @@ def test_stored_plan_reads_back_unchanged(tmp_path, kind):
     ("digest", "configured_controls_worker_plan_invalid"),
     ("schema", "configured_controls_worker_plan_invalid"),
     ("input_bytes", "configured_controls_worker_plan_inventory_invalid"),
+    ("input_bytes_same_size", "configured_controls_worker_plan_inventory_invalid"),
     ("input_mode", "configured_controls_worker_plan_inventory_invalid"),
     ("undeclared_input", "configured_controls_worker_plan_inventory_invalid"),
     ("uninventoried_path", "configured_controls_worker_plan_inventory_invalid"),
@@ -634,6 +635,16 @@ def test_altered_stored_plan_is_refused(tmp_path, defect, reason):
         target.chmod(0o640)
         target.write_text("{}")
         target.chmod(0o440)
+    elif defect == "input_bytes_same_size":
+        # One byte changed, same size and mode: only the digest comparison can refuse it.
+        target = Path(plan["phases"]["controls"]["authorization_path"])
+        original = target.read_bytes()
+        changed = original[:-1] + (b" " if original[-1:] != b" " else b"\t")
+        assert len(changed) == len(original) and changed != original
+        target.chmod(0o640)
+        target.write_bytes(changed)
+        target.chmod(0o440)
+        assert target.stat().st_size == len(original)
     elif defect == "input_mode":
         Path(plan["cameras_path"]).chmod(0o640)
     elif defect == "undeclared_input":

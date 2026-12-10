@@ -90,3 +90,37 @@ def test_scene_store_refuses_when_no_owner_store_is_configured(monkeypatch):
     _clear(monkeypatch)
     with pytest.raises(binding.ScenePolicyBindingError, match="owner_store_missing"):
         binding.scene_store()
+
+
+def test_scene_store_carries_exactly_the_trusted_clients_the_config_names(tmp_path, monkeypatch):
+    # Neither name is the environment default, so only the config read can supply them.
+    _clear(monkeypatch)
+    root = tmp_path / "scene-intents"
+    root.mkdir()
+    config = tmp_path / "controls-autoprovision.json"
+    config.write_text(json.dumps({"scene_root": str(root),
+                                  "trusted_clients": ["client-a.example.test", "client-b.example.test"]}))
+    monkeypatch.setenv("BLUEPRINT_TASK_EVALUATION_CONTROLS_AUTOPROVISION_CONFIG", str(config))
+    _, clients = binding.scene_store()
+    assert clients == {"client-a.example.test", "client-b.example.test"}
+
+
+@pytest.mark.parametrize("trusted, accepted", [(["webapp"], True), (["another-client.example.test"], False)])
+def test_owner_resolution_accepts_only_an_intent_issued_by_a_configured_trusted_client(
+        tmp_path, monkeypatch, trusted, accepted):
+    # The intent below was issued by the client "webapp"; the installed config decides
+    # whether that issuer may act. Neither list is the environment default.
+    from tests.test_task_evaluation_scene_intake import request, stage
+
+    _clear(monkeypatch)
+    owner = stage(tmp_path)
+    config = tmp_path / "controls-autoprovision.json"
+    config.write_text(json.dumps({"scene_root": str(tmp_path), "trusted_clients": trusted}))
+    monkeypatch.setenv("BLUEPRINT_TASK_EVALUATION_CONTROLS_AUTOPROVISION_CONFIG", str(config))
+    profile = {"scene_intent_digest": owner["intent_digest"],
+               "task_evaluation_run": {"task_id": request()["task"]["task_id"]}}
+    if accepted:
+        assert binding.owner_for_profile(profile, now=101)["intent_digest"] == owner["intent_digest"]
+    else:
+        with pytest.raises(binding.ScenePolicyBindingError, match="owner_issuer_invalid"):
+            binding.owner_for_profile(profile, now=101)
