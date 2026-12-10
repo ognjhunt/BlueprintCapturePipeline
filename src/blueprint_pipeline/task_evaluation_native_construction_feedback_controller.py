@@ -836,61 +836,6 @@ def summarize_native_construction_feedback(
     return feedback
 
 
-def bind_warm_native_construction_execution(
-    *,
-    candidate: Mapping[str, Any],
-    inventory_digest: str,
-    allocator_result: Mapping[str, Any],
-    native_result: Mapping[str, Any],
-) -> dict[str, Any]:
-    """Bind the existing warm-executor output to one exact controller member.
-
-    This is the adapter between a canonical warm Arena transport and the
-    controller's executor callback.  It copies no paths and accepts no candidate fields from the
-    provider result, so the provider cannot rewrite the selected variant.
-    """
-
-    selected = validate_native_construction_candidate(candidate)
-    if not _sha256(inventory_digest):
-        raise NativeConstructionFeedbackControllerError(
-            "native_construction_candidate_inventory_invalid"
-        )
-    allocator = _copy(allocator_result)
-    feedback = summarize_native_construction_feedback(native_result)
-    try:
-        cost = float(allocator.get("incremental_cost_upper_bound_usd"))
-    except (TypeError, ValueError) as exc:
-        raise NativeConstructionFeedbackControllerError(
-            "native_construction_warm_allocator_result_invalid"
-        ) from exc
-    if (
-        allocator.get("provider_allocations_performed") != 0
-        or not isinstance(allocator.get("provider_instance_id"), int)
-        or not math.isfinite(cost)
-        or cost < 0.0
-    ):
-        raise NativeConstructionFeedbackControllerError(
-            "native_construction_warm_allocator_result_invalid"
-        )
-    result: dict[str, Any] = {
-        "schema_version": EXECUTION_SCHEMA_VERSION,
-        "status": "passed" if feedback["passed"] else "rejected",
-        "candidate_id": selected["candidate_id"],
-        "candidate_digest": selected["candidate_digest"],
-        "inventory_digest": inventory_digest,
-        "provider_instance_id": allocator["provider_instance_id"],
-        "provider_allocations_performed": 0,
-        "runtime_seconds": allocator.get("runtime_seconds"),
-        "incremental_cost_upper_bound_usd": cost,
-        "native_result": _copy(native_result),
-        "execution_result_digest": "",
-    }
-    result["execution_result_digest"] = canonical_digest(
-        result, digest_field="execution_result_digest"
-    )
-    return result
-
-
 def native_construction_feedback_codes(
     feedback: Mapping[str, Any] | None,
 ) -> tuple[str, ...]:
@@ -1848,7 +1793,6 @@ __all__ = [
     "CandidateGenerator",
     "CompositeCandidateGenerator",
     "SearchLedger",
-    "bind_warm_native_construction_execution",
     "build_next_native_construction_inventory",
     "construction_phase_plan_for_candidate",
     "native_construction_feedback_codes",
