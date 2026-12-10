@@ -1279,9 +1279,8 @@ def _controls_autoprovision_findings(units: Mapping[str, dict[str, Any]], ids: t
                                      *, now: float | None = None) -> list[dict[str, Any]]:
     """Report a missing or broken controls-autoprovision config or its assets.
 
-    A config env that names an unreadable/invalid file fails
-    ``progression_owner_scope`` closed and stops every scene, so that case is a
-    blocker; in owner mode an unset config is also a blocker because the hands-off
+    A config env that names an unreadable/invalid file fails closed and
+    stops every scene, so that case is a blocker; in owner mode an unset config is also a blocker because the hands-off
     construction->controls path never advances without it.
     """
 
@@ -1297,14 +1296,14 @@ def _controls_autoprovision_findings(units: Mapping[str, dict[str, Any]], ids: t
         findings.append(_finding(
             "blocker" if owner_mode else "warning", "controls_autoprovision_config_unset",
             unit=CONTROLS_PROGRESSION_UNIT,
-            consequence="progression_owner_scope skips autoprovisioning; construction->controls never advances"))
+            consequence="no autoprovision config, so autoprovisioning is skipped; construction->controls never advances"))
         return findings
     cfg_path = Path(config)
     cfg = _read_json(cfg_path)
     if cfg is None or not readable_by(cfg_path, uid, gid):
         findings.append(_finding("blocker", "controls_autoprovision_config_unreadable_by_service",
             unit=CONTROLS_PROGRESSION_UNIT, path=config,
-            consequence="progression_owner_scope fails closed (unresolved) and stops every scene"))
+            consequence="the service cannot read the autoprovision config, fails closed (unresolved) and stops every scene"))
         return findings
     missing = [key for key in ("scene_root", "preparation_queue_root", "controls_root", "intent_root",
                                "profile_dir", "robot_catalog_path", "trusted_clients") if not cfg.get(key)]
