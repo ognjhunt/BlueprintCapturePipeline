@@ -17,7 +17,6 @@ CPU-only file authoring with full-byte publication readback.
 
 from __future__ import annotations
 
-import argparse
 import grp
 import hashlib
 import json
@@ -25,7 +24,7 @@ import math
 import os
 import re
 import stat
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -1089,97 +1088,6 @@ def install_intent_into_registry(
     }
 
 
-# ------------------------------------------------------------------ CLI
-
-
-def _resolution(value: str) -> tuple[int, int]:
-    width, _, height = str(value).lower().partition("x")
-    try:
-        return int(width), int(height)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError("resolution must look like 640x360") from exc
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    # Retired with control search (owner, 2026-12-09): it provisions configured-controls intents.
-    from .task_evaluation_scene_intent_contracts import CONFIGURED_CONTROLS_RETIRED_BLOCKER
-    raise SystemExit(CONFIGURED_CONTROLS_RETIRED_BLOCKER)
-    parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
-    provision = commands.add_parser("provision", help="Author, publish, and seal the continuation intent.")
-    provision.add_argument("--expected-production-commit", required=True)
-    provision.add_argument("--preparation-result", required=True)
-    provision.add_argument(
-        "--preparation-queue-root",
-        default=os.getenv("BLUEPRINT_TASK_EVALUATION_LAUNCH_PREPARATION_QUEUE_ROOT")
-        or "/var/lib/blueprint/pipeline-control-plane/task-evaluation-launch-preparations",
-    )
-    provision.add_argument("--robot-asset-usd", required=True)
-    provision.add_argument("--runtime-source-payload-dir", required=True)
-    provision.add_argument("--embodiment-camera-template", required=True)
-    provision.add_argument("--project-spend-reconciliation", required=True)
-    provision.add_argument("--controls-root", required=True)
-    provision.add_argument("--profile-dir", default=DEFAULT_PROFILE_DIR)
-    provision.add_argument("--authorization-reference", required=True)
-    provision.add_argument("--authorized-by", required=True)
-    provision.add_argument("--release-reference", required=True)
-    provision.add_argument("--openai-project-id", default=os.getenv("OPENAI_PROJECT_ID"))
-    provision.add_argument(
-        "--openai-api-key-id", default=os.getenv("OPENAI_ARTIFIXER_VISUAL_REVIEW_API_KEY_ID")
-    )
-    provision.add_argument("--policy-camera-resolution", type=_resolution, default=DEFAULT_POLICY_CAMERA_RESOLUTION)
-    provision.add_argument("--overview-camera-resolution", type=_resolution, default=DEFAULT_OVERVIEW_CAMERA_RESOLUTION)
-    provision.add_argument("--phase-hard-cap-usd", type=float, default=DEFAULT_PHASE_HARD_CAP_USD)
-    provision.add_argument("--phase-ttl-seconds", type=int, default=DEFAULT_PHASE_TTL_SECONDS)
-    provision.add_argument("--authority-valid-seconds", type=int, default=DEFAULT_AUTHORITY_VALID_SECONDS)
-    provision.add_argument("--external-layer-min-bytes", type=int, default=DEFAULT_EXTERNAL_LAYER_MIN_BYTES)
-    install = commands.add_parser("install-intent", help="Install a sealed intent into the registry (run as root).")
-    install.add_argument("--intent", required=True)
-    install.add_argument("--intent-root", default=DEFAULT_INTENT_ROOT)
-    install.add_argument("--expected-production-commit", required=True)
-    install.add_argument("--service-group", default=DEFAULT_SERVICE_GROUP)
-    args = parser.parse_args(argv)
-    if args.command == "install-intent":
-        print(
-            json.dumps(
-                install_intent_into_registry(
-                    intent_path=args.intent,
-                    intent_root=args.intent_root,
-                    expected_production_commit=args.expected_production_commit,
-                    service_group=args.service_group,
-                ),
-                sort_keys=True,
-            )
-        )
-        return 0
-    if not args.openai_project_id or not args.openai_api_key_id:
-        parser.error("--openai-project-id and --openai-api-key-id are required")
-    result = provision_configured_controls_continuation(
-        expected_production_commit=args.expected_production_commit,
-        preparation_result_path=args.preparation_result,
-        preparation_queue_root=args.preparation_queue_root,
-        robot_asset_usd_path=args.robot_asset_usd,
-        runtime_source_payload_dir=args.runtime_source_payload_dir,
-        embodiment_camera_template_path=args.embodiment_camera_template,
-        project_spend_reconciliation_path=args.project_spend_reconciliation,
-        controls_root=args.controls_root,
-        profile_dir=args.profile_dir,
-        authorization_reference=args.authorization_reference,
-        authorized_by=args.authorized_by,
-        release_reference=args.release_reference,
-        openai_project_id=args.openai_project_id,
-        openai_api_key_id=args.openai_api_key_id,
-        policy_camera_resolution=args.policy_camera_resolution,
-        overview_camera_resolution=args.overview_camera_resolution,
-        phase_hard_cap_usd=args.phase_hard_cap_usd,
-        phase_ttl_seconds=args.phase_ttl_seconds,
-        authority_valid_seconds=args.authority_valid_seconds,
-        external_layer_bucket=default_external_layer_bucket(),
-        external_layer_min_bytes=args.external_layer_min_bytes,
-    )
-    print(json.dumps(result, sort_keys=True))
-    return 0
-
 
 __all__ = [
     "ConfiguredControlsProvisioningError",
@@ -1187,10 +1095,6 @@ __all__ = [
     "DEFAULT_POLICY_CAMERA_RESOLUTION",
     "author_camera_template",
     "install_intent_into_registry",
-    "main",
     "provision_configured_controls_continuation",
 ]
 
-
-if __name__ == "__main__":  # pragma: no cover
-    raise SystemExit(main())

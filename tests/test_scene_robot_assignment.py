@@ -39,7 +39,12 @@ def prepared(tmp_path, monkeypatch):
     return kwargs, directory, intent, args
 
 
-def test_real_producer_retains_assignment_without_changing_task_or_old_holds(prepared):
+def resolve(kwargs, directory, intent, catalog=None):
+    return assignment.resolve_controls_robot_binding(directory=directory, intent=intent,
+        catalog=kwargs['catalog'] if catalog is None else catalog, now=kwargs['now'])
+
+
+def test_assignment_resolves_binding_without_changing_task_or_old_holds(prepared):
     kwargs, directory, intent, args = prepared
     before = (directory / 'intent.json').read_bytes()
     old = intake.reserve_scene_attempt(queue_root=kwargs['scene_root'], intent_id=intent['intent_id'],
@@ -50,22 +55,21 @@ def test_real_producer_retains_assignment_without_changing_task_or_old_holds(pre
     record = assignment.assign_scene_robot(**args)
     assert record['status'] == 'robot_assignment_recorded'
     assert assignment.assign_scene_robot(**args)['assignment_digest'] == record['assignment_digest']
-    receipt = controls.provision_link(**kwargs)
-    assert receipt['status'] == 'installed' and receipt['robot_assignment_digest'] == record['assignment_digest']
-    assert controls.provision_link(**{**kwargs,'now':kwargs['now']+1}) == receipt
-    retained = json.loads(next(kwargs['controls_root'].glob('*/*/autoprovision-inputs.json')).read_bytes())
-    assert retained['robot_assignment_digest'] == record['assignment_digest']
+    binding, row = resolve(kwargs, directory, intent)
+    assert binding == kwargs['catalog']['bindings']['franka-droid']
+    assert row['assignment_digest'] == record['assignment_digest']
+    assert resolve({**kwargs, 'now': kwargs['now'] + 1}, directory, intent) == (binding, row)
     assert (directory / 'intent.json').read_bytes() == before
     assert old_path.read_bytes() == old_bytes
     assert intake._read(old_path, 'attempt_digest') == old
     assert 'robot_binding_id' not in intake._read(directory / 'intent.json','intent_digest')['request']['task']
-    assert len(list((directory / 'attempts').glob('*.json'))) == 4
+    assert len(list((directory / 'attempts').glob('*.json'))) == 1
 
 
 def test_no_implicit_single_robot_default_or_paid_reservation(prepared):
-    kwargs, directory, _, _ = prepared
+    kwargs, directory, intent, _ = prepared
     with pytest.raises(ValueError, match='scene_robot_assignment_missing'):
-        controls.provision_link(**kwargs)
+        resolve(kwargs, directory, intent)
     assert not list((directory / 'attempts').glob('*.json'))
     assert not kwargs['controls_root'].exists()
 
@@ -111,20 +115,20 @@ def test_assignment_and_private_authority_tamper_reject(prepared, fault):
     with pytest.raises(ValueError):
         assignment.read_scene_robot_assignment(directory=directory,intent=intent,catalog=kwargs['catalog'],now=args['now'])
     with pytest.raises(ValueError):
-        controls.provision_link(**kwargs)
+        resolve(kwargs, directory, intent)
     assert not list((directory/'attempts').glob('*.json'))
 
 
 @pytest.mark.parametrize('field', ['robot_asset_usd','embodiment_camera_template','runtime_digest',
                                    'phase_hard_cap_usd','openai_api_key_id','openai_project_id','project_spend_current_path'])
 def test_resealed_catalog_drift_rejects_before_production(prepared, field):
-    kwargs,directory,_,args=prepared
+    kwargs,directory,intent,args=prepared
     assignment.assign_scene_robot(**args)
     catalog=copy.deepcopy(kwargs['catalog'])
     catalog['bindings']['franka-droid'][field] = .3 if field=='phase_hard_cap_usd' else 'changed'
     kwargs['catalog']=controls._seal(catalog,'catalog_digest')
     with pytest.raises(ValueError,match='record_invalid'):
-        controls.provision_link(**kwargs)
+        resolve(kwargs, directory, intent)
     assert not list((directory/'attempts').glob('*.json'))
 
 
@@ -147,8 +151,8 @@ def test_revocation_and_expiry_cannot_be_overridden(prepared):
         intent_digest=intent['intent_digest'],owner=intent['request']['owner'],now=args['now'])
     with pytest.raises(ValueError,match='owner_revoked'):
         assignment.assign_scene_robot(**args)
-    with pytest.raises(ValueError,match='authority_revoked'):
-        controls.provision_link(**kwargs)
+    with pytest.raises(ValueError,match='owner_revoked'):
+        resolve(kwargs, directory, intent)
 
 
 def test_existing_explicit_robot_is_never_overridden(tmp_path):

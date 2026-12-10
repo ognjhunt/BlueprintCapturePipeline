@@ -71,17 +71,10 @@ def test_tampered_restriction_fails_closed(tmp_path):
 
 def test_legacy_preparation_link_is_restricted_before_robot_provisioning(tmp_path):
     from tests.test_task_evaluation_controls_autoprovision import setup
-    from blueprint_pipeline import task_evaluation_controls_autoprovision as controls
     kwargs = setup(tmp_path)
     directory = kwargs['link_path'].parent
     intent = intake._read(directory / 'intent.json', 'intent_digest')
+    assert not scope.preparation_only(directory=directory, intent=intent)
     restrict(kwargs['scene_root'], intent)
-    def forbidden(**unused):
-        pytest.fail('restricted owner must not provision a robot')
-    kwargs.update(provisioner=forbidden, installer=forbidden)
-    assert controls.provision_link(**kwargs)['status'] == 'scene_preparation_only'
-    config = tmp_path / 'controls.json'
-    config.write_text(json.dumps({'scene_root': str(kwargs['scene_root']), 'trusted_clients': ['webapp'],
-        'preparation_queue_root': str(kwargs['preparation_queue_root'])}))
-    assert controls.process_config(config, expected_production_commit=kwargs['expected_production_commit'])[0]['status'] == 'scene_preparation_only'
+    assert scope.preparation_only(directory=directory, intent=intent)
     assert not list((directory / 'attempts').glob('*.json'))

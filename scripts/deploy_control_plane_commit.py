@@ -4057,8 +4057,8 @@ def _install_controls_autoprovision_lane(*, bootstrap: Path) -> dict[str, Any]:
     anything, so an asset refusal leaves the catalog, config and environment
     pointer as the last successful install left them. The receipt names the
     blocker and whether those files changed (compared before and after, or
-    ``not_determined``). The lane then holds, by name, only the
-    scenes that need an unusable binding (``process_config``).
+    ``not_determined``). The owner-store reader and the scene-progression
+    lookup read the installed config.
     """
     from blueprint_pipeline.task_evaluation_controls_autoprovision_installation import (
         install_controls_autoprovision,
