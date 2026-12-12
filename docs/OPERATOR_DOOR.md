@@ -362,12 +362,14 @@ Both take effect on the host only after `upgrade-door` to a commit that has them
 
 Since 2026-11-18 the profile also admits `purge-experiment-folder`. The owner
 approved permanently deleting old experiment folders that nothing uses, to free
-disk for new jobs ("Yes, delete those 3"). Only two folders under
-`/var/lib/blueprint/pipeline-control-plane` can be named:
-`atlas-beta-dishwasher-20261021` and `flora-episode-benchmarks`. The third in the
-owner's list, `g1-841757-development`, is not admitted, because
-`config/native_g1_shared_inputs.v1.json` still points the G1 humanoid trial at
-it. The command is a plan unless `--apply` is given. The plan reports the
+disk for new jobs ("Yes, delete those 3"). Only three folders can be named, each
+under its own parent: `atlas-beta-dishwasher-20261021` and
+`flora-episode-benchmarks` under `/var/lib/blueprint/pipeline-control-plane`, and
+`g1-841757-development` under `/var/lib/blueprint/task-evaluation-inputs`. The
+G1 folder was first kept because the G1 trial still used it; G1 left the service
+on 2026-12-09 and the owner approved emptying it on 2026-12-12 ("yes fine to
+delete the retained data"). An apply may write only inside the one named folder.
+The change to admit it reaches the host only after `upgrade-door`. The command is a plan unless `--apply` is given. The plan reports the
 folder's size and anything that would stop an apply. An apply runs the door's own
 `experiment_purge.py` as root with no network. It deletes the folder's contents
 without following symlinks, and only if:

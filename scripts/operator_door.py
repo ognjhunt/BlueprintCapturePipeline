@@ -839,7 +839,8 @@ def build_parser(*, checked_mode: bool = False) -> argparse.ArgumentParser:
         "purge-experiment-folder",
         help="plan deleting one owner-approved old experiment folder; --apply deletes its contents for good",
     )
-    purge.add_argument("folder", choices=("atlas-beta-dishwasher-20261021", "flora-episode-benchmarks"))
+    purge.add_argument("folder", choices=("atlas-beta-dishwasher-20261021", "flora-episode-benchmarks",
+                                          "g1-841757-development"))
     purge.add_argument("--apply", action="store_true")
     _add_wait(purge, 2 * 3600 + 600)
     restore = commands.add_parser("restore-scene-workspace", help="restore a retired scene at its canonical path")

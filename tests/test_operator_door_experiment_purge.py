@@ -33,9 +33,10 @@ def _module(path: Path, name: str):
 
 
 # ------------------------------------------------------------------------------------- the schema
-@pytest.mark.parametrize("folder", ["atlas-beta-dishwasher-20261021", "flora-episode-benchmarks"])
+@pytest.mark.parametrize("folder", ["atlas-beta-dishwasher-20261021", "flora-episode-benchmarks",
+                                    "g1-841757-development"])
 @pytest.mark.parametrize("apply", [False, True])
-def test_the_door_admits_only_the_two_approved_folders(folder, apply):
+def test_the_door_admits_only_the_three_approved_folders(folder, apply):
     from operator_door import requests as r
 
     assert r.required_scope("purge-experiment-folder") == "operate"
@@ -45,11 +46,11 @@ def test_the_door_admits_only_the_two_approved_folders(folder, apply):
 
 
 @pytest.mark.parametrize(("body", "code"), [
-    # In the owner's list, but the G1 trial's shared inputs still point at it.
-    ({"folder": "g1-841757-development"}, "purge_folder_not_approved"),
+    ({"folder": "some-other-folder"}, "purge_folder_not_approved"),
     ({"folder": "../pipeline-control-plane"}, "purge_folder_not_approved"),
     ({"folder": "flora-episode-benchmarks/repair-a92944f73137"}, "purge_folder_not_approved"),
     ({"folder": "/var/lib/blueprint/pipeline-control-plane/flora-episode-benchmarks"}, "purge_folder_not_approved"),
+    ({"folder": "../task-evaluation-inputs/g1-841757-development"}, "purge_folder_not_approved"),
     ({}, "purge_folder_not_approved"),
     ({"folder": FOLDER, "apply": "yes"}, "apply_invalid"),
     ({"folder": FOLDER, "apply": 1}, "apply_invalid"),
@@ -62,37 +63,42 @@ def test_the_door_refuses_any_other_folder_or_field(body, code):
         validate_request({"kind": "purge-experiment-folder", **body})
 
 
-def test_g1_development_is_kept_because_the_trial_still_uses_it():
+def test_each_folder_resolves_under_its_own_parent():
     from operator_door import experiment_purge
 
-    shared = json.loads((ROOT / "config/native_g1_shared_inputs.v1.json").read_text(encoding="utf-8"))
-    assert "/g1-841757-development/" in shared["robot_asset"]["manipulation_packet_dir"]
-    assert "g1-841757-development" not in experiment_purge.FOLDERS
-    assert "g1-841757-development is kept" in experiment_purge.APPROVAL
+    assert experiment_purge.FOLDERS == {
+        "atlas-beta-dishwasher-20261021": "/var/lib/blueprint/pipeline-control-plane",
+        "flora-episode-benchmarks": "/var/lib/blueprint/pipeline-control-plane",
+        "g1-841757-development": "/var/lib/blueprint/task-evaluation-inputs"}
+    assert "2026-12-12" in experiment_purge.APPROVAL and "is kept" not in experiment_purge.APPROVAL
 
 
 # ------------------------------------------------------------------------------------- the sandbox
+@pytest.mark.parametrize(("folder", "parent"), [
+    ("flora-episode-benchmarks", "/var/lib/blueprint/pipeline-control-plane"),
+    ("atlas-beta-dishwasher-20261021", "/var/lib/blueprint/pipeline-control-plane"),
+    ("g1-841757-development", "/var/lib/blueprint/task-evaluation-inputs")])
 @pytest.mark.parametrize("apply", [False, True])
-def test_the_unit_has_no_network_and_writes_only_the_one_folder_on_apply(apply):
+def test_the_unit_has_no_network_and_writes_only_the_one_folder_on_apply(apply, folder, parent):
     from operator_door.config import DoorConfig
     from operator_door.spool_runner import _LAUNCHES
 
     launch, config = _LAUNCHES["purge-experiment-folder"], DoorConfig()
-    request = {"kind": "purge-experiment-folder", "folder": FOLDER, "apply": apply}
+    request = {"kind": "purge-experiment-folder", "folder": folder, "apply": apply}
     properties = launch.properties(config, request)
     assert launch.script == "door-purge-experiment-folder.sh" and launch.runtime_max == "2h"
     assert {"PrivateNetwork=yes", "ProtectSystem=strict", "NoNewPrivileges=yes", "ProtectHome=yes"} <= set(properties)
     writable = next(item for item in properties if item.startswith("ReadWritePaths=")).split("=", 1)[1].split()
     results = str(Path(config.spool_root) / "results")
-    assert writable == ([f"-/var/lib/blueprint/pipeline-control-plane/{FOLDER}", results] if apply else [results])
+    assert writable == ([f"-{parent}/{folder}", results] if apply else [results])
     capabilities = next(item for item in properties if item.startswith("CapabilityBoundingSet="))
     assert "CAP_SYS_ADMIN" not in capabilities and "CAP_SYS_PTRACE" in capabilities
     hidden = next(item for item in properties if item.startswith("InaccessiblePaths="))
     assert all(f"-{path}" in hidden for path in config.hidden_paths)
     assert launch.environment(config, request) == {"DOOR_INSTALL_ROOT": config.install_root,
-                                                   "DOOR_PURGE_FOLDER": FOLDER,
+                                                   "DOOR_PURGE_FOLDER": folder,
                                                    "DOOR_PURGE_APPLY": "1" if apply else "0"}
-    assert FOLDER not in launch.label(request)
+    assert folder not in launch.label(request)
 
 
 def test_install_ships_the_script():
@@ -128,6 +134,14 @@ def _purge(host, apply, folder=FOLDER, now=None):
                                     proc_root=str(host["proc"]), now=now)
     assert json.loads(Path(host["result"]).read_text(encoding="utf-8")) == document
     return document
+
+
+def test_the_module_builds_the_path_from_the_folders_own_parent(host, monkeypatch):
+    from operator_door import experiment_purge
+
+    monkeypatch.setitem(experiment_purge.FOLDERS, FOLDER, host["parent"])
+    document = experiment_purge.run(FOLDER, False, host["result"], REQUEST_ID, proc_root=str(host["proc"]))
+    assert document["outcome"] == "planned" and document["path"] == f"{host['parent']}/{FOLDER}"
 
 
 def test_a_plan_measures_and_deletes_nothing(host):
@@ -205,7 +219,7 @@ def test_a_mount_under_the_folder_stops_the_apply(host):
     assert (document["outcome"], document["code"]) == ("refused", "folder_has_mount_point")
 
 
-@pytest.mark.parametrize("folder", ["g1-841757-development", "..", "flora-episode-benchmarks/repair-a"])
+@pytest.mark.parametrize("folder", ["some-other-folder", "..", "flora-episode-benchmarks/repair-a"])
 def test_the_module_checks_the_name_again(host, folder):
     document = _purge(host, apply=True, folder=folder)
     assert (document["outcome"], document["code"]) == ("refused", "folder_not_approved")
@@ -435,7 +449,7 @@ def test_the_script_runs_the_installed_module_and_reports_its_outcome(purge_env,
     assert outcome["result"].endswith(f"{REQUEST_ID}.purge-experiment-folder.json")
 
 
-@pytest.mark.parametrize(("extra", "code"), [({"DOOR_PURGE_FOLDER": "g1-841757-development"}, "purge_folder_not_approved"),
+@pytest.mark.parametrize(("extra", "code"), [({"DOOR_PURGE_FOLDER": "some-other-folder"}, "purge_folder_not_approved"),
                                              ({"DOOR_PURGE_APPLY": "yes"}, "apply_invalid")])
 def test_the_script_checks_the_folder_and_mode_before_running_anything(purge_env, extra, code):
     done, outcome, calls = _run("door-purge-experiment-folder.sh", {**purge_env, "DOOR_PURGE_APPLY": "0", **extra},
@@ -454,7 +468,7 @@ def test_the_client_sends_one_named_folder(monkeypatch, apply):
     assert client.run(client.build_parser().parse_args(argv)) == 0
     assert sent == [{"kind": "purge-experiment-folder", "folder": FOLDER, "apply": apply}]
     with pytest.raises(SystemExit):
-        client.build_parser().parse_args(["purge-experiment-folder", "g1-841757-development"])
+        client.build_parser().parse_args(["purge-experiment-folder", "some-other-folder"])
 
 
 @pytest.mark.parametrize(("status", "verdict"), [("planned", True), ("emptied", True), ("already_empty", True),

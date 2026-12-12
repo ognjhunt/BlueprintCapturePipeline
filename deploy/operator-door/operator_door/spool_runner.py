@@ -366,7 +366,7 @@ def _purge_properties(config: DoorConfig, request: dict[str, Any]) -> tuple[str,
     CAP_SYS_PTRACE reads other processes' open files and the host's mount table."""
     results = str(Path(config.spool_root) / "results")
     # "-": an already-removed folder must not stop the unit (226/NAMESPACE); the module says absent.
-    writable = (f"-{experiment_purge.PARENT}/{request['folder']} " if request["apply"] else "") + results
+    writable = (f"-{experiment_purge.FOLDERS[request['folder']]}/{request['folder']} " if request["apply"] else "") + results
     return ("ProtectSystem=strict", "PrivateTmp=yes", "NoNewPrivileges=yes", "PrivateDevices=yes",
             "ProtectHome=yes", "ProtectKernelTunables=yes", "ProtectControlGroups=yes", "UMask=0022",
             "PrivateNetwork=yes", "RestrictAddressFamilies=AF_UNIX",
