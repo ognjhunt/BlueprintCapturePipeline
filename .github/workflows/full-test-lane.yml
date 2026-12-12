@@ -342,8 +342,7 @@ jobs:
           uv run --no-sync python -m pytest -q \
             tests/test_production_runtime_env_guard.py \
             tests/test_deploy_systemd_contract.py \
-            tests/test_webapp_sync.py::test_production_sync_is_required_and_disables_placeholder_fallback \
-            tests/test_provider_preview_qa.py::test_provider_preview_qa_blocks_raw_bypass_in_production
+            tests/test_webapp_sync.py::test_production_sync_is_required_and_disables_placeholder_fallback
 
       - name: Collect full lane
         env:

@@ -35,7 +35,6 @@ SOURCE_ROOT = Path(__file__).resolve().parents[1] / "src" / "blueprint_pipeline"
 #: Adding a lane here is the point: it is cheaper than discovering at the paid
 #: boundary that its evidence was never inventoried.
 PAID_LANE_MODULES = (
-    "adp_aura_author_smoke_vast.py",
     "adp_content_agents_vast.py",
     "adp_gaussian_excision_vast.py",
     "adp_retained_scene_render_vast.py",

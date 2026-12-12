@@ -1,6 +1,6 @@
 {
-  "default_seconds_per_test": 0.250656326,
-  "file_count": 2276,
+  "default_seconds_per_test": 0.251587677,
+  "file_count": 2265,
   "files": [
     {
       "duration_seconds": 0.05,
@@ -3328,11 +3328,6 @@
       "test_count": 7
     },
     {
-      "duration_seconds": 0.576,
-      "path": "tests/test_isaac_particlefield_render_job.py",
-      "test_count": 28
-    },
-    {
       "duration_seconds": 1.021,
       "path": "tests/test_isaac_persistent_task_executor.py",
       "test_count": 49
@@ -3386,11 +3381,6 @@
       "duration_seconds": 0.044,
       "path": "tests/test_isaac_worker_image_healthcheck.py",
       "test_count": 3
-    },
-    {
-      "duration_seconds": 0.293,
-      "path": "tests/test_isaac_worker_image_manifest.py",
-      "test_count": 20
     },
     {
       "duration_seconds": 14.658,
@@ -3653,11 +3643,6 @@
       "test_count": 10
     },
     {
-      "duration_seconds": 0.121,
-      "path": "tests/test_live_pipeline_forwarding_secret_setup.py",
-      "test_count": 5
-    },
-    {
       "duration_seconds": 7.594,
       "path": "tests/test_live_pipeline_import_isolation.py",
       "test_count": 5
@@ -3701,11 +3686,6 @@
       "duration_seconds": 0.291,
       "path": "tests/test_live_pipeline_scene_object_discovery_api.py",
       "test_count": 2
-    },
-    {
-      "duration_seconds": 0.4,
-      "path": "tests/test_live_pipeline_setup.py",
-      "test_count": 15
     },
     {
       "duration_seconds": 0.054,
@@ -6413,16 +6393,6 @@
       "test_count": 2
     },
     {
-      "duration_seconds": 0.283,
-      "path": "tests/test_production_gpu_warm_watchdog.py",
-      "test_count": 7
-    },
-    {
-      "duration_seconds": 0.143,
-      "path": "tests/test_production_gpu_worker_agent.py",
-      "test_count": 7
-    },
-    {
       "duration_seconds": 0.573,
       "path": "tests/test_production_gpu_worker_pool.py",
       "test_count": 14
@@ -6566,11 +6536,6 @@
       "duration_seconds": 0.202,
       "path": "tests/test_provider_preview_edges.py",
       "test_count": 5
-    },
-    {
-      "duration_seconds": 0.541,
-      "path": "tests/test_provider_preview_qa.py",
-      "test_count": 17
     },
     {
       "duration_seconds": 0.069,
@@ -6865,11 +6830,6 @@
     {
       "duration_seconds": 15.327,
       "path": "tests/test_public_scene_inpainting_preparation.py",
-      "test_count": 10
-    },
-    {
-      "duration_seconds": 0.35,
-      "path": "tests/test_public_scene_method_prerequisites.py",
       "test_count": 10
     },
     {
@@ -9168,11 +9128,6 @@
       "test_count": 9
     },
     {
-      "duration_seconds": 0.493,
-      "path": "tests/test_splat_scene_render.py",
-      "test_count": 11
-    },
-    {
       "duration_seconds": 0.093,
       "path": "tests/test_splat_transform_collision.py",
       "test_count": 2
@@ -11093,16 +11048,6 @@
       "test_count": 2
     },
     {
-      "duration_seconds": 0.593,
-      "path": "tests/test_warm_render_broker.py",
-      "test_count": 4
-    },
-    {
-      "duration_seconds": 1.288,
-      "path": "tests/test_warm_render_server.py",
-      "test_count": 24
-    },
-    {
       "duration_seconds": 0.981,
       "path": "tests/test_webapp_sync.py",
       "test_count": 30
@@ -12482,6 +12427,6 @@
   "source_junit_sha256": "457d4512db4021477c9cdb91a801f5b639a4e48b43fe574ba3d527b60700251a",
   "source_repository_sha": "e9af5888afc5efa25dfcfc8742fcfed1e30e7ffd",
   "source_run_id": 38193701899,
-  "test_count": 34524,
-  "total_duration_seconds": 8653.659
+  "test_count": 34376,
+  "total_duration_seconds": 8648.578
 }

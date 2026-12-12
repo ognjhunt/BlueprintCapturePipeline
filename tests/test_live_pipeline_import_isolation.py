@@ -30,7 +30,6 @@ HOT_LANE_MODULES = frozenset(
         "runpod_provider_adapter",
         "lambda_provider_adapter",
         "gpu_render_providers",
-        "isaac_particlefield_render_job",
     }
 )
 
@@ -83,7 +82,7 @@ def _transitive_local_modules(seeds: tuple[str, ...]) -> set[str]:
 def test_hot_lane_module_names_unique() -> None:
     # The literal list must stay a 6-name set; a typo collapsing two entries would
     # silently weaken the guard.
-    assert len(HOT_LANE_MODULES) == 6
+    assert len(HOT_LANE_MODULES) == 5
 
 
 def test_seed_modules_exist() -> None:

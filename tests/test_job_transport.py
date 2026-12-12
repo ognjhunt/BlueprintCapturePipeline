@@ -203,7 +203,6 @@ def test_watchdogs_remain_transport_independent() -> None:
     watchdog_paths = (
         REPO_ROOT / "src/blueprint_pipeline/paid_lane_guard.py",
         REPO_ROOT / "scripts/gpu_spend_guard.py",
-        REPO_ROOT / "src/blueprint_pipeline/isaac_particlefield_render_job.py",
     )
     forbidden_roots = {"job_transport_shadow", "job_transport_envelope", "cloud_tasks_dispatch"}
     for path in watchdog_paths:

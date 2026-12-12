@@ -32,5 +32,4 @@ test-cpu-subset:
 	  tests/test_scene_placement.py \
 	  tests/test_placement_validation.py \
 	  tests/test_render_visual_qc.py \
-	  tests/test_warm_render_server.py \
 	  -q

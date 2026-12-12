@@ -468,32 +468,6 @@ export BLUEPRINT_ISAAC_EVAL_WORKER_IMAGE_REF="registry.example/blueprint/isaac-e
 ./scripts/build_push_isaac_worker_image.sh
 ```
 
-Set `BLUEPRINT_ISAAC_WORKER_IMAGE_MANIFEST_OUTPUT=<path>` when you want the
-build/push script to write the image layer-size diagnostic somewhere other than
-`output/isaac_worker_image_manifest_diagnostic.json`. Large layer diagnostics
-are provider-startup risk only; they do not prove or disprove Isaac execution.
-Isaac launch request generation reads the matching diagnostic from
-`BLUEPRINT_ISAAC_WORKER_IMAGE_MANIFEST_DIAGNOSTIC` or that default output path
-and includes it in `gpu_provider_launch_request.json`.
-
-For the Isaac kitchen review lane, inspect the exact published image before any
-paid canary and launch the resolved digest, not only the mutable tag:
-
-```bash
-blueprint-inspect-isaac-worker-image \
-  --image "$BLUEPRINT_ISAAC_EVAL_WORKER_IMAGE_REF" \
-  --output "$RUN_DIR/isaac_worker_image_manifest_diagnostic.json"
-export BLUEPRINT_ISAAC_WORKER_IMAGE_MANIFEST_DIAGNOSTIC="$RUN_DIR/isaac_worker_image_manifest_diagnostic.json"
-```
-
-The diagnostic records total compressed bytes, the largest layer, split-layer
-suitability, the resolved digest ref, and an image-size-derived startup timeout.
-The paid launcher uses the larger of the configured no-runtime timeout and this
-measured floor. Its marker timeout remains at least 120 seconds longer. The
-default cold contender count is one; more than one contender is an explicit
-opt-in and must be covered by the pre-spend estimate. The estimate includes
-every sequential startup attempt plus the render budget.
-
 For unattended RunPod Isaac runs, do not rely on the raw
 `nvcr.io/nvidia/isaac-sim:6.0.1` base image. The provider request now blocks
 before spend with `prebuilt_isaac_eval_worker_image_ref_missing` unless the
@@ -1141,10 +1115,6 @@ safety/contact proof, and review acceptance are also supplied.
 Run:
 
 ```bash
-blueprint-audit-live-pipeline-setup \
-  --capture-root "$CAPTURE_ROOT" \
-  --package-dir "$CAPTURE_ROOT/pipeline/robot_eval_jobs/$ROBOT_EVAL_JOB_ID"
-
 blueprint-audit-live-pipeline-proof-boundary \
   --manifest-path /var/lib/blueprint/pipeline-control-plane/live_pipeline_control_plane_manifest.json
 

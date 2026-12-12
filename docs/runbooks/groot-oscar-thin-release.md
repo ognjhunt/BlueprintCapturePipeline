@@ -208,8 +208,7 @@ cannot be substituted for the verified model-cache total.
 Start the release with the already-populated volume mounted at
 `/models/blueprint-groot-oscar-v1`. The entrypoint fails before worker code if
 the manifest is missing, a revision changed, a file was added/removed, or any
-byte digest differs. `production_gpu_worker_agent` may set
-`models_cached_offline=true` only from that verifier's manifest digest.
+byte digest differs.
 
 Serve customers only from ready warm workers. A new host must asynchronously
 acquire the stable foundation and model volume once, run the same runtime and
