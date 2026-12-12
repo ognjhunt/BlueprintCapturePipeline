@@ -46,8 +46,6 @@ def test_actual_sdk_rejects_tampered_rights_before_any_paid_boundary(tmp_path, m
     monkeypatch.setattr(sdk, 'validate_sam31_ai_visual_review_rights', validate)
     def forbidden(*args, **kwargs):
         pytest.fail('invalid rights reached a cost, inference, or provider boundary')
-    from blueprint_pipeline.agent_execution import visual_producer
-    monkeypatch.setattr(visual_producer, 'best_effort_visual_investigation', forbidden)
     monkeypatch.setattr(sdk, 'build_openai_official_cost_run_gate', forbidden)
     monkeypatch.setattr(sdk, 'OpenAIAgentsSDKInvoker', forbidden)
     monkeypatch.setattr(sdk, '_scoped_review_model_provider', forbidden)

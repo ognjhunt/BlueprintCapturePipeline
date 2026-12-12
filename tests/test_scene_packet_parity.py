@@ -1,5 +1,4 @@
 # Covers: src/blueprint_pipeline/scene_packet.py
-# Covers: src/blueprint_pipeline/scene_packet_queue.py
 """The new scene packet stage gives the kept readers what the old one gave them, on the same inputs.
 
 Case A replays the committed synthetic record ``rigid-pick-place-1080p-short`` through the OLD stage
@@ -21,9 +20,7 @@ from typing import Any
 
 import pytest
 
-from blueprint_pipeline import replay_set
 from blueprint_pipeline import scene_packet as new
-from blueprint_pipeline import scene_packet_queue as queue
 from blueprint_pipeline import task_evaluation_scene_rigid_robot_free_readiness as rigid
 from blueprint_pipeline.team_scene_packet import materialize_team_scene, read_team_scene_inputs
 from tests.test_team_scene_packet import _articulated_scene
@@ -103,37 +100,6 @@ def _fetcher(host: Path):
 # ------------------------------------------------------------------------------------------------- case A
 
 
-def test_case_a_the_replay_record_gives_the_kept_readers_the_same_scene(tmp_path, monkeypatch):
-    from blueprint_pipeline.rigid_robot_free_probe_bundle import current_probe_state, probe_inputs
-    from blueprint_pipeline.task_evaluation_downstream_replay import replay
-
-    manifest = _json(SET / replay_set.MANIFEST_FILENAME)
-    entry = next(row for row in manifest["records"] if row["record_id"] == RECORD)
-    tool = entry["tools"][0]
-    root = Path(manifest["materialize_root"])
-    with replay_set._locked(root):  # records stand at fixed paths; one replay at a time
-        host = root / RECORD / "host"
-        replay_set.materialize(SET / "records" / RECORD, host, empty_dirs=entry["empty_dirs"])
-        try:
-            with replay_set._replay_clock(manifest[replay_set.CLOCK_FIELD]):
-                inputs = {name: host / relative for name, relative in tool["inputs"].items()}
-                old = replay(**inputs, until="team_packet", replay_root=tmp_path / "old")
-                assert old["first_stop"]["code"] == "until_team_packet"
-                staged = replay(**inputs, until="readiness", replay_root=tmp_path / "new")
-                assert staged["first_stop"]["code"] == "until_readiness"
-                for name, value in staged["environment"].items():
-                    monkeypatch.setenv(name, value)
-                run = Path(staged["run_root"])
-                packets = run / "state" / "team-scene-packets"
-                assert len(list((packets / "pending").glob("*.json"))) == 1
-                result = queue.process_queue(queue_root=packets, fetcher=_fetcher(host))
-                # The scripted check's real reader path accepts the new half while the record's clock stands.
-                state = current_probe_state(run / "inputs" / "partition" / "scenes" / "site-req-1" / "captures"
-                                            / "walkthrough-req-1")
-                probe = probe_inputs(state=state) if state["status"] == "probe_required" else None
-                _compare_case_a(tmp_path, old, result, state, probe)
-        finally:
-            shutil_rmtree(root / RECORD)
 
 
 def _compare_case_a(tmp_path: Path, old: dict[str, Any], result: dict[str, Any], state: dict[str, Any],
@@ -343,6 +309,8 @@ def _rigid_inputs(tmp_path: Path) -> dict[str, Any]:
                                         "droid_profile_path", "droid_profile_digest", "runtime_source_receipt_path")}
 
 
+
+
 def test_a_runtime_source_that_may_not_be_redistributed_is_refused_before_anything_is_written(tmp_path):
     inputs = _rigid_inputs(tmp_path)
     receipt = Path(inputs["runtime_source_receipt_path"])
@@ -350,9 +318,6 @@ def test_a_runtime_source_that_may_not_be_redistributed_is_refused_before_anythi
     with pytest.raises(new.ScenePacketError, match="rights"):
         new.compile_half(**inputs, output_root=tmp_path / "scene")
     assert not (tmp_path / "scene").exists()
-    # A rights stop: no timed retry re-drives it.
-    blocked = {"status": "blocked", "blockers": ["team_scene_runtime_source_redistribution_rights_not_granted"]}
-    assert queue.refusal_retry_cause(blocked) is None and queue.transient_cause(blocked) is None
 
 
 def test_the_package_strips_the_same_flatten_note_scene_packet_does():

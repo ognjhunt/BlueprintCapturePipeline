@@ -151,33 +151,3 @@ def test_context_exhaustion_stops_before_a_second_model_request(tmp_path, monkey
     assert len(calls) == 1
 
 
-def test_visual_producer_selects_sdk_under_its_exact_runtime_policy(tmp_path):
-    import time
-    from blueprint_pipeline.agent_execution.visual_producer import schedule_visual_investigation
-    from blueprint_pipeline.decision_evidence_contracts import canonical_digest
-    original_service, original, _, _ = build(tmp_path)
-    service = sdk_service(original_service)
-    binding = original.visual_investigation
-    source = json.loads(Path(binding.rights_path).read_text())["source_rights_admission_digest"]
-    policy = {"project_id": service.config.project_id, "disclosure_scope": "rights_admitted_visual_review_evidence",
-        "budget_policy": "strict_per_call", "session_retention": "not_admitted", "trace_retention": "not_admitted",
-        "region": "default", "project_guard_receipt_digest": None}
-    authority = {"schema_version": "blueprint_managed_visual_batch_authority.v1", "runtime": "openai_agents_sdk",
-        "review_kind": "sam31", "source_rights_admission_digest": source, "run_ids": ["sdk-producer"],
-        "external_disclosure_authorized": True, "provider_training_authorized": False, "public_redistribution_authorized": False,
-        "accepted_by": "fixture-owner", "expires_at": time.time() + 900, "maximum_tasks": 1, "per_task_budget_usd": 1,
-        "model": original.task.model, "agent_runtime_policy": policy}
-    authority["authority_digest"] = canonical_digest(authority)
-    path = tmp_path / "visual-batch.json"
-    write(path, authority)
-    kwargs = dict(review_kind="sam31", run_id="sdk-producer", candidate_digest=binding.candidate_digest,
-        final_review_input_digest=binding.final_review_input_digest,
-        frames=[{"path": str(Path(binding.evidence_root) / v.relative_path), "sha256": v.sha256,
-            "camera_id": v.camera_id, "role": v.role} for v in binding.views],
-        source_rights_admission_digest=source, authority_path=path, service=service)
-    queued = schedule_visual_investigation(**kwargs)
-    assert schedule_visual_investigation(**kwargs) == queued
-    task = service.record(queued["task_id"]).task
-    assert task.admission.runtime == "openai_agents_sdk"
-    assert task.admission.budget_policy == "strict_per_call"
-    assert not queued["final_acceptance_granted"]

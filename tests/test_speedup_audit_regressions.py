@@ -135,22 +135,6 @@ def test_verdict_is_recomputed_when_other_threads_are_active(tmp_path, monkeypat
     assert len(calls) == 2
 
 
-def test_dedup_must_not_replace_bytes_if_source_changes(tmp_path, monkeypatch):
-    from blueprint_pipeline import control_plane_file_dedup as dedup
-    import struct
-    keeper, victim = tmp_path / 'keeper', tmp_path / 'victim'
-    keeper.write_bytes(b'original')
-    victim.write_bytes(b'original')
-    inodes = (keeper.stat().st_ino, victim.stat().st_ino)
-    monkeypatch.setattr(dedup.sys, 'platform', 'linux')
-    def kernel_refuses_changed_bytes(fd, operation, request, mutate):
-        keeper.write_bytes(b'modified')
-        assert operation == dedup.FIDEDUPERANGE
-        struct.pack_into('=i', request, 48, 1)  # FILE_DEDUPE_RANGE_DIFFERS
-    monkeypatch.setattr(dedup.fcntl, 'ioctl', kernel_refuses_changed_bytes)
-    assert dedup.deduplicate_pair(keeper, victim, apply=True)['status'] == 'skipped'
-    assert victim.read_bytes() == b'original'
-    assert (keeper.stat().st_ino, victim.stat().st_ino) == inodes
 
 
 def test_nested_cache_hit_propagates_dependencies(probe_modules):
@@ -168,36 +152,8 @@ def test_nested_cache_hit_propagates_dependencies(probe_modules):
         assert reuse_verdict('audit-hit-outer', ('same',), {}, outer.validate) == {'accepted': False}
 
 
-def test_dedup_unsupported_never_falls_back_to_hardlinks(tmp_path, monkeypatch):
-    from blueprint_pipeline import control_plane_file_dedup as dedup
-    left, right = tmp_path / 'left', tmp_path / 'right'
-    left.write_bytes(b'same')
-    right.write_bytes(b'same')
-    monkeypatch.setattr(dedup.sys, 'platform', 'linux')
-    def unsupported(*args):
-        raise OSError(95, 'unsupported')
-    monkeypatch.setattr(dedup.fcntl, 'ioctl', unsupported)
-    assert dedup.deduplicate_pair(left, right, apply=True)['reason'] == 'os_error'
-    assert left.stat().st_ino != right.stat().st_ino
-    left.write_bytes(b'next')
-    assert right.read_bytes() == b'same'
 
 
-def test_dedup_kernel_response_records_shared_extents_without_claiming_freed_bytes(tmp_path, monkeypatch):
-    from blueprint_pipeline import control_plane_file_dedup as dedup
-    import struct
-    left, right = tmp_path / 'left', tmp_path / 'right'
-    left.write_bytes(b'same')
-    right.write_bytes(b'same')
-    monkeypatch.setattr(dedup.sys, 'platform', 'linux')
-    def same(fd, operation, request, mutate):
-        assert len(request) == 56
-        assert struct.unpack_from('=QQHHI', request) == (0, 4, 1, 0, 0)
-        struct.pack_into('=Q', request, 40, 4)
-    monkeypatch.setattr(dedup.fcntl, 'ioctl', same)
-    result = dedup.deduplicate_pair(left, right, apply=True)
-    assert result['status'] == 'deduplicated' and result['bytes_deduplicated'] == 4
-    assert left.stat().st_ino != right.stat().st_ino
 
 
 def test_reexported_threshold_dependency_invalidates_verdict(probe_modules):

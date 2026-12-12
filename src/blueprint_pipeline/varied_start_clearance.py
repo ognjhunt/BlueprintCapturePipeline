@@ -1,7 +1,7 @@
 """A varied try of a rigid pick/place task must never start inside the area it is scored on.
 
 Beta journey step: L5 team policy evaluation and the website screening. A scored cell moves the object's
-start on the table (``team_evaluation_plan.variation_bounds``: at most a quarter of the start-to-goal
+start on the table (at most a quarter of the start-to-goal
 distance, and 3 cm, per axis). The scorer (``adp_rigid_task_scoring``) counts a success when the object
 ends inside ``destination_position_bounds_world_m`` after a lift of ``minimum_lift_m`` and a planar
 translation of ``minimum_translation_m`` from the try's own first sample. A start inside that area, or at

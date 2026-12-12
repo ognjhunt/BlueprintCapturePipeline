@@ -6,9 +6,8 @@ canonical copy of the operator tool that ran as ``/root/dedup_apply.py`` on the
 control plane (2026-09-13: 10.54 GiB reclaimed across 680 links); the host copy
 must match this file.
 
-Why this exists next to ``control_plane_hardlink_dedup.py``: that command now
-delegates to kernel copy-on-write extent deduplication (FIDEDUPERANGE), which
-the droplet's ext4 root does not support, so it reclaims nothing there. Retained
+Why this exists: kernel copy-on-write extent deduplication (FIDEDUPERANGE) is not
+supported by the droplet's ext4 root, so it would reclaim nothing there. Retained
 launch inputs are written once and then only read, so sharing an inode between
 byte-identical copies is safe under the two rules below; this remains the only
 reclaim lever on ext4.

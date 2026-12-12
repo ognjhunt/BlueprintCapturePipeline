@@ -5,7 +5,6 @@ import json
 import numpy as np
 import pytest
 
-from blueprint_pipeline.adp_prospective_design import validate_episode_evidence_contract
 from blueprint_pipeline.decision_evidence_contracts import canonical_digest
 from blueprint_pipeline.episode_visual_evidence import (
     _encode_episode_video,
@@ -196,10 +195,6 @@ def test_media_seal_retains_lossless_inputs_terminal_manifest_and_review_video(
             "policy_self_report_used": False,
         },
     }
-    admission = validate_episode_evidence_contract(episode)
-    assert admission["status"] == "admitted"
-    assert admission["completed_media_contract"] is True
-
     with pytest.raises(FileExistsError, match="overwrite_forbidden"):
         persist_observation_frame(
             np.full((32, 64, 3), 17, dtype=np.uint8),
