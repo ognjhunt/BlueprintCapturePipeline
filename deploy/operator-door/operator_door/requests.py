@@ -139,9 +139,9 @@ if DISPATCHER_HOLD_ONLY:
     # delete those 3 (Recommended)") purging old experiment folders: a plan by
     # default; an apply empties one folder named in experiment_purge.FOLDERS
     # after proving no process, mount or recent write touches it, behind a
-    # receipt. g1-841757-development (under task-evaluation-inputs, the others
-    # under pipeline-control-plane) is admitted too: the owner approved it on
-    # 2026-12-12 once G1 had left the service. It starts no compute and moves no money.
+    # receipt. g1-841757-development and the other G1 leftovers, each under its
+    # own parent, are admitted too: the owner approved them on 2026-12-12 once
+    # G1 had left the service. It starts no compute and moves no money.
     # The owner approved (2026-11-25, answering "Approve \"retry now\" for test jobs. Without it, every
     # test retry after a fix waits hours." with "i approve") bringing one internal test job's scheduled
     # retries forward to now (test-job-retry-now): at most once per release, as the service user with no

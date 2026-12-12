@@ -12,7 +12,9 @@ umask 022
 door_init_request purge-experiment-folder
 : "${DOOR_INSTALL_ROOT:?}" "${DOOR_PURGE_FOLDER:?}" "${DOOR_PURGE_APPLY:?}"
 case "$DOOR_PURGE_FOLDER" in
-  atlas-beta-dishwasher-20261021 | flora-episode-benchmarks | g1-841757-development) ;;
+  atlas-beta-dishwasher-20261021 | flora-episode-benchmarks | g1-841757-development \
+    | g1-cuda-runtime-source-7c1f528-20260926 | g1-841757-blueprint-runs \
+    | native-g1-site-registrations | native-g1-team-campaigns) ;;
   *) door_fail purge_folder_not_approved ;;
 esac
 args=(--folder "$DOOR_PURGE_FOLDER" --request-id "$DOOR_REQUEST_ID")

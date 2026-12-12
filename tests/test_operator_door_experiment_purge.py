@@ -34,9 +34,11 @@ def _module(path: Path, name: str):
 
 # ------------------------------------------------------------------------------------- the schema
 @pytest.mark.parametrize("folder", ["atlas-beta-dishwasher-20261021", "flora-episode-benchmarks",
-                                    "g1-841757-development"])
+                                    "g1-841757-development", "g1-cuda-runtime-source-7c1f528-20260926",
+                                    "g1-841757-blueprint-runs", "native-g1-site-registrations",
+                                    "native-g1-team-campaigns"])
 @pytest.mark.parametrize("apply", [False, True])
-def test_the_door_admits_only_the_three_approved_folders(folder, apply):
+def test_the_door_admits_only_the_approved_folders(folder, apply):
     from operator_door import requests as r
 
     assert r.required_scope("purge-experiment-folder") == "operate"
@@ -69,7 +71,11 @@ def test_each_folder_resolves_under_its_own_parent():
     assert experiment_purge.FOLDERS == {
         "atlas-beta-dishwasher-20261021": "/var/lib/blueprint/pipeline-control-plane",
         "flora-episode-benchmarks": "/var/lib/blueprint/pipeline-control-plane",
-        "g1-841757-development": "/var/lib/blueprint/task-evaluation-inputs"}
+        "g1-841757-development": "/var/lib/blueprint/task-evaluation-inputs",
+        "g1-cuda-runtime-source-7c1f528-20260926": "/mnt/blueprint-work",
+        "g1-841757-blueprint-runs": "/mnt/blueprint-work",
+        "native-g1-site-registrations": "/var/lib/blueprint/pipeline-control-plane",
+        "native-g1-team-campaigns": "/var/lib/blueprint/pipeline-control-plane"}
     assert "2026-12-12" in experiment_purge.APPROVAL and "is kept" not in experiment_purge.APPROVAL
 
 
@@ -77,7 +83,9 @@ def test_each_folder_resolves_under_its_own_parent():
 @pytest.mark.parametrize(("folder", "parent"), [
     ("flora-episode-benchmarks", "/var/lib/blueprint/pipeline-control-plane"),
     ("atlas-beta-dishwasher-20261021", "/var/lib/blueprint/pipeline-control-plane"),
-    ("g1-841757-development", "/var/lib/blueprint/task-evaluation-inputs")])
+    ("g1-841757-development", "/var/lib/blueprint/task-evaluation-inputs"),
+    ("g1-cuda-runtime-source-7c1f528-20260926", "/mnt/blueprint-work"),
+    ("native-g1-team-campaigns", "/var/lib/blueprint/pipeline-control-plane")])
 @pytest.mark.parametrize("apply", [False, True])
 def test_the_unit_has_no_network_and_writes_only_the_one_folder_on_apply(apply, folder, parent):
     from operator_door.config import DoorConfig
