@@ -43,8 +43,6 @@ REMOTE_CPU_REQUIRED_MARKERS = (
 )
 OPERATOR_DOCS = (
     ROOT / "README.md",
-    ROOT / "docs/FIRST_GPU_E2E_RUNBOOK.md",
-    ROOT / "docs/UNITREE_G1_POLICY_ENDPOINT_LANE.md",
     ROOT / "docs/architecture/command-safety-matrix.md",
 )
 PRODUCTION_SCAN_EXCLUSIONS = {

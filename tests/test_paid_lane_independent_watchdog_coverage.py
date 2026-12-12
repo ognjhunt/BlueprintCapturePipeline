@@ -31,7 +31,6 @@ ARMED_BY_THE_ALLOCATOR: frozenset[str] = frozenset()
 #: rather than summarised so that closing one is a visible, reviewable edit.
 LANES_WITHOUT_AN_INDEPENDENT_WATCHDOG = frozenset(
     {
-        "adp_aura_author_smoke_vast",
         "vast_authorized_probe_runner",
         # The direct CLI remains intentionally unwatched because paid mutation
         # is hard-disabled there.  Keep tracking the same behavior after its

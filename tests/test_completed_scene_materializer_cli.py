@@ -11,7 +11,6 @@ from PIL import Image
 import pytest
 
 from blueprint_pipeline.decision_evidence_contracts import canonical_digest
-from blueprint_pipeline.materializer_cli import build_parser, call_arguments
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -67,21 +66,6 @@ def test_every_completed_scene_command_supplies_required_inputs(name, tmp_path, 
     assert cli.main(args) == 0
     assert received == [expected]
     assert json.loads(capsys.readouterr().out)["provider_mutation_performed"] is False
-
-
-def test_semantic_teacher_cli_supplies_optional_selection_json(tmp_path):
-    cli = _script("prepare_artifixer3d_inputs")
-    selection = tmp_path / "selection.json"
-    selection.write_text('{"selection_digest":"retained"}')
-    args = ["semantic-teacher", "--source-candidate-inputs", "source.json", "--task-id", "task",
-            "--semantic-teacher-frames-root", "frames", "--editor-identity", str(selection),
-            "--prompt-policy", "retained-policy", "--output", "receipt.json"]
-    parser = build_parser(cli.STEPS)
-    omitted = call_arguments(cli.STEPS["semantic-teacher"], parser.parse_args(args))
-    supplied = call_arguments(cli.STEPS["semantic-teacher"],
-                              parser.parse_args([*args, "--training-view-selection", str(selection)]))
-    assert omitted["training_view_selection"] is None
-    assert supplied["training_view_selection"] == {"selection_digest": "retained"}
 
 
 @pytest.mark.parametrize("sam_found", [True, False])

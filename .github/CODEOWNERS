@@ -16,7 +16,6 @@
 /docs/release_evidence_requirements.json @ognjhunt
 /docs/release_evidence_retention_policy.json @ognjhunt
 /docs/runtime_dependency_license_policy.json @ognjhunt
-/docs/source_governance_policy.json @ognjhunt
 /docs/PAID_SPEND_ADMISSION_LOCK.md @ognjhunt
 /scripts/archive_release_evidence.py @ognjhunt
 /scripts/build_release_evidence_bundle.py @ognjhunt
@@ -25,7 +24,6 @@
 /scripts/validate_release_signature_evidence.py @ognjhunt
 /scripts/verify_bandit_policy.py @ognjhunt
 /scripts/verify_critical_capability_lanes.py @ognjhunt
-/scripts/verify_source_governance.py @ognjhunt
 /scripts/gpu_spend_guard.py @ognjhunt
 /deploy/ @ognjhunt
 /src/blueprint_pipeline/security_controls.py @ognjhunt

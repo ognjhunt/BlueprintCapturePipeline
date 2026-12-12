@@ -23,7 +23,6 @@ from pathlib import Path
 import pytest
 
 from blueprint_pipeline import success_claim_contracts as scc
-from blueprint_pipeline.proof_contracts import build_site_package_manifest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -525,25 +524,10 @@ def _site_package_kwargs(**overrides):
     return kwargs
 
 
-def test_site_package_blocks_when_export_bundle_not_ready() -> None:
-    manifest = build_site_package_manifest(
-        **_site_package_kwargs(launchable_export_bundle={"status": "missing"})
-    )
-    assert manifest["status"] == "blocked"
-    assert "launchable_export_not_ready:missing" in manifest["blockers"]
 
 
-def test_site_package_blocks_when_runtime_not_launchable() -> None:
-    manifest = build_site_package_manifest(
-        **_site_package_kwargs(site_world_health={"launchable": False})
-    )
-    assert manifest["status"] == "blocked"
-    assert "site_world_runtime_not_launchable" in manifest["blockers"]
 
 
-def test_site_package_ready_with_launchable_runtime() -> None:
-    manifest = build_site_package_manifest(**_site_package_kwargs())
-    assert manifest["status"] == "ready"
 
 
 # --------------------------------------------------------------------------------------

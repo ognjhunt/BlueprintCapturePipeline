@@ -21,8 +21,8 @@ task profile. The registry's output calls such an item ``STOOD_IN``, never
 satisfied.
 
 The G1 declares one, ``G1_NAVIGATION_DEVELOPMENT_RUN``: general, for every site
-and scene, and for ``goal_region_navigation`` only
-(docs/G1_NAVIGATION_FROM_COMPILED_SPEC.md). The owner's words, each with where
+and scene, and for ``goal_region_navigation`` only.
+The owner's words, each with where
 it was said (``CHECKPOINT_TERMS_DECISION``, ``VERIFIED_EPISODE_DECISION``):
 
 - ``reviewed_checkpoint_terms``: each navigation checkpoint's own human

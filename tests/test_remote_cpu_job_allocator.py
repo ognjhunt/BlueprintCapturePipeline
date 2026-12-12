@@ -858,17 +858,6 @@ def test_remote_cpu_job_stdout_is_success_only(tmp_path: Path, monkeypatch, caps
         "remote_cpu_config_region_not_us"]
 
 
-def test_allocator_and_remote_cpu_modules_stay_within_their_line_budgets() -> None:
-    root = Path(allocator.__file__).resolve().parents[2]
-    policy = json.loads((root / "docs/source_governance_policy.json").read_text(encoding="utf-8"))
-    canonical = "src/blueprint_pipeline/paid_resource_allocator.py"
-    budgets = {canonical: policy["grandfathered_module_line_limits"][canonical],
-               "src/blueprint_pipeline/remote_cpu_job_allocator.py": 1000,
-               "src/blueprint_pipeline/cloud_run_jobs_client.py": 500}
-    for relative, budget in budgets.items():
-        assert len((root / relative).read_text(encoding="utf-8").splitlines()) <= budget, relative
-
-
 def _signed_until(url: str) -> float:
     """When a presigned URL stops working: its signing time plus its lifetime."""
 

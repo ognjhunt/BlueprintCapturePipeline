@@ -1,11 +1,12 @@
 """Plan, or with ``--apply`` empty, one owner-approved old experiment folder on the host.
 
 The owner approved (2026-11-18) permanently deleting old experiment folders that nothing
-uses, to free disk for new jobs. Only the folders named in ``FOLDERS`` can be named: the
-door's request schema and this module both check the name, and the path is built here,
-never taken from the request. ``g1-841757-development`` was in the owner's list but is
-not here: ``config/native_g1_shared_inputs.v1.json`` still points at it for the G1
-humanoid trial, so it is in use.
+uses, to free disk for new jobs. Only the folders named in ``FOLDERS`` can be named, each
+under its own parent there: the door's request schema and this module both check the name,
+and the path is built here, never taken from the request. ``g1-841757-development`` was
+first kept out because the G1 humanoid trial still used it; G1 left the service on
+2026-12-09 and the owner approved emptying it, and the other G1 leftovers here, on
+2026-12-12 (see ``APPROVAL``).
 
 The folder is opened once (no symlink anywhere on its path, the opened directory the one
 checked), and everything after works through that handle and handles below it, never by
@@ -44,13 +45,23 @@ from typing import Any
 
 SCHEMA = "blueprint_operator_door_experiment_purge.v1"
 PARENT = "/var/lib/blueprint/pipeline-control-plane"
-#: The only folders this can empty. Each is a direct child of ``PARENT``.
-FOLDERS = frozenset({"atlas-beta-dishwasher-20261021", "flora-episode-benchmarks"})
+INPUTS_PARENT = "/var/lib/blueprint/task-evaluation-inputs"
+WORK_VOLUME = "/mnt/blueprint-work"
+#: The only folders this can empty, each a direct child of the parent it maps to.
+FOLDERS = {"atlas-beta-dishwasher-20261021": PARENT, "flora-episode-benchmarks": PARENT,
+           "g1-841757-development": INPUTS_PARENT,
+           "g1-cuda-runtime-source-7c1f528-20260926": WORK_VOLUME, "g1-841757-blueprint-runs": WORK_VOLUME,
+           "native-g1-site-registrations": PARENT, "native-g1-team-campaigns": PARENT}
 APPROVAL = ("owner, 2026-11-18, answering 'Build a door command that permanently deletes exactly "
             "these three old experiment folders on the host (after I verify nothing uses them): "
             "atlas-beta-dishwasher-20261021, flora-episode-benchmarks, g1-841757-development "
-            "(~60 GB)?' with 'Yes, delete those 3 (Recommended)'; g1-841757-development is kept "
-            "because the G1 trial configuration still uses it")
+            "(~60 GB)?' with 'Yes, delete those 3 (Recommended)'; g1-841757-development was first kept "
+            "because the G1 trial configuration still used it; owner, 2026-12-12, answering 'the "
+            "door's experiment purge skips the g1-841757-development folder for the G1 trial. G1 is "
+            "gone, so that folder could be purged now' with 'yes fine to delete the retained data'; owner, 2026-12-12, naming "
+            "/mnt/blueprint-work/g1-cuda-runtime-source-7c1f528-20260926, /mnt/blueprint-work/"
+            "g1-841757-blueprint-runs and the native-g1-* folders under /var/lib/blueprint/"
+            "pipeline-control-plane: 'remove these as well'")
 #: A file written in the last week means something may still use the folder.
 QUIET_SECONDS = 7 * 86400
 _MAX_REPORTED = 20
@@ -84,11 +95,11 @@ def _errno_name(error: OSError) -> str:
 
 
 # ------------------------------------------------------------------------------- the folder
-def _open_folder(folder: str, parent: str) -> tuple[str, int, os.stat_result]:
+def _open_folder(folder: str, parent: str | None) -> tuple[str, int, os.stat_result]:
     """The folder's path and a handle to it, after proving no symlink lies on the way."""
     if folder not in FOLDERS:
         raise Refused("folder_not_approved")
-    root = os.path.join(parent, folder)
+    root = os.path.join(FOLDERS[folder] if parent is None else parent, folder)
     current = "/"
     for part in Path(root).parts[1:]:
         current = os.path.join(current, part)
@@ -355,7 +366,7 @@ def _free_bytes(fd: int) -> int:
     return info.f_bavail * info.f_frsize
 
 
-def run(folder: str, apply: bool, result_out: str, request_id: str, *, parent: str = PARENT,
+def run(folder: str, apply: bool, result_out: str, request_id: str, *, parent: str | None = None,
         proc_root: str = "/proc", now: float | None = None) -> dict[str, Any]:
     now = time.time() if now is None else now
     document: dict[str, Any] = {"schema": SCHEMA, "request_id": request_id, "folder": folder,

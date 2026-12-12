@@ -12,7 +12,6 @@ import json
 from pathlib import Path
 
 
-from blueprint_pipeline.proof_contracts import build_proof_pack_manifest
 from blueprint_pipeline.site_package_orchestrator import _worldlabs_derived_rights_allowed
 
 
@@ -112,19 +111,6 @@ def _cleared_rights_summary(**overrides: object) -> dict:
     return summary
 
 
-def test_proof_pack_manifest_fails_closed_on_missing_rights_review() -> None:
-    manifest = build_proof_pack_manifest(
-        scene_id="scene-1",
-        capture_id="capture-1",
-        site_submission_id="sub-1",
-        opportunity_id=None,
-        site_package_manifest={"status": "ready", "site_labeling": {}},
-        rights_review=None,
-        hosted_review_readiness={"status": "ready"},
-    )
-    assert manifest["status"] == "blocked"
-    assert manifest["proof_pack_ready"] is False
-    assert "rights_review:unavailable" in manifest["blockers"]
 
 
 # ---------------------------------------------------------------------------

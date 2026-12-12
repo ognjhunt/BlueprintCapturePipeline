@@ -222,8 +222,7 @@ variable "video_to_world_max_instances" {
 # instance costs ~$1,825/month at the $2.5/GPU-hr planning rate — 73% of the
 # whole $2,500/month provider-spend review threshold. Flip a service to a
 # warm pool only after its measured sustained invocation rate approaches the
-# ~20 invocations/hour breakeven documented in
-# docs/GPU_WARM_POOL_ECONOMICS_2026-07-20.md, and review the spend thresholds
+# ~20 invocations/hour breakeven, and review the spend thresholds
 # in the same change.
 variable "privacy_sam3_min_instances" {
   description = "Warm (always-on) sam3-detect GPU instances. Keep 0 until the measured invocation rate crosses the warm-pool breakeven; each warm instance costs ~$1,825/month at the planning rate."

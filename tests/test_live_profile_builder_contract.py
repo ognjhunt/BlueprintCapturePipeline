@@ -53,7 +53,7 @@ def _cli_arguments(path: Path) -> set[str]:
 
     * `parser.add_argument("--flag", ...)`, the common style;
     * a row naming its own flag in a `"flag"` field, as
-      `prepare_artifixer3d_inputs` does: `{"revision": {"flag": "--revision"}}`;
+      the materializer scripts do: `{"revision": {"flag": "--revision"}}`;
     * a table keyed by the flag itself: `FLAGS = {"--revision": Flag(...)}`;
     * a row handing its flag first to a constructor:
       `PARAMS = {"revision": Param("--revision", ...)}`.

@@ -1,6 +1,6 @@
 """A scene kept as filmed runs as a navigation task: no task object, contact measured off the feet.
 
-Part B of docs/G1_NAVIGATION_FROM_COMPILED_SPEC.md: the ``goal_region_navigation`` kind compiles a
+The ``goal_region_navigation`` kind compiles a
 runtime contract and a scene plan with only the scene's appearance and collision, the runtime builds
 it (scene, robot, the yellow goal disc) and the readback reports robot-scene contact on every robot
 body except the ones it stands on. The rigid and articulated paths still refuse a missing task object.

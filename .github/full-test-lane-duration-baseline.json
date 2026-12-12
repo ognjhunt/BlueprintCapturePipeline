@@ -1,6 +1,6 @@
 {
-  "default_seconds_per_test": 0.250656326,
-  "file_count": 2276,
+  "default_seconds_per_test": 0.252024057,
+  "file_count": 2236,
   "files": [
     {
       "duration_seconds": 0.05,
@@ -391,11 +391,6 @@
       "duration_seconds": 1.262,
       "path": "tests/test_adp_joint_agent_vast.py",
       "test_count": 37
-    },
-    {
-      "duration_seconds": 0.144,
-      "path": "tests/test_adp_prospective_design.py",
-      "test_count": 20
     },
     {
       "duration_seconds": 1.81,
@@ -1333,11 +1328,6 @@
       "test_count": 7
     },
     {
-      "duration_seconds": 0.07,
-      "path": "tests/test_capture_reconstruction_status_sync.py",
-      "test_count": 15
-    },
-    {
       "duration_seconds": 0.023,
       "path": "tests/test_capture_root_by_site_coverage.py",
       "test_count": 3
@@ -1656,11 +1646,6 @@
       "duration_seconds": 2.426,
       "path": "tests/test_control_plane_extended_pin_proofs.py",
       "test_count": 146
-    },
-    {
-      "duration_seconds": 0.012,
-      "path": "tests/test_control_plane_hardlink_dedup.py",
-      "test_count": 1
     },
     {
       "duration_seconds": 0.044,
@@ -3273,11 +3258,6 @@
       "test_count": 17
     },
     {
-      "duration_seconds": 0.117,
-      "path": "tests/test_install_paid_lane_evidence_for_consumer.py",
-      "test_count": 6
-    },
-    {
       "duration_seconds": 0.272,
       "path": "tests/test_interiorgs_preselection_review_pack.py",
       "test_count": 5
@@ -3323,16 +3303,6 @@
       "test_count": 1
     },
     {
-      "duration_seconds": 0.408,
-      "path": "tests/test_isaac_nurec_export.py",
-      "test_count": 7
-    },
-    {
-      "duration_seconds": 0.576,
-      "path": "tests/test_isaac_particlefield_render_job.py",
-      "test_count": 28
-    },
-    {
       "duration_seconds": 1.021,
       "path": "tests/test_isaac_persistent_task_executor.py",
       "test_count": 49
@@ -3358,11 +3328,6 @@
       "test_count": 18
     },
     {
-      "duration_seconds": 0.514,
-      "path": "tests/test_isaac_splat_nurec_render_runner.py",
-      "test_count": 28
-    },
-    {
       "duration_seconds": 0.644,
       "path": "tests/test_isaac_splat_render_wiring.py",
       "test_count": 3
@@ -3386,11 +3351,6 @@
       "duration_seconds": 0.044,
       "path": "tests/test_isaac_worker_image_healthcheck.py",
       "test_count": 3
-    },
-    {
-      "duration_seconds": 0.293,
-      "path": "tests/test_isaac_worker_image_manifest.py",
-      "test_count": 20
     },
     {
       "duration_seconds": 14.658,
@@ -3538,11 +3498,6 @@
       "test_count": 8
     },
     {
-      "duration_seconds": 30.76,
-      "path": "tests/test_lane_writer_governance.py",
-      "test_count": 48
-    },
-    {
       "duration_seconds": 0.358,
       "path": "tests/test_launch_bundle.py",
       "test_count": 20
@@ -3653,11 +3608,6 @@
       "test_count": 10
     },
     {
-      "duration_seconds": 0.121,
-      "path": "tests/test_live_pipeline_forwarding_secret_setup.py",
-      "test_count": 5
-    },
-    {
       "duration_seconds": 7.594,
       "path": "tests/test_live_pipeline_import_isolation.py",
       "test_count": 5
@@ -3701,11 +3651,6 @@
       "duration_seconds": 0.291,
       "path": "tests/test_live_pipeline_scene_object_discovery_api.py",
       "test_count": 2
-    },
-    {
-      "duration_seconds": 0.4,
-      "path": "tests/test_live_pipeline_setup.py",
-      "test_count": 15
     },
     {
       "duration_seconds": 0.054,
@@ -3806,11 +3751,6 @@
       "duration_seconds": 0.263,
       "path": "tests/test_materializer_cli.py",
       "test_count": 17
-    },
-    {
-      "duration_seconds": 34.626,
-      "path": "tests/test_materializer_reachability.py",
-      "test_count": 21
     },
     {
       "duration_seconds": 0.402,
@@ -4313,11 +4253,6 @@
       "test_count": 21
     },
     {
-      "duration_seconds": 0.185,
-      "path": "tests/test_native_g1_pi_tokenizer_assets.py",
-      "test_count": 7
-    },
-    {
       "duration_seconds": 0.238,
       "path": "tests/test_native_g1_policy_runtime_build.py",
       "test_count": 9
@@ -4763,11 +4698,6 @@
       "test_count": 81
     },
     {
-      "duration_seconds": 0.032,
-      "path": "tests/test_native_task_arena_destination_qualification_worker.py",
-      "test_count": 2
-    },
-    {
       "duration_seconds": 0.039,
       "path": "tests/test_native_task_arena_device_readback.py",
       "test_count": 2
@@ -5116,11 +5046,6 @@
       "duration_seconds": 0.141,
       "path": "tests/test_offline_artifact_materialization_faults.py",
       "test_count": 5
-    },
-    {
-      "duration_seconds": 0.093,
-      "path": "tests/test_offline_composed_recovery.py",
-      "test_count": 1
     },
     {
       "duration_seconds": 0.772,
@@ -5588,11 +5513,6 @@
       "test_count": 9
     },
     {
-      "duration_seconds": 0.247,
-      "path": "tests/test_paid_issuer_same_goal_reconciliation.py",
-      "test_count": 9
-    },
-    {
       "duration_seconds": 17.161,
       "path": "tests/test_paid_lane_bundle_cli_contract.py",
       "test_count": 92
@@ -5616,11 +5536,6 @@
       "duration_seconds": 0.561,
       "path": "tests/test_paid_launch_concurrency.py",
       "test_count": 19
-    },
-    {
-      "duration_seconds": 0.754,
-      "path": "tests/test_paid_marketplace_launch_gate.py",
-      "test_count": 24
     },
     {
       "duration_seconds": 1.421,
@@ -6253,11 +6168,6 @@
       "test_count": 50
     },
     {
-      "duration_seconds": 0.07,
-      "path": "tests/test_postshot_license_transport.py",
-      "test_count": 2
-    },
-    {
       "duration_seconds": 0.021,
       "path": "tests/test_postshot_windows_worker.py",
       "test_count": 1
@@ -6301,11 +6211,6 @@
       "duration_seconds": 2.158,
       "path": "tests/test_prepare_paid_lane_launch.py",
       "test_count": 54
-    },
-    {
-      "duration_seconds": 4.483,
-      "path": "tests/test_prepare_retained_scene_inputs.py",
-      "test_count": 25
     },
     {
       "duration_seconds": 0.107,
@@ -6413,16 +6318,6 @@
       "test_count": 2
     },
     {
-      "duration_seconds": 0.283,
-      "path": "tests/test_production_gpu_warm_watchdog.py",
-      "test_count": 7
-    },
-    {
-      "duration_seconds": 0.143,
-      "path": "tests/test_production_gpu_worker_agent.py",
-      "test_count": 7
-    },
-    {
       "duration_seconds": 0.573,
       "path": "tests/test_production_gpu_worker_pool.py",
       "test_count": 14
@@ -6450,11 +6345,6 @@
     {
       "duration_seconds": 0.367,
       "path": "tests/test_project_spend_reconciliation.py",
-      "test_count": 10
-    },
-    {
-      "duration_seconds": 0.191,
-      "path": "tests/test_proof_contracts.py",
       "test_count": 10
     },
     {
@@ -6566,11 +6456,6 @@
       "duration_seconds": 0.202,
       "path": "tests/test_provider_preview_edges.py",
       "test_count": 5
-    },
-    {
-      "duration_seconds": 0.541,
-      "path": "tests/test_provider_preview_qa.py",
-      "test_count": 17
     },
     {
       "duration_seconds": 0.069,
@@ -6868,11 +6753,6 @@
       "test_count": 10
     },
     {
-      "duration_seconds": 0.35,
-      "path": "tests/test_public_scene_method_prerequisites.py",
-      "test_count": 10
-    },
-    {
       "duration_seconds": 0.286,
       "path": "tests/test_public_scene_raw_input_intake.py",
       "test_count": 7
@@ -7126,11 +7006,6 @@
       "duration_seconds": 0.283,
       "path": "tests/test_reconstruction_capability.py",
       "test_count": 9
-    },
-    {
-      "duration_seconds": 0.361,
-      "path": "tests/test_reconstruction_colmap_dataset.py",
-      "test_count": 8
     },
     {
       "duration_seconds": 1.162,
@@ -8008,11 +7883,6 @@
       "test_count": 18
     },
     {
-      "duration_seconds": 0.519,
-      "path": "tests/test_sam31_source_tracks_authority_issuer.py",
-      "test_count": 20
-    },
-    {
       "duration_seconds": 1.435,
       "path": "tests/test_sam31_sparse_review_frame_inventory.py",
       "test_count": 7
@@ -8036,11 +7906,6 @@
       "duration_seconds": 0.048,
       "path": "tests/test_sam3_detect_raw_preservation.py",
       "test_count": 1
-    },
-    {
-      "duration_seconds": 0.374,
-      "path": "tests/test_same_capture_lineage.py",
-      "test_count": 9
     },
     {
       "duration_seconds": 2.123,
@@ -8823,11 +8688,6 @@
       "test_count": 5
     },
     {
-      "duration_seconds": 0.615,
-      "path": "tests/test_semantic_teacher_image_edit_lane_cli.py",
-      "test_count": 19
-    },
-    {
       "duration_seconds": 0.26,
       "path": "tests/test_semantic_teacher_image_edit_live_profile.py",
       "test_count": 3
@@ -9003,11 +8863,6 @@
       "test_count": 18
     },
     {
-      "duration_seconds": 0.202,
-      "path": "tests/test_site_task_variation_request.py",
-      "test_count": 4
-    },
-    {
       "duration_seconds": 0.376,
       "path": "tests/test_site_universe_adapters.py",
       "test_count": 10
@@ -9168,11 +9023,6 @@
       "test_count": 9
     },
     {
-      "duration_seconds": 0.493,
-      "path": "tests/test_splat_scene_render.py",
-      "test_count": 11
-    },
-    {
       "duration_seconds": 0.093,
       "path": "tests/test_splat_transform_collision.py",
       "test_count": 2
@@ -9208,11 +9058,6 @@
       "test_count": 5
     },
     {
-      "duration_seconds": 0.733,
-      "path": "tests/test_startup_spend_reconciliation.py",
-      "test_count": 20
-    },
-    {
       "duration_seconds": 1.553,
       "path": "tests/test_stopped_pretraining_retention.py",
       "test_count": 10
@@ -9246,11 +9091,6 @@
       "duration_seconds": 0.407,
       "path": "tests/test_submit_policy_canary_graded_report_via_webapp.py",
       "test_count": 3
-    },
-    {
-      "duration_seconds": 0.205,
-      "path": "tests/test_submit_task_evaluation_launch.py",
-      "test_count": 5
     },
     {
       "duration_seconds": 1.049,
@@ -9438,11 +9278,6 @@
       "test_count": 4
     },
     {
-      "duration_seconds": 0.899,
-      "path": "tests/test_task_evaluation_delivery_readback.py",
-      "test_count": 8
-    },
-    {
       "duration_seconds": 0.091,
       "path": "tests/test_task_evaluation_development_fixture_floor.py",
       "test_count": 2
@@ -9616,11 +9451,6 @@
       "duration_seconds": 0.826,
       "path": "tests/test_task_evaluation_native_construction_feedback_controller.py",
       "test_count": 19
-    },
-    {
-      "duration_seconds": 0.961,
-      "path": "tests/test_task_evaluation_native_construction_optuna_ledger.py",
-      "test_count": 12
     },
     {
       "duration_seconds": 0.16,
@@ -9808,11 +9638,6 @@
       "test_count": 40
     },
     {
-      "duration_seconds": 0.049,
-      "path": "tests/test_task_evaluation_remote_isaaclab_control_sweep.py",
-      "test_count": 1
-    },
-    {
       "duration_seconds": 6.355,
       "path": "tests/test_task_evaluation_result_artifact_store.py",
       "test_count": 43
@@ -9846,11 +9671,6 @@
       "duration_seconds": 0.117,
       "path": "tests/test_task_evaluation_retained_placement_review.py",
       "test_count": 2
-    },
-    {
-      "duration_seconds": 0.287,
-      "path": "tests/test_task_evaluation_revoked_bundle_retention.py",
-      "test_count": 5
     },
     {
       "duration_seconds": 0.317,
@@ -9901,11 +9721,6 @@
       "duration_seconds": 1.157,
       "path": "tests/test_task_evaluation_robot_placement_orientation.py",
       "test_count": 26
-    },
-    {
-      "duration_seconds": 0.356,
-      "path": "tests/test_task_evaluation_robot_placement_readiness_candidate.py",
-      "test_count": 6
     },
     {
       "duration_seconds": 0.114,
@@ -10623,11 +10438,6 @@
       "test_count": 4
     },
     {
-      "duration_seconds": 0.989,
-      "path": "tests/test_tier4_customer_outputs.py",
-      "test_count": 31
-    },
-    {
       "duration_seconds": 0.352,
       "path": "tests/test_torchvision_rendered_scene_analyzer.py",
       "test_count": 6
@@ -11091,16 +10901,6 @@
       "duration_seconds": 0.116,
       "path": "tests/test_warehouse_isaac_scenarios.py",
       "test_count": 2
-    },
-    {
-      "duration_seconds": 0.593,
-      "path": "tests/test_warm_render_broker.py",
-      "test_count": 4
-    },
-    {
-      "duration_seconds": 1.288,
-      "path": "tests/test_warm_render_server.py",
-      "test_count": 24
     },
     {
       "duration_seconds": 0.981,
@@ -11742,22 +11542,6 @@
       "nodeid": "tests/test_isaac_worker_remote_build_packet.py::test_isaac_worker_packet_binds_exact_context_and_clean_identity"
     },
     {
-      "duration_seconds": 29.642,
-      "nodeid": "tests/test_lane_writer_governance.py::test_reviewed_lane_writer_manifest_is_satisfied"
-    },
-    {
-      "duration_seconds": 14.274,
-      "nodeid": "tests/test_materializer_reachability.py::test_the_artifixer3d_input_chain_is_reachable"
-    },
-    {
-      "duration_seconds": 8.117,
-      "nodeid": "tests/test_materializer_reachability.py::test_the_population_is_discoverable"
-    },
-    {
-      "duration_seconds": 11.866,
-      "nodeid": "tests/test_materializer_reachability.py::test_unreachable_materializers_only_ever_decrease"
-    },
-    {
       "duration_seconds": 5.014,
       "nodeid": "tests/test_measurement_chrono_dem_vast_bundle.py::test_bundle_is_clean_commit_bound_deterministic_and_schema_checked"
     },
@@ -12138,10 +11922,6 @@
       "nodeid": "tests/test_release_quality_governance.py::test_project_cli_budget_keeps_one_canonical_wam_fixture_entrypoint"
     },
     {
-      "duration_seconds": 7.057,
-      "nodeid": "tests/test_release_quality_governance.py::test_repository_source_governance_policy_is_satisfied"
-    },
-    {
       "duration_seconds": 11.258,
       "nodeid": "tests/test_remote_cpu_transport.py::test_release_source_archive_contains_every_repo_root_read_of_the_compile"
     },
@@ -12482,6 +12262,6 @@
   "source_junit_sha256": "457d4512db4021477c9cdb91a801f5b639a4e48b43fe574ba3d527b60700251a",
   "source_repository_sha": "e9af5888afc5efa25dfcfc8742fcfed1e30e7ffd",
   "source_run_id": 38193701899,
-  "test_count": 34524,
-  "total_duration_seconds": 8653.659
+  "test_count": 34002,
+  "total_duration_seconds": 8569.322
 }

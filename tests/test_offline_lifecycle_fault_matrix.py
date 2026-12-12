@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from blueprint_pipeline import paid_lane_guard as guard
-from blueprint_pipeline import paid_provider_allocation_lifecycle as lifecycle
 from blueprint_pipeline import task_evaluation_scene_execution_authority as authority
 from blueprint_pipeline import task_evaluation_scene_intake as intake
 from blueprint_pipeline.provider_reliability_manifest import build_teardown_proof
@@ -40,40 +39,6 @@ def test_restart_cannot_rebind_known_instance(tmp_path):
     assert Path(record["path"]).read_bytes() == before
 
 
-@pytest.mark.parametrize("observation", [None, {}, {"http": 503},
-    {"status": "observed", "http": 200, "desiredStatus": "running"},
-    {"status": "absent", "http": 200}])
-def test_timeout_then_restart_teardown_retains_exact_obligation(tmp_path, observation):
-    record = guard.open_pending_teardown(provider="vast", lane="offline", run_id="one",
-        instance_id="owned", registry_dir=tmp_path)
-    other = guard.open_pending_teardown(provider="vast", lane="offline", run_id="other",
-        instance_id="other", registry_dir=tmp_path)
-    other_bytes = Path(other["path"]).read_bytes()
-    calls = []
-    class Provider:
-        name = "vast"
-        def terminate(self, instance):
-            calls.append(("terminate", instance))
-            raise TimeoutError("lost delete acknowledgement")
-        def inspect(self, instance):
-            calls.append(("inspect", instance))
-            if observation is None:
-                raise TimeoutError("inventory unavailable")
-            return observation
-    def settle():
-        return lifecycle.finalize_known_allocation(provider_obj=Provider(), instance_id="owned",
-            pending_path=record["path"], reason="offline-restart",
-            teardown_proof_builder=lifecycle.teardown_proof_from_attempt,
-            close_pending=guard.close_pending_teardown,
-            release_lane=lambda *_a, **_k: {"all_providers_terminal": True,
-                "results": [{"status": "released"}]})
-    assert settle()["terminal"] is False
-    assert json.loads(Path(record["path"]).read_text())["status"] == "open"
-    observation = {"http": 404}
-    assert settle()["terminal"] is True
-    assert json.loads(Path(record["path"]).read_text())["status"] == "closed"
-    assert calls == [("terminate", "owned"), ("inspect", "owned")] * 2
-    assert Path(other["path"]).read_bytes() == other_bytes
 
 
 @pytest.mark.parametrize("moment", [999, 1000, 1001])

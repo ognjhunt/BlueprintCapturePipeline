@@ -4,8 +4,6 @@ import json
 import math
 from pathlib import Path
 import stat
-import subprocess
-import sys
 
 import pytest
 
@@ -44,7 +42,6 @@ CONTENT_AGENTS_RUN_ID = (
     "20260817T113646Z-bfedb8c1"
 )
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
-CLI_SCRIPT = REPOSITORY_ROOT / "scripts/materialize_vast_official_same_goal_reconciliation.py"
 
 
 def test_policy_canary_terminal_evidence_binds_exact_vast_closeout(
@@ -1759,58 +1756,6 @@ def test_cli_accepts_production_paired_native_result_path(
     assert summary["entry_count"] == 1
     assert summary["official_total_usd"] == pytest.approx(0.086)
     assert summary["provider_mutation_performed"] is False
-
-
-def test_script_accepts_production_content_agents_result_path(
-    tmp_path: Path,
-) -> None:
-    fixture = _content_agents_fixture(tmp_path)
-    output = tmp_path / "content-agents-cli.json"
-    terminal_path = _spec(
-        fixture, CONTENT_AGENTS_INSTANCE, CONTENT_AGENTS_LABEL
-    )[2]
-
-    completed = subprocess.run(
-        [
-            sys.executable,
-            str(CLI_SCRIPT),
-            "--provider-billing-source-receipt",
-            str(fixture["receipt"]),
-            "--expected-instance",
-            f"{CONTENT_AGENTS_INSTANCE}={CONTENT_AGENTS_LABEL}={terminal_path}",
-            "--output",
-            str(output),
-        ],
-        cwd=REPOSITORY_ROOT,
-        check=False,
-        capture_output=True,
-        text=True,
-        env={"PYTHONPATH": str(REPOSITORY_ROOT / "src")},
-    )
-
-    assert completed.returncode == 0, completed.stderr
-    summary = json.loads(completed.stdout)
-    assert summary["status"] == "materialized"
-    assert summary["entry_count"] == 1
-    assert summary["official_total_usd"] == pytest.approx(0.329)
-    assert summary["provider_mutation_performed"] is False
-    assert validate_vast_official_same_goal_reconciliation(output)[
-        "receipt_digest"
-    ].startswith("sha256:")
-
-
-def test_script_entrypoint_is_reachable_without_provider_access() -> None:
-    completed = subprocess.run(
-        [sys.executable, str(CLI_SCRIPT), "--help"],
-        cwd=REPOSITORY_ROOT,
-        check=False,
-        capture_output=True,
-        text=True,
-        env={"PYTHONPATH": str(REPOSITORY_ROOT / "src")},
-    )
-    assert completed.returncode == 0, completed.stderr
-    assert "--provider-billing-source-receipt" in completed.stdout
-    assert "--expected-instance" in completed.stdout
 
 
 def test_accepts_an_attempt_scoped_arena_layout_whose_lane_blocked(

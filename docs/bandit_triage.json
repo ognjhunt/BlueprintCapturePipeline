@@ -25,42 +25,6 @@
       "test_id": "B310"
     },
     {
-      "disposition": "accepted_risk",
-      "expires_on": "2027-01-06",
-      "filename": "src/blueprint_pipeline/isaac_particlefield_render_job.py",
-      "fingerprint": "7ecf88c4f23245c5330d6267920df1a2b4c6e5724138e87d347129b440728ad2",
-      "line_number": 551,
-      "owner": "@ognjhunt",
-      "reason": "The URL or its content comes from a third-party provider's API response; host and size are not yet fully bounded, and the tightening is tracked. Owner re-review 2026-11-06. Owner re-accepted 2026-12-07 for 30 days at this unchanged code fingerprint (the owner's words: 'extend 30'). The hardening due in the 2026-11-06 window was not done and is still due before this window ends.",
-      "reviewed_on": "2026-12-07",
-      "severity": "MEDIUM",
-      "test_id": "B310"
-    },
-    {
-      "disposition": "accepted_risk",
-      "expires_on": "2027-01-06",
-      "filename": "src/blueprint_pipeline/isaac_particlefield_render_job.py",
-      "fingerprint": "5007bd849ab2b8bc956fdd616ff945803c65e582a78d974f713498d3ff6aa7a6",
-      "line_number": 621,
-      "owner": "@ognjhunt",
-      "reason": "The URL or its content comes from a third-party provider's API response; host and size are not yet fully bounded, and the tightening is tracked. Owner re-review 2026-11-06. Owner re-accepted 2026-12-07 for 30 days at this unchanged code fingerprint (the owner's words: 'extend 30'). The hardening due in the 2026-11-06 window was not done and is still due before this window ends.",
-      "reviewed_on": "2026-12-07",
-      "severity": "MEDIUM",
-      "test_id": "B310"
-    },
-    {
-      "disposition": "accepted_risk",
-      "expires_on": "2027-02-04",
-      "filename": "src/blueprint_pipeline/live_pipeline_setup.py",
-      "fingerprint": "889d55f0b016bc9a6d04f831c1bd96819f0ebb947e3a3fc14860a5702f44fde5",
-      "line_number": 454,
-      "owner": "@ognjhunt",
-      "reason": "The URL is a constant https host chosen in code; no customer data reaches it. Owner re-review 2026-11-06.",
-      "reviewed_on": "2026-11-06",
-      "severity": "MEDIUM",
-      "test_id": "B310"
-    },
-    {
       "disposition": "mitigated_by_control",
       "expires_on": "2027-02-04",
       "filename": "src/blueprint_pipeline/privacy_runner_service.py",

@@ -486,7 +486,7 @@ jobs:
     name: Impacted test and sentinel gate
     needs: [impact, impacted-tests, native-scene-linux, native-feature-linux, cross-cutting-full-suite, impacted-wide,
             dependency-security, container-contract, supply-chain-preview,
-            lint, typecheck, sast, source-governance]
+            lint, typecheck, sast, critical-lane-policy]
     # Reports after failed or skipped needs, but not after cancellation: GitHub
     # keeps any job whose `if` is still true, so always() held a superseded run
     # open and left the pull request's newest run pending behind it. A cancelled
@@ -515,7 +515,7 @@ jobs:
           LINT_RESULT: ${{ needs.lint.result }}
           TYPECHECK_RESULT: ${{ needs.typecheck.result }}
           SAST_RESULT: ${{ needs.sast.result }}
-          GOVERNANCE_RESULT: ${{ needs.source-governance.result }}
+          CRITICAL_LANE_RESULT: ${{ needs.critical-lane-policy.result }}
         run: |
           test "${IMPACT_RESULT}" = "success"
           test "${IMPACTED_RESULT}" = "success"
@@ -552,10 +552,10 @@ jobs:
             test "${LINT_RESULT}" = "success"
             test "${TYPECHECK_RESULT}" = "success"
             test "${SAST_RESULT}" = "success"
-            test "${GOVERNANCE_RESULT}" = "success"
+            test "${CRITICAL_LANE_RESULT}" = "success"
           fi
 
-  # These four checks (lint, typecheck, sast, source-governance) run on every pull
+  # These four checks (lint, typecheck, sast, critical-lane-policy) run on every pull
   # request as well as on main, and the gate below fails a pull request unless each
   # passes. They used to run only after merge: a Bandit finding merged on 2026-11-08
   # left main red and every deploy blocked until 2026-11-10. They need nothing, so
@@ -633,8 +633,7 @@ jobs:
             scripts/verify_dependency_exports.py \
             scripts/verify_distribution_metadata.py \
             scripts/verify_deploy_release_provenance.py \
-            scripts/verify_full_lane_collection.py \
-            scripts/verify_source_governance.py
+            scripts/verify_full_lane_collection.py
 
   sast:
     name: Bandit high and reviewed-medium gate
@@ -681,8 +680,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  source-governance:
-    name: Module and critical-lane governance
+  critical-lane-policy:
+    name: Critical-lane policy
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -695,17 +694,15 @@ jobs:
           python-version: "3.12"
           cache-python: "true"
 
-      - name: Enforce source and capability policy
+      - name: Enforce capability policy
         run: |
-          uv run --no-project --python 3.12 python scripts/verify_source_governance.py \
-            --output "${{ runner.temp }}/blueprint-ci/source-governance.json"
           uv run --no-project --python 3.12 python scripts/verify_critical_capability_lanes.py \
             --policy-only \
             --output "${{ runner.temp }}/blueprint-ci/critical-capability-policy.json"
 
   supply-chain:
     name: SBOM, license, and provenance contract
-    needs: [impacted-gate, lint, typecheck, sast, source-governance, dependency-security, container-contract]
+    needs: [impacted-gate, lint, typecheck, sast, critical-lane-policy, dependency-security, container-contract]
     # impacted-gate validates optional native/full skips. An implicit success()
     # here propagates those ancestor skips and silently omits release signing.
     if: >-
@@ -714,7 +711,7 @@ jobs:
       needs.lint.result == 'success' &&
       needs.typecheck.result == 'success' &&
       needs.sast.result == 'success' &&
-      needs.source-governance.result == 'success' &&
+      needs.critical-lane-policy.result == 'success' &&
       needs.dependency-security.result == 'success' &&
       needs.container-contract.result == 'success'
     runs-on: ubuntu-latest

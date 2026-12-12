@@ -3,45 +3,6 @@
 This repo can automate the deterministic Arena/package pipeline locally. Live
 external execution is a separate gate and must remain explicit.
 
-## Setup Audit
-
-Run:
-
-```bash
-blueprint-audit-live-pipeline-setup \
-  --capture-root /path/to/capture-root \
-  --package-dir /path/to/capture-root/pipeline/robot_eval_jobs/<job_id> \
-  --digitalocean-droplet-name paperclip-prod-01 \
-  --digitalocean-droplet-ip 206.81.11.69
-```
-
-The command writes:
-
-```text
-pipeline/live_pipeline_setup/live_pipeline_setup_manifest.json
-```
-
-It checks:
-
-- local env files, with secret values redacted from output
-- simulator, vision-labeling, and delivery command hooks
-- owner-supplied Arena result directories ready for ingest
-- OpenAI Agents SDK and Codex SDK module availability
-- WebApp upstream IDs required for production proof
-- Arena package proof-boundary audit status
-- optional DigitalOcean control-plane metadata
-
-`--arena-results-dir` or `BLUEPRINT_ARENA_RESULTS_DIR` is accepted as an
-owner-supplied result-ingest path. A directory with JSON result artifacts can
-make the Arena section `ready_for_result_ingest` without opening
-`BLUEPRINT_ALLOW_SIMULATOR_EXECUTION`. That does not prove simulator execution,
-robot policy execution, contact, safety, or generated-world rank fidelity; it only means the
-pipeline has result artifacts it can ingest and audit.
-The live closure audit also checks
-`simulation_automation/simulator_engine_plugin_registry.json`; every supported
-engine must be present with a ready adapter contract and managed execution
-support before the simulator-plugin gate can pass.
-
 ## Always-On Control Plane
 
 The droplet can run one safe control-plane pass on a timer:
@@ -211,16 +172,6 @@ Follow-up queues are also request-contract artifacts: processing them creates a
 new deterministic rerun job, but real-world validation still requires fresh
 owner-supplied actuals and closure evidence.
 
-`live_pipeline_setup` supports two upstream modes. In single-capture audit mode,
-provide `--capture-root` or `BLUEPRINT_PIPELINE_CAPTURE_ROOT`; queued WebApp
-requests count as upstream truth only when the request includes all four WebApp
-IDs and `site_package.capture_root` resolves to that configured capture root.
-In fleet mode, configure `--job-request-inbox` or
-`BLUEPRINT_ROBOT_EVAL_JOB_REQUEST_INBOX`; the setup audit reports
-`ready_for_per_request_capture_roots` when the inbox exists. That is intake
-readiness only: the control plane still resolves and validates
-`site_package.capture_root` per request, and requests for another capture are
-reported in `webapp_inbox_truth` rather than silently accepted.
 When a queued WebApp request carries the public library path
 `/synced-artifacts/sites/<slug>`, configure
 `ROBOT_EVAL_JOB_REQUEST_FORWARD_CAPTURE_ROOT_BY_SITE_JSON` to map that slug to
@@ -312,16 +263,8 @@ blueprint-live-pipeline-intake-service --host 127.0.0.1 --port 8765
 
 The intake token is intentionally not a default. It is the shared HMAC secret
 used to sign WebApp forwarding requests and Pipeline intake-audit probes, so it
-must live in local/deployment secrets instead of source control. Generate a
-local env file with matching WebApp and Pipeline variables:
-
-```bash
-python -m blueprint_pipeline.live_pipeline_forwarding_secret_setup \
-  --env-file "$HOME/.blueprint-secrets/live_pipeline_forwarding.env" \
-  --forward-url "https://paperclip.tryblueprint.io/api/live-pipeline/job-requests" \
-  --capture-root "$CAPTURE_ROOT" \
-  --site-slug "$WEBAPP_SITE_SLUG"
-```
+must live in local/deployment secrets instead of source control. Keep a
+local env file with matching WebApp and Pipeline variables.
 
 Source that file on the Pipeline intake host before starting the service, and
 pass the same file to the WebApp read-only preflight:

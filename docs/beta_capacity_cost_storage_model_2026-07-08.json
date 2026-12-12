@@ -142,7 +142,6 @@
     "gpu_warm_pool_policy": {
       "schema_version": "blueprint.gpu_warm_pool_policy.v1",
       "decision": "stay_scale_to_zero_at_beta_volume",
-      "analysis_doc": "docs/GPU_WARM_POOL_ECONOMICS_2026-07-20.md",
       "min_instances_default": 0,
       "planning_gpu_rate_usd_per_hour": 2.5,
       "idle_warm_instance_cost_usd_per_month": 1825,

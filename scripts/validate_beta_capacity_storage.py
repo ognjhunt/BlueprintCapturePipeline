@@ -300,7 +300,7 @@ def validate_files(repo_root: Path, capture_swift_policy: Path | None = None) ->
         raise AssertionError("runtime capacity must include the GPU warm-pool policy")
     if warm_pool.get("decision") != "stay_scale_to_zero_at_beta_volume":
         raise AssertionError(
-            "GPU warm-pool decision changed: re-run docs/GPU_WARM_POOL_ECONOMICS math with "
+            "GPU warm-pool decision changed: re-run the warm-pool cost math with "
             "measured gpu_model_load durations and update this validator in the same change"
         )
     if warm_pool.get("min_instances_default") != 0:

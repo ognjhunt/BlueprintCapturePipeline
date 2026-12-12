@@ -82,26 +82,11 @@
       ]
     },
     {
-      "path": "src/blueprint_pipeline/isaac_particlefield_render_job.py",
-      "classification": "legacy_orchestrator_no_grant_issuer",
-      "required_markers": [
-        "provider.launch("
-      ]
-    },
-    {
       "path": "src/blueprint_pipeline/lambda_provider_adapter.py",
       "classification": "grant_gated_legacy_adapter",
       "required_markers": [
         "require_paid_resource_admission_grant",
         "legacy_lambda_provider_mutation_cli_disabled"
-      ]
-    },
-    {
-      "path": "src/blueprint_pipeline/live_pipeline_setup.py",
-      "classification": "read_only_provider_inventory",
-      "required_markers": [
-        "_digitalocean_read",
-        "https://api.digitalocean.com/v2/droplets"
       ]
     },
     {
@@ -129,15 +114,6 @@
         "reserve_website_preparation_spend",
         "run_arena_native_control_vast",
         "rigid_robot_free_probe_lane_disabled"
-      ]
-    },
-    {
-      "path": "src/blueprint_pipeline/postshot_license_transport.py",
-      "classification": "metered_object_storage_data_plane",
-      "required_markers": [
-        "put_object",
-        "delete_object",
-        "single_use_delete_ack_required"
       ]
     },
     {

@@ -362,12 +362,20 @@ Both take effect on the host only after `upgrade-door` to a commit that has them
 
 Since 2026-11-18 the profile also admits `purge-experiment-folder`. The owner
 approved permanently deleting old experiment folders that nothing uses, to free
-disk for new jobs ("Yes, delete those 3"). Only two folders under
-`/var/lib/blueprint/pipeline-control-plane` can be named:
-`atlas-beta-dishwasher-20261021` and `flora-episode-benchmarks`. The third in the
-owner's list, `g1-841757-development`, is not admitted, because
-`config/native_g1_shared_inputs.v1.json` still points the G1 humanoid trial at
-it. The command is a plan unless `--apply` is given. The plan reports the
+disk for new jobs ("Yes, delete those 3"). Only these folders can be named, each
+under its own parent:
+
+- `/var/lib/blueprint/pipeline-control-plane`: `atlas-beta-dishwasher-20261021`,
+  `flora-episode-benchmarks`, `native-g1-site-registrations`, `native-g1-team-campaigns`;
+- `/var/lib/blueprint/task-evaluation-inputs`: `g1-841757-development`;
+- `/mnt/blueprint-work`: `g1-cuda-runtime-source-7c1f528-20260926`, `g1-841757-blueprint-runs`.
+
+The G1 folders were first kept because the G1 trial still used them; G1 left the
+service on 2026-12-09 and the owner approved emptying them on 2026-12-12 ("yes fine
+to delete the retained data", then "remove these as well").
+`native-g1-team-campaign-work` is not here: it is a bind mount from the work volume,
+and the purge refuses any folder another mount shows. An apply may write only inside the one named folder.
+The change to admit it reaches the host only after `upgrade-door`. The command is a plan unless `--apply` is given. The plan reports the
 folder's size and anything that would stop an apply. An apply runs the door's own
 `experiment_purge.py` as root with no network. It deletes the folder's contents
 without following symlinks, and only if:
@@ -398,7 +406,7 @@ The door change reaches the host only with a root upgrade.
 | `door-upgrade` | deploy | `commit` on `origin/main` | `door-upgrade.sh`: that commit's `install.sh --upgrade`, rolled back on a failed health check |
 | `retire-scene-workspace` | operate | `scene_id`, optional `bucket`, `apply` (default `false`) | `door-retire-scene-workspace.sh`: the active release's `website_scene_workspace_retention retire` for that scene; without `apply` it only plans. Outcome `planned`, `retained` (code = first reason), `retired` or `failed`; the module's full result is `results/<id>.retirement.json` |
 | `restore-scene-workspace` | operate | `scene_id`, required `bucket` | `door-restore-scene-workspace.sh`: replays the retired receipt to the canonical workspace path, checks every byte and moves the historical receipt aside. Outcome `restored` or `failed`; the module's full result is `results/<id>.restore.json` |
-| `purge-experiment-folder` | operate | `folder` (`atlas-beta-dishwasher-20261021` or `flora-episode-benchmarks`), `apply` (default `false`) | `door-purge-experiment-folder.sh`: the door's own `experiment_purge.py`, as root with no network, writing only inside that folder on apply. Outcome `planned`, `emptied`, `already_empty`, `absent`, `refused` (code = first stop) or `failed`; the full receipt is `results/<id>.purge-experiment-folder.json` |
+| `purge-experiment-folder` | operate | `folder` (one of the folders listed above), `apply` (default `false`) | `door-purge-experiment-folder.sh`: the door's own `experiment_purge.py`, as root with no network, writing only inside that folder on apply. Outcome `planned`, `emptied`, `already_empty`, `absent`, `refused` (code = first stop) or `failed`; the full receipt is `results/<id>.purge-experiment-folder.json` |
 | `provider-output-resume` | operate | `run` (a canary dispatch directory), `attempt` (1–999), `ingest` (default `false`) | `door-provider-output-resume.sh`: the active release's `provider_output_promotion resume --attempt-root <run>/allocator/attempts/attempt_NNN [--ingest]` for one streamed policy-canary attempt, run as `blueprint` with umask 0077 (the attempt tree is the service user's): promotion to B2, the gated cleanup, the staged-object absence proof and, with `ingest`, the needed members' ingestion, which short-circuits once materialized. It refuses, touching nothing, until the attempt's teardown manifest records `continuing_spend_from_this_run: false` (`provider_output_resume_attempt_not_torn_down`). Outcome `completed`, or `blocked` with the first blocker as its code; the module's summary is `results/<id>.provider-output-resume.json` |
 
 **`deploy` is root-equivalent.** Whoever holds it can get code that is on
