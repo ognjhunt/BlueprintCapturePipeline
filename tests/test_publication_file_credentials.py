@@ -6,7 +6,6 @@ import sys
 import pytest
 
 from blueprint_pipeline import capture_qa_webapp_sync as qa_sync
-from blueprint_pipeline import capture_reconstruction_status_sync as reconstruction_sync
 from blueprint_pipeline import site_task_testbed_webapp_sync as testbed_sync
 from blueprint_pipeline.decision_evidence_contracts import canonical_digest
 from blueprint_pipeline.site_task_testbed_compiler import compile_site_task_testbed
@@ -42,13 +41,6 @@ def _case(kind):
         return qa_sync, qa_sync.sync_capture_qa_to_webapp, {
             "capture_session_id": "capture-1", "report": report,
             "endpoint_url": "https://webapp.test/api/internal/pipeline/capture-qa"}, "qa_report_digest"
-    if kind == "reconstruction":
-        status = reconstruction_sync.build_terminal_status(
-            capture_id="capture-1", capture_digest="sha256:" + "b" * 64,
-            state="failed", blockers=["retained_scene_unavailable"],
-            completed_at="2026-10-28T16:00:00Z")
-        return reconstruction_sync, reconstruction_sync.sync_terminal_status_to_webapp, {
-            "status": status, "endpoint_url": "https://webapp.test/api/internal/captures"}, "status_digest"
     envelope = testbed_fixture._envelope()
     plan = testbed_fixture._plan(testbed_fixture._qa(envelope))
     approved = testbed_fixture._approved_task()
@@ -67,10 +59,6 @@ def _case(kind):
 
 
 def _receipt(kind, body):
-    if kind == "reconstruction":
-        return {"schema_version": reconstruction_sync.SYNC_RECEIPT_SCHEMA_VERSION,
-                **{key: body[key] for key in ("capture_id", "capture_digest", "status_digest")},
-                "written": True, "already_synced": False}
     fields = (("capture_session_id", "intake_id", "approved_task_digest", "testbed_id",
                "version", "testbed_digest", "artifact_reference", "proof_boundary")
               if kind == "testbed" else ("capture_session_id", "intake_id", "capture_authority_profile",
@@ -105,10 +93,10 @@ def _transport(monkeypatch, module, kind, *, mutate=None):
 
 
 def _assert_succeeded(kind, result):
-    assert result.get("written") is True if kind == "reconstruction" else result["status"] == "succeeded"
+    assert result["status"] == "succeeded"
 
 
-@pytest.mark.parametrize("kind", ["testbed", "qa", "reconstruction"])
+@pytest.mark.parametrize("kind", ["testbed", "qa"])
 @pytest.mark.parametrize("ambient", [False, True])
 def test_file_only_transport_uses_canonical_precedence(tmp_path, monkeypatch, kind, ambient):
     module, sync, arguments, _ = _case(kind)
@@ -128,7 +116,7 @@ def test_file_only_transport_uses_canonical_precedence(tmp_path, monkeypatch, ki
     assert "private-fixture-token" not in json.dumps(result)
 
 
-@pytest.mark.parametrize("kind", ["testbed", "qa", "reconstruction"])
+@pytest.mark.parametrize("kind", ["testbed", "qa"])
 @pytest.mark.parametrize("failure", ["unsafe", "missing", "empty", "oversized", "symlink", "non_utf8"])
 def test_bad_configured_file_never_falls_back_to_ambient(tmp_path, monkeypatch, kind, failure):
     module, sync, arguments, _ = _case(kind)
@@ -152,20 +140,15 @@ def test_bad_configured_file_never_falls_back_to_ambient(tmp_path, monkeypatch, 
     monkeypatch.setenv("PIPELINE_SYNC_TOKEN_FILE", str(selected))
     monkeypatch.setenv("PIPELINE_SYNC_TOKEN", "ambient-must-not-be-used")
     bodies, tokens = _transport(monkeypatch, module, kind)
-    if kind == "reconstruction":
-        with pytest.raises(reconstruction_sync.CaptureReconstructionStatusError) as exc:
-            sync(**arguments)
-        diagnostic = str(exc.value)
-    else:
-        result = sync(**arguments)
-        assert result["status"] == "failed" and result["attempts"] == 0
-        diagnostic = json.dumps(result)
+    result = sync(**arguments)
+    assert result["status"] == "failed" and result["attempts"] == 0
+    diagnostic = json.dumps(result)
     assert "pipeline_sync_token_" in diagnostic
     assert str(private) not in diagnostic and "private-fixture-token" not in diagnostic
     assert bodies == tokens == []
 
 
-@pytest.mark.parametrize("kind", ["testbed", "qa", "reconstruction"])
+@pytest.mark.parametrize("kind", ["testbed", "qa"])
 def test_explicit_override_and_recovered_file_reuse_identical_artifact(tmp_path, monkeypatch, kind):
     module, sync, arguments, _ = _case(kind)
     private = tmp_path / "sync-token"
@@ -212,7 +195,7 @@ def test_failed_file_only_testbed_publication_recovers_retained_request_without_
     assert json.dumps(offered["decision_evidence_request"], sort_keys=True) == retained_request
 
 
-@pytest.mark.parametrize("kind", ["testbed", "qa", "reconstruction"])
+@pytest.mark.parametrize("kind", ["testbed", "qa"])
 @pytest.mark.parametrize("mismatch", ["digest", "source"])
 def test_file_credentials_do_not_weaken_receipt_binding(tmp_path, monkeypatch, kind, mismatch):
     module, sync, arguments, digest_field = _case(kind)
@@ -221,11 +204,6 @@ def test_file_credentials_do_not_weaken_receipt_binding(tmp_path, monkeypatch, k
     private.chmod(0o600)
     monkeypatch.setenv("PIPELINE_SYNC_TOKEN_FILE", str(private))
     def change(receipt):
-        receipt[digest_field if mismatch == "digest" else (
-            "capture_id" if kind == "reconstruction" else "capture_session_id")] = "wrong"
+        receipt[digest_field if mismatch == "digest" else "capture_session_id"] = "wrong"
     _transport(monkeypatch, module, kind, mutate=change)
-    if kind == "reconstruction":
-        with pytest.raises(reconstruction_sync.CaptureReconstructionStatusError, match="response_binding_mismatch"):
-            sync(**arguments)
-    else:
-        assert sync(**arguments)["reason"] == "response_binding_mismatch"
+    assert sync(**arguments)["reason"] == "response_binding_mismatch"

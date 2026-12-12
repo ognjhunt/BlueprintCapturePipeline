@@ -1,6 +1,6 @@
 {
-  "default_seconds_per_test": 0.252024805,
-  "file_count": 2259,
+  "default_seconds_per_test": 0.252217122,
+  "file_count": 2253,
   "files": [
     {
       "duration_seconds": 0.05,
@@ -4293,11 +4293,6 @@
       "test_count": 21
     },
     {
-      "duration_seconds": 0.185,
-      "path": "tests/test_native_g1_pi_tokenizer_assets.py",
-      "test_count": 7
-    },
-    {
       "duration_seconds": 0.238,
       "path": "tests/test_native_g1_policy_runtime_build.py",
       "test_count": 9
@@ -4741,11 +4736,6 @@
       "duration_seconds": 2.629,
       "path": "tests/test_native_task_arena_controls_worker.py",
       "test_count": 81
-    },
-    {
-      "duration_seconds": 0.032,
-      "path": "tests/test_native_task_arena_destination_qualification_worker.py",
-      "test_count": 2
     },
     {
       "duration_seconds": 0.039,
@@ -9373,11 +9363,6 @@
       "test_count": 4
     },
     {
-      "duration_seconds": 0.899,
-      "path": "tests/test_task_evaluation_delivery_readback.py",
-      "test_count": 8
-    },
-    {
       "duration_seconds": 0.091,
       "path": "tests/test_task_evaluation_development_fixture_floor.py",
       "test_count": 2
@@ -9551,11 +9536,6 @@
       "duration_seconds": 0.826,
       "path": "tests/test_task_evaluation_native_construction_feedback_controller.py",
       "test_count": 19
-    },
-    {
-      "duration_seconds": 0.961,
-      "path": "tests/test_task_evaluation_native_construction_optuna_ledger.py",
-      "test_count": 12
     },
     {
       "duration_seconds": 0.16,
@@ -9743,11 +9723,6 @@
       "test_count": 40
     },
     {
-      "duration_seconds": 0.049,
-      "path": "tests/test_task_evaluation_remote_isaaclab_control_sweep.py",
-      "test_count": 1
-    },
-    {
       "duration_seconds": 6.355,
       "path": "tests/test_task_evaluation_result_artifact_store.py",
       "test_count": 43
@@ -9831,11 +9806,6 @@
       "duration_seconds": 1.157,
       "path": "tests/test_task_evaluation_robot_placement_orientation.py",
       "test_count": 26
-    },
-    {
-      "duration_seconds": 0.356,
-      "path": "tests/test_task_evaluation_robot_placement_readiness_candidate.py",
-      "test_count": 6
     },
     {
       "duration_seconds": 0.114,
@@ -12397,6 +12367,6 @@
   "source_junit_sha256": "457d4512db4021477c9cdb91a801f5b639a4e48b43fe574ba3d527b60700251a",
   "source_repository_sha": "e9af5888afc5efa25dfcfc8742fcfed1e30e7ffd",
   "source_run_id": 38193701899,
-  "test_count": 34307,
-  "total_duration_seconds": 8646.215
+  "test_count": 34271,
+  "total_duration_seconds": 8643.733
 }

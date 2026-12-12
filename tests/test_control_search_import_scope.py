@@ -33,7 +33,6 @@ CONTROL_SEARCH_MODULES = frozenset({
     "native_task_arena_construction_bundle",
     "native_task_arena_controls_worker",
     "native_task_arena_construction_worker",
-    "native_task_arena_destination_qualification_worker",
     "task_evaluation_robot_placement_agent_cli",
     "task_evaluation_robot_placement_warm_executor",
     "task_evaluation_configured_controls_autostart",
