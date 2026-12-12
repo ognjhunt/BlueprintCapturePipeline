@@ -29,7 +29,6 @@
   },
   "verification": {
     "operator_evidence_validator": "src/blueprint_pipeline/alpha_readiness.py",
-    "paid_gate_manual_check": "scripts/run_paid_marketplace_launch_gate.py",
     "launch_readiness_artifact_id": "beta_data_residency_transfer_policy_json",
     "operator_launch_evidence_template": "docs/operator_launch_evidence.template.json"
   },
