@@ -1,6 +1,6 @@
 {
   "default_seconds_per_test": 0.25260332,
-  "file_count": 2238,
+  "file_count": 2236,
   "files": [
     {
       "duration_seconds": 0.05,
@@ -3303,11 +3303,6 @@
       "test_count": 1
     },
     {
-      "duration_seconds": 0.408,
-      "path": "tests/test_isaac_nurec_export.py",
-      "test_count": 7
-    },
-    {
       "duration_seconds": 1.021,
       "path": "tests/test_isaac_persistent_task_executor.py",
       "test_count": 49
@@ -3331,11 +3326,6 @@
       "duration_seconds": 0.359,
       "path": "tests/test_isaac_runtime_task_backend_live_state.py",
       "test_count": 18
-    },
-    {
-      "duration_seconds": 0.514,
-      "path": "tests/test_isaac_splat_nurec_render_runner.py",
-      "test_count": 28
     },
     {
       "duration_seconds": 0.644,
@@ -12272,6 +12262,6 @@
   "source_junit_sha256": "457d4512db4021477c9cdb91a801f5b639a4e48b43fe574ba3d527b60700251a",
   "source_repository_sha": "e9af5888afc5efa25dfcfc8742fcfed1e30e7ffd",
   "source_run_id": 38193701899,
-  "test_count": 34037,
-  "total_duration_seconds": 8570.244
+  "test_count": 34002,
+  "total_duration_seconds": 8569.322
 }
