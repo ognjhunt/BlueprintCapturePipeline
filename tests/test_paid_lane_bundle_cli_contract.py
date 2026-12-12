@@ -169,7 +169,10 @@ def test_a_bundle_module_has_an_entrypoint_or_is_a_named_gap(path: Path) -> None
 
 
 #: Authority materializers with no command line. Named, not skipped.
-AUTHORITY_MODULES_WITHOUT_AN_ENTRYPOINT: set[str] = set()
+AUTHORITY_MODULES_WITHOUT_AN_ENTRYPOINT: set[str] = {
+    # Minted in process by the SAM 3.1 preparation stage; the hand-run issuer was removed.
+    "sam31_paid_attempt_authority.py",
+}
 
 
 def _authority_materializers() -> list[tuple[Path, str]]:
