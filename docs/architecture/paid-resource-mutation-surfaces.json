@@ -117,15 +117,6 @@
       ]
     },
     {
-      "path": "src/blueprint_pipeline/postshot_license_transport.py",
-      "classification": "metered_object_storage_data_plane",
-      "required_markers": [
-        "put_object",
-        "delete_object",
-        "single_use_delete_ack_required"
-      ]
-    },
-    {
       "path": "src/blueprint_pipeline/remote_cpu_job_allocator.py",
       "classification": "canonical_adapter",
       "required_markers": [

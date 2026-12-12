@@ -1,6 +1,6 @@
 {
-  "default_seconds_per_test": 0.251587677,
-  "file_count": 2265,
+  "default_seconds_per_test": 0.252024805,
+  "file_count": 2259,
   "files": [
     {
       "duration_seconds": 0.05,
@@ -5098,11 +5098,6 @@
       "test_count": 5
     },
     {
-      "duration_seconds": 0.093,
-      "path": "tests/test_offline_composed_recovery.py",
-      "test_count": 1
-    },
-    {
       "duration_seconds": 0.772,
       "path": "tests/test_offline_dispatch_faults.py",
       "test_count": 6
@@ -6233,11 +6228,6 @@
       "test_count": 50
     },
     {
-      "duration_seconds": 0.07,
-      "path": "tests/test_postshot_license_transport.py",
-      "test_count": 2
-    },
-    {
       "duration_seconds": 0.021,
       "path": "tests/test_postshot_windows_worker.py",
       "test_count": 1
@@ -6420,11 +6410,6 @@
     {
       "duration_seconds": 0.367,
       "path": "tests/test_project_spend_reconciliation.py",
-      "test_count": 10
-    },
-    {
-      "duration_seconds": 0.191,
-      "path": "tests/test_proof_contracts.py",
       "test_count": 10
     },
     {
@@ -9163,11 +9148,6 @@
       "test_count": 5
     },
     {
-      "duration_seconds": 0.733,
-      "path": "tests/test_startup_spend_reconciliation.py",
-      "test_count": 20
-    },
-    {
       "duration_seconds": 1.553,
       "path": "tests/test_stopped_pretraining_retention.py",
       "test_count": 10
@@ -9801,11 +9781,6 @@
       "duration_seconds": 0.117,
       "path": "tests/test_task_evaluation_retained_placement_review.py",
       "test_count": 2
-    },
-    {
-      "duration_seconds": 0.287,
-      "path": "tests/test_task_evaluation_revoked_bundle_retention.py",
-      "test_count": 5
     },
     {
       "duration_seconds": 0.317,
@@ -10576,11 +10551,6 @@
       "duration_seconds": 0.164,
       "path": "tests/test_third_scene_execution_authority_manifest.py",
       "test_count": 4
-    },
-    {
-      "duration_seconds": 0.989,
-      "path": "tests/test_tier4_customer_outputs.py",
-      "test_count": 31
     },
     {
       "duration_seconds": 0.352,
@@ -12427,6 +12397,6 @@
   "source_junit_sha256": "457d4512db4021477c9cdb91a801f5b639a4e48b43fe574ba3d527b60700251a",
   "source_repository_sha": "e9af5888afc5efa25dfcfc8742fcfed1e30e7ffd",
   "source_run_id": 38193701899,
-  "test_count": 34376,
-  "total_duration_seconds": 8648.578
+  "test_count": 34307,
+  "total_duration_seconds": 8646.215
 }

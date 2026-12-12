@@ -31,7 +31,6 @@ The description is the first line of each module's own docstring.
 | `nvidia_siggraph_completion` | Requirement-to-evidence matrix for the SIGGRAPH 2026 implementation memo | `python -m blueprint_pipeline.nvidia_siggraph_completion` | no |
 | `omniverse_library_preflight` | Fail-closed ovrtx and ovphysx external-worker preflight contracts | `python -m blueprint_pipeline.omniverse_library_preflight` | no |
 | `openai_prompt_cache_canary` | Bounded five-call GPT-6.1 Sol explicit prompt-cache mechanics canary | `python -m blueprint_pipeline.openai_prompt_cache_canary` | yes |
-| `postshot_license_transport` | Single-use, delete-acknowledged transport for Postshot licence material | no command line of its own | no |
 | `run_summary_aggregation` | Aggregate per-capture pipeline run summaries without upgrading evidence claims | `python -m blueprint_pipeline.run_summary_aggregation` | no |
 | `seal_blast_radius` | Answer "what breaks if I amend this seal?" before anyone amends it | `python -m blueprint_pipeline.seal_blast_radius` | no |
 | `vast_authorized_probe_runner` | Coordinate the next authorized Vast Blueprint bundle probe | `python -m blueprint_pipeline.vast_authorized_probe_runner` | no |
