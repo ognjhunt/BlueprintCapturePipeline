@@ -55,7 +55,7 @@ CANDIDATE_DIGESTS = {
 }
 SOURCE_FIELDS = ("scene_intent_id", "scene_intent_digest", "capture_id", "task_id",
                  "task_context_digest", "scene_revision_digest")
-#: A navigation cell moves the robot's start, never an object (docs/G1_NAVIGATION_FROM_COMPILED_SPEC.md, part C).
+#: A navigation cell moves the robot's start, never an object.
 START_OFFSET_FAMILY = "robot_start_offset"
 #: The navigation cells' start offsets, agreed with the G1 session: the root moved in the robot's own start
 #: frame (x forward, y to its left), its yaw, joints, the task and the scene unchanged. Rows: offset id,

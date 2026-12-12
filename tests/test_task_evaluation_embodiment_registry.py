@@ -26,7 +26,7 @@ def test_flipping_a_robot_to_runnable_without_integration_is_caught(monkeypatch)
     assert registry.embodiment_registry_violations() == ["runnable_embodiment_incomplete:universal_robots_ur5e"]
 
 
-# --- G1 navigation (docs/G1_NAVIGATION_FROM_COMPILED_SPEC.md): the general development-run allowance ---
+# --- G1 navigation: the general development-run allowance ---
 
 NAVIGATION = "goal_region_navigation"
 NAVIGATION_CHECKPOINTS = ("humanoidarena_dp_g1_dex3_sonic_vision_navi",

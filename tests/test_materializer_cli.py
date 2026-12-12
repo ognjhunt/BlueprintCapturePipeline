@@ -1,8 +1,7 @@
 """The flag-table skeleton two entry-point scripts now share.
 
 These pin behaviour that was moved, not invented: it used to live inline in
-`scripts/prepare_artifixer3d_inputs.py`, where nothing exercised it directly --
-the contract test there reads the table and never calls it. Now that a second
+an entry-point script, where nothing exercised it directly. Now that more than one
 script depends on the same code, an edit to it can break both at once, so the
 subtle parts get held down here.
 

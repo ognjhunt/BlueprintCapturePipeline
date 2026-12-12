@@ -5,8 +5,7 @@ the fix for each is the same shape: a table
 mapping the materializer's keyword-only parameters to flags, so the table *is*
 the call and a keyword with no flag fails a test instead of failing an operator.
 
-The first such table was written inline in `scripts/prepare_artifixer3d_inputs`.
-Copying it per lane would reproduce the defect
+Copying the table per lane would reproduce the defect
 `tests/test_live_profile_builder_contract.py` exists to prevent -- a control
 surface with one definition per caller drifts, and the drift is only found when
 somebody runs the lane. So the skeleton lives here and the scripts declare only

@@ -71,8 +71,7 @@ logger = logging.getLogger(__name__)
 # cache below keeps loaded runtimes for the life of the instance
 # (max_instance_request_concurrency = 1, so no cross-request contention), and
 # every load emits a `gpu_model_load` event with its measured duration so the
-# warm-pool economics doc (docs/GPU_WARM_POOL_ECONOMICS_2026-07-20.md) can be
-# checked against real numbers instead of the modeled 3-minute assumption.
+# load time can be checked against real numbers.
 # The cache is deliberately backend-agnostic (keyed by runner kind + weights
 # identity): no model-specific behavior leaks out of the loader callables.
 _MODEL_RUNTIME_CACHE: Dict[tuple[str, str], Any] = {}

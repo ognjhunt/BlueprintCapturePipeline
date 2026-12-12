@@ -679,8 +679,7 @@ def test_terraform_gpu_warm_pool_defaults_stay_scale_to_zero():
     # SCALE2-06: warm pools are a deliberate owner decision, not a default.
     # One warm GPU instance is ~$1,825/month at the $2.5/GPU-hr planning rate
     # (73% of the $2,500 spend-review threshold); current volume is >10x
-    # below the ~20 invocations/hour breakeven. See
-    # docs/GPU_WARM_POOL_ECONOMICS_2026-07-20.md.
+    # below the ~20 invocations/hour breakeven.
     text = TERRAFORM_MAIN.read_text(encoding="utf-8")
 
     for variable in (

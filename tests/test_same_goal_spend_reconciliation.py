@@ -2,10 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from pathlib import Path
-import subprocess
-import sys
 
 import pytest
 
@@ -1079,43 +1076,6 @@ def test_live_profile_expands_legacy_issuer_nested_receipts(tmp_path: Path) -> N
         reconciliation.resolve(),
         terminal.resolve(),
     }
-
-
-def test_cli_derives_cost_and_digests_without_handwritten_ledger(tmp_path: Path) -> None:
-    fixture = _fixture(tmp_path / "fixture")
-    output = tmp_path / "ledger.json"
-    command = [
-        sys.executable,
-        "scripts/materialize_same_goal_spend_reconciliation.py",
-        "--lane",
-        "retained_scene_render",
-        "--terminal-result",
-        str(fixture["result"]),
-        "--teardown-manifest",
-        str(fixture["teardown"]),
-        "--provider-zero",
-        str(fixture["zero"]),
-        "--official-billing-response",
-        str(fixture["billing"]),
-        "--provider-billing-source-receipt",
-        str(fixture["billing_source"]),
-        "--output",
-        str(output),
-    ]
-    environment = dict(os.environ)
-    environment["PYTHONPATH"] = str(Path.cwd() / "src")
-    completed = subprocess.run(
-        command,
-        check=False,
-        capture_output=True,
-        text=True,
-        env=environment,
-    )
-    assert completed.returncode == 0, completed.stderr + completed.stdout
-    summary = json.loads(completed.stdout)
-    assert summary["status"] == "materialized"
-    assert summary["total_cost_usd"] == 0.025
-    assert output.is_file()
 
 
 @pytest.mark.parametrize(

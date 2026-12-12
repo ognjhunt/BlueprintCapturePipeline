@@ -34,24 +34,6 @@ avoid `__pycache__` churn.
 missing ML stack, ffmpeg, CUDA, Android SDK, model packages, or provider keys as
 blockers when the requested proof depends on them.
 
-## Paid Marketplace Gate
-
-| Command | Use | Risk |
-| --- | --- | --- |
-| `PYTHONDONTWRITEBYTECODE=1 python3 scripts/run_paid_marketplace_launch_gate.py` | Cross-repo automated paid beta gate | Writes `output/paid_marketplace_launch_gate.md` and `.json` |
-
-This gate is contract-first. It separates automated proof from operator,
-toolchain, manual, and live evidence. It does not prove live Stripe payments,
-live capturer payouts, real-device capture flows, or authenticated buyer access.
-
-After running it, check:
-
-```bash
-git status --short --branch
-git diff --stat
-git diff -- output/paid_marketplace_launch_gate.md output/paid_marketplace_launch_gate.json
-```
-
 ## External Alpha Gate And Cross-Repo Side Effects
 
 | Command | Use | Risk |
