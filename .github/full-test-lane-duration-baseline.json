@@ -1,6 +1,6 @@
 {
   "default_seconds_per_test": 0.250656326,
-  "file_count": 2276,
+  "file_count": 2266,
   "files": [
     {
       "duration_seconds": 0.05,
@@ -1658,11 +1658,6 @@
       "test_count": 146
     },
     {
-      "duration_seconds": 0.012,
-      "path": "tests/test_control_plane_hardlink_dedup.py",
-      "test_count": 1
-    },
-    {
       "duration_seconds": 0.044,
       "path": "tests/test_control_plane_hardlink_reclaim.py",
       "test_count": 4
@@ -3273,11 +3268,6 @@
       "test_count": 17
     },
     {
-      "duration_seconds": 0.117,
-      "path": "tests/test_install_paid_lane_evidence_for_consumer.py",
-      "test_count": 6
-    },
-    {
       "duration_seconds": 0.272,
       "path": "tests/test_interiorgs_preselection_review_pack.py",
       "test_count": 5
@@ -3536,11 +3526,6 @@
       "duration_seconds": 0.245,
       "path": "tests/test_lane_terminal_contract_rehearsal.py",
       "test_count": 8
-    },
-    {
-      "duration_seconds": 30.76,
-      "path": "tests/test_lane_writer_governance.py",
-      "test_count": 48
     },
     {
       "duration_seconds": 0.358,
@@ -3806,11 +3791,6 @@
       "duration_seconds": 0.263,
       "path": "tests/test_materializer_cli.py",
       "test_count": 17
-    },
-    {
-      "duration_seconds": 34.626,
-      "path": "tests/test_materializer_reachability.py",
-      "test_count": 21
     },
     {
       "duration_seconds": 0.402,
@@ -5588,11 +5568,6 @@
       "test_count": 9
     },
     {
-      "duration_seconds": 0.247,
-      "path": "tests/test_paid_issuer_same_goal_reconciliation.py",
-      "test_count": 9
-    },
-    {
       "duration_seconds": 17.161,
       "path": "tests/test_paid_lane_bundle_cli_contract.py",
       "test_count": 92
@@ -5616,11 +5591,6 @@
       "duration_seconds": 0.561,
       "path": "tests/test_paid_launch_concurrency.py",
       "test_count": 19
-    },
-    {
-      "duration_seconds": 0.754,
-      "path": "tests/test_paid_marketplace_launch_gate.py",
-      "test_count": 24
     },
     {
       "duration_seconds": 1.421,
@@ -6301,11 +6271,6 @@
       "duration_seconds": 2.158,
       "path": "tests/test_prepare_paid_lane_launch.py",
       "test_count": 54
-    },
-    {
-      "duration_seconds": 4.483,
-      "path": "tests/test_prepare_retained_scene_inputs.py",
-      "test_count": 25
     },
     {
       "duration_seconds": 0.107,
@@ -8008,11 +7973,6 @@
       "test_count": 18
     },
     {
-      "duration_seconds": 0.519,
-      "path": "tests/test_sam31_source_tracks_authority_issuer.py",
-      "test_count": 20
-    },
-    {
       "duration_seconds": 1.435,
       "path": "tests/test_sam31_sparse_review_frame_inventory.py",
       "test_count": 7
@@ -8823,11 +8783,6 @@
       "test_count": 5
     },
     {
-      "duration_seconds": 0.615,
-      "path": "tests/test_semantic_teacher_image_edit_lane_cli.py",
-      "test_count": 19
-    },
-    {
       "duration_seconds": 0.26,
       "path": "tests/test_semantic_teacher_image_edit_live_profile.py",
       "test_count": 3
@@ -9246,11 +9201,6 @@
       "duration_seconds": 0.407,
       "path": "tests/test_submit_policy_canary_graded_report_via_webapp.py",
       "test_count": 3
-    },
-    {
-      "duration_seconds": 0.205,
-      "path": "tests/test_submit_task_evaluation_launch.py",
-      "test_count": 5
     },
     {
       "duration_seconds": 1.049,
@@ -11742,22 +11692,6 @@
       "nodeid": "tests/test_isaac_worker_remote_build_packet.py::test_isaac_worker_packet_binds_exact_context_and_clean_identity"
     },
     {
-      "duration_seconds": 29.642,
-      "nodeid": "tests/test_lane_writer_governance.py::test_reviewed_lane_writer_manifest_is_satisfied"
-    },
-    {
-      "duration_seconds": 14.274,
-      "nodeid": "tests/test_materializer_reachability.py::test_the_artifixer3d_input_chain_is_reachable"
-    },
-    {
-      "duration_seconds": 8.117,
-      "nodeid": "tests/test_materializer_reachability.py::test_the_population_is_discoverable"
-    },
-    {
-      "duration_seconds": 11.866,
-      "nodeid": "tests/test_materializer_reachability.py::test_unreachable_materializers_only_ever_decrease"
-    },
-    {
       "duration_seconds": 5.014,
       "nodeid": "tests/test_measurement_chrono_dem_vast_bundle.py::test_bundle_is_clean_commit_bound_deterministic_and_schema_checked"
     },
@@ -12482,6 +12416,6 @@
   "source_junit_sha256": "457d4512db4021477c9cdb91a801f5b639a4e48b43fe574ba3d527b60700251a",
   "source_repository_sha": "e9af5888afc5efa25dfcfc8742fcfed1e30e7ffd",
   "source_run_id": 38193701899,
-  "test_count": 34524,
-  "total_duration_seconds": 8653.659
+  "test_count": 34346,
+  "total_duration_seconds": 8581.321
 }
