@@ -178,23 +178,6 @@ def test_media_seal_retains_lossless_inputs_terminal_manifest_and_review_video(
     assert visual["video"]["decoded_frame_count"] == 3
     assert visual["video"]["decode_round_trip_passed"] is True
     assert visual["video"]["ffprobe_passed"] is True
-    episode = {
-        "episode_id": episode_id,
-        "status": "completed",
-        "policy_query_count": 2,
-        "visual_evidence": visual,
-        "artifacts": artifacts,
-        "evaluator": {
-            "owner": "environment_not_policy",
-            "grader_type": "deterministic_simulator_state",
-            "success_source": "frozen_object_state_predicates",
-            "policy_self_report_used": False,
-        },
-        "success_evidence": {
-            "grader_type": "deterministic_simulator_state",
-            "policy_self_report_used": False,
-        },
-    }
     with pytest.raises(FileExistsError, match="overwrite_forbidden"):
         persist_observation_frame(
             np.full((32, 64, 3), 17, dtype=np.uint8),
