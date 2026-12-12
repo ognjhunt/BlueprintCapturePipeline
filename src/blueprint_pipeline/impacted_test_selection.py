@@ -64,7 +64,6 @@ SENTINEL_TESTS = (
     "tests/test_paid_resource_allocator_verifier.py::test_unmanifested_script_mutator_is_rejected",
     # Whole-repository release checks that ci.yml otherwise runs only on push to main.
     "tests/test_paid_resource_allocator_verifier.py::test_repository_satisfies_paid_resource_allocator_verification",
-    "tests/test_release_quality_governance.py::test_repository_source_governance_policy_is_satisfied",
     # Import closures: a leak from a CPU-only lane into the GPU/provider hot lane can come
     # from any module in the closure, so a reverse-import mapping rarely selects these.
     # About 25 s; without them a leak first fails the nightly full lane.

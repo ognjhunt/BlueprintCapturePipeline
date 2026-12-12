@@ -384,7 +384,7 @@ def test_expired_or_nonfinite_budget_refuses_before_source_acquisition(sources, 
 def test_ci_attests_source_after_unchanged_security_and_license_gates():
     workflow = yaml.safe_load((Path(__file__).parents[1] / ".github/workflows/ci.yml").read_text())
     job = workflow["jobs"]["supply-chain"]
-    assert {"impacted-gate", "lint", "typecheck", "sast", "source-governance", "dependency-security", "container-contract"} <= set(job["needs"])
+    assert {"impacted-gate", "lint", "typecheck", "sast", "critical-lane-policy", "dependency-security", "container-contract"} <= set(job["needs"])
     assert job["permissions"] == {"contents": "read", "id-token": "write", "attestations": "write", "artifact-metadata": "write"}
     steps = job["steps"]
     source_attest = next(step for step in steps if step.get("id") == "attest-source")

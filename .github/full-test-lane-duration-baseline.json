@@ -11932,10 +11932,6 @@
       "nodeid": "tests/test_release_quality_governance.py::test_project_cli_budget_keeps_one_canonical_wam_fixture_entrypoint"
     },
     {
-      "duration_seconds": 7.057,
-      "nodeid": "tests/test_release_quality_governance.py::test_repository_source_governance_policy_is_satisfied"
-    },
-    {
       "duration_seconds": 11.258,
       "nodeid": "tests/test_remote_cpu_transport.py::test_release_source_archive_contains_every_repo_root_read_of_the_compile"
     },

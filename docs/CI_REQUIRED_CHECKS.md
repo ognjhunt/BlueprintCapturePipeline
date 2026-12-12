@@ -27,9 +27,8 @@ of `supply-chain`, and this gate fails unless they pass. On main they stay
 and undeployable. The pull request's copy of those steps has no permission to sign.
 
 The sentinels include the whole-repository paid-resource allocator
-verification and the module line-budget governance policy. A failure of either
-on `main` blocks the signed deploy artifact after merge, so the required PR gate
-checks them first.
+verification. A failure of it on `main` blocks the signed deploy artifact after
+merge, so the required PR gate checks it first.
 
 `python -m blueprint_pipeline.impacted_test_selection` is the shared selector
 and runner. Its local build-loop default is a hard 120-second wall-time limit.
@@ -137,7 +136,7 @@ Test Lane:
   deploy;
 - that attestation is made only by the `SBOM, license, and provenance contract`
   job of `.github/workflows/ci.yml`, which runs only on a push and only after
-  the impacted gate, lint, typecheck, SAST, source governance, dependency
+  the impacted gate, lint, typecheck, SAST, critical-lane policy, dependency
   security and container contract jobs all succeeded
   (`.github/workflows/ci.yml:738-751`, attest step `:818-830`). It is the job
   `deploy --latest-attested` looks for (`scripts/operator_door.py:85`,
@@ -240,7 +239,7 @@ only.
 
 ## Checks before merge, pinned sets, and CI's user (2026-11-11)
 
-Four checks, `lint`, `typecheck`, `sast` and `source-governance`, run on every
+Four checks, `lint`, `typecheck`, `sast` and `critical-lane-policy`, run on every
 pull request as on `main`, and `Impacted test and sentinel gate` fails a pull
 request unless each passes. Until 2026-11-11 they ran only after
 merge: a Bandit finding merged on 2026-11-08 left `main` red and blocked every
@@ -248,7 +247,7 @@ deploy until 2026-11-10. They need no other job, so they start with the impact
 plan and never wait for the test lanes. Each runs whole, as on `main`: none of
 them is the slow part of a run, and the Bandit policy gate needs the whole scan
 (a partial report reads every triaged finding outside it as orphaned). On `main`
-the gate does not check them; `lint`, `typecheck`, `sast` and `source-governance`
+the gate does not check them; `lint`, `typecheck`, `sast` and `critical-lane-policy`
 stay `supply-chain`'s prerequisites there, as before.
 
 A test that asserts a complete set runs, by test node, in the bounded lane
