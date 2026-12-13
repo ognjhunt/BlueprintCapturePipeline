@@ -404,6 +404,21 @@ Intended design: every upload is written to one record before it is sent, and st
   - Every email went only to the internal test inbox. The provider accepted each; inbox placement is for the inbox's owner to see.
 - **Not done here:** no simulation was asked for, so the paid simulation path did not run.
 
+## Deploy on 2026-12-05 (15:00 UTC window, D-08), withdrawal deletion can finish
+
+- **Why:** one withdrawn site's deletion ran on 2026-11-28 and deleted every covered copy, but its receipt stayed `incomplete` and its hourly plan `unresolved`. A privacy fix, deployed in the normal window on the owner's word (2026-12-04: a fix with tests, and #3774 in a normal daily window).
+- **Before, 15:02Z (door status):** active release `9ca8127`, door queue empty, no activation hold, none of the paid-launch locks held, no failed units; withdrawal deletion: 1 unresolved (`website_withdrawal_deletion_unresolved`).
+- **Which commit:** main's head `763a404`. The owner merged [#3774](https://github.com/ognjhunt/BlueprintCapturePipeline/pull/3774) and [#3787](https://github.com/ognjhunt/BlueprintCapturePipeline/pull/3787) on 2026-12-05 at 00:47Z; main's CI finished green on `763a404`, the supply-chain contract included.
+- **15:03:02Z, `763a404`:** request `20261205T150302Z-deploy-0e0c3247`; receipt `iteration_763a404e7258_door.json`, deployed, finished 15:14:08Z. No activation hold was live.
+- **After, 15:14Z:** active release `763a404`, no failed units, no paid-launch lock held.
+- **What the release carries since `9ca8127`:**
+  - #3787: what kept the receipt open, none of it a copy of the site. Two offloaded launch runs name another site in their retained launch receipt (`scene_identity`), a form the plan did not read. Scene preparation staging keeps its records under their digests with no suffix, so the ownership index read nothing in 139 entries. One root never finished indexing for a dangling top-level link. The plan now reads that form; the index reads those records, lists a dangling link without blocking, and rules out an entry naming no site only when its directories, its files and its name's stamp are all more than 6 hours older than the site's earliest record. A site's own staging entry is now found and deleted.
+  - #3774: a new offload pointer is readable to the service group, and the clean-up unit repairs older ones.
+  - #3785, #3786: docs only.
+- **Deletes by itself after this release:** the hourly withdrawal pass, under the standing approval, as before. New: an indexed-root entry whose records name only the withdrawn site. For the one waiting withdrawal none is expected.
+- **Spends by itself after this release:** nothing new.
+- **Next:** the run-scan cache and the ownership index both read again after the reader change, so the site is `scanning` for a few hourly passes before its next plan and receipt.
+
 ## Deploy on 2026-12-02 at 19:35Z (outside the D-08 window, money fix), the spend guard
 
 - **Why outside the window:** a money fix (D-08 exception), on the owner's word ("open the pipeline PR and deploy it"). The GPU spend guard had exited 2 on every run since 2026-11-13 because the retired RunPod key's inventory query fails, so `blueprint-gpu-spend-guard.service` stayed a failed unit and a new failure of a live provider (a Vast query, a failed reap, the fleet cap) could not page.
