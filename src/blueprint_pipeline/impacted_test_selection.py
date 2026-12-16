@@ -75,19 +75,14 @@ CROSS_CUTTING_FILES = {
     "pyproject.toml",
     "uv.lock",
     "requirements.txt",
-    "requirements-geometry.txt",
     "tests/conftest.py",
     "src/blueprint_pipeline/__init__.py",
-    "Dockerfile",
-    "docker-compose.yml",
 }
 
-# What dependency-security, container-contract and the SBOM and license build read.
+# What dependency-security, the systemd contract and the SBOM and license build read.
 # They otherwise run only on push to main, where a failure leaves the commit unattested.
 SUPPLY_CHAIN_INPUT_FILES = {
     ".github/workflows/ci.yml",
-    "Dockerfile",
-    "docker-compose.yml",
     "pyproject.toml",
     "uv.lock",
 }

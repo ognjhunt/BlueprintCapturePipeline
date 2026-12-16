@@ -28,7 +28,6 @@ jobs:
       wide_shard_matrix: ${{ steps.plan.outputs.wide_shard_matrix }}
       supply_chain_inputs_changed: ${{ steps.plan.outputs.supply_chain_inputs_changed }}
       native_feature_required: ${{ steps.native-plan.outputs.required }}
-      native_scene_required: ${{ steps.native-scene-plan.outputs.required }}
     steps:
       - name: Checkout with comparison history
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -61,25 +60,8 @@ jobs:
           assert isinstance(selected, list) and all(isinstance(row, str) for row in selected)
           changed = plan["changed_files"]
           assert isinstance(changed, list) and all(isinstance(row, str) for row in changed)
-          native_tests = {"tests/test_legacy_owner_linux.py", "tests/test_storage_gc_unit_linux.py"}
+          native_tests = {"tests/test_storage_gc_unit_linux.py"}
           required = bool(native_tests.intersection(changed)) or any(row.split("::", 1)[0] in native_tests for row in selected)
-          with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
-              output.write("required=" + str(required).lower() + "\n")
-          PYTHON
-
-      - name: Require real scene startup proof when its feature changes
-        id: native-scene-plan
-        env:
-          IMPACT_PLAN: ${{ runner.temp }}/blueprint-ci/impacted-test-plan.json
-        run: |
-          python3 - <<'PYTHON'
-          import json, os
-          from pathlib import Path
-          plan = json.loads(Path(os.environ["IMPACT_PLAN"]).read_text())
-          selected, changed = plan["selected_tests"], plan["changed_files"]
-          assert all(isinstance(rows, list) and all(isinstance(row, str) for row in rows) for rows in (selected, changed))
-          required = any("scene_retirement" in row or row == "deploy/operator-door/door-scene-lifecycle.sh" for row in changed)
-          required = required or any(row.split("::", 1)[0] == "tests/test_scene_retirement_linux.py" for row in selected)
           with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
               output.write("required=" + str(required).lower() + "\n")
           PYTHON
@@ -202,11 +184,8 @@ jobs:
       - name: Install dependencies
         run: |
           uv lock --check
-          uv sync --frozen --extra dev --extra policy_model_cpu
+          uv sync --frozen --extra dev
           uv pip install -e BlueprintContracts
-          # Native camera/lifecycle rehearsals use real tensors on this CPU
-          # runner. Keep the CUDA runtime out of the ordinary PR dependency set.
-          uv pip install --index-url https://download.pytorch.org/whl/cpu torch==2.10.0
 
       - name: Run impacted tests and always-on sentinels
         run: |
@@ -229,90 +208,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  native-scene-linux:
-    name: Real protected scene startup on Linux
-    needs: impact
-    if: needs.impact.outputs.native_scene_required == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    env:
-      PYTHONDONTWRITEBYTECODE: "1"
-      BLUEPRINT_DISPOSABLE_LINUX_TEST: "1"
-    steps:
-      - name: Checkout exact feature sources
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-
-      - name: Install pinned uv
-        uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
-        with:
-          version: "0.10.7"
-
-      - name: Checkout exact locked native Contracts input
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-        with:
-          repository: ognjhunt/BlueprintContracts
-          ref: 7708a4e4c5dedeeb39cc73d3f6869304de295b81
-          token: ${{ secrets.BLUEPRINT_CONTRACTS_CHECKOUT_TOKEN || github.token }}
-          path: BlueprintContractsNative
-          persist-credentials: false
-
-      - name: Bind exact nonsecret locked native inputs
-        env:
-          EXPECTED_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
-          test "$(git -C BlueprintContractsNative rev-parse HEAD)" = 7708a4e4c5dedeeb39cc73d3f6869304de295b81
-          printf '%s\n' "BLUEPRINT_NATIVE_SOURCE_ROOT=${GITHUB_WORKSPACE}" >> "${GITHUB_ENV}"
-          printf '%s\n' "BLUEPRINT_NATIVE_SOURCE_COMMIT=${EXPECTED_SOURCE}" >> "${GITHUB_ENV}"
-          printf '%s\n' "BLUEPRINT_NATIVE_CONTRACTS_ROOT=${GITHUB_WORKSPACE}/BlueprintContractsNative" >> "${GITHUB_ENV}"
-
-      - name: Prepare the disposable systemd proof runner
-        run: |
-          set -euo pipefail
-          sudo -n true
-          test "$(sudo -n readlink -f /proc/1/exe)" = /usr/lib/systemd/systemd
-          test -f /sys/fs/cgroup/cgroup.controllers
-          uv venv --python /usr/bin/python3 "${RUNNER_TEMP}/scene-proof-venv"
-          # The proof runner imports stdlib/pytest only. The enabled case
-          # acquires the exact locked CPU service SDK separately under actual
-          # isolated system Python/root ownership; no user-venv SDK is copied.
-          uv pip install --python "${RUNNER_TEMP}/scene-proof-venv/bin/python" pytest==9.1.1
-
-      - name: Prove the actual installed bootstrap and credential drop
-        run: |
-          set -euo pipefail
-          evidence="${RUNNER_TEMP}/scene-native-evidence"
-          mkdir -p "$evidence"
-          test_temp="$(mktemp -d "${RUNNER_TEMP}/scene-native-tests.XXXXXX")"
-          trap 'rm -rf -- "$test_temp"' EXIT
-          "${RUNNER_TEMP}/scene-proof-venv/bin/python" -m pytest --noconftest \
-            tests/test_scene_retirement_linux.py::test_actual_default_off_root_bootstrap_drops_blueprint_uid_and_all_caps \
-            tests/test_scene_retirement_linux.py::test_actual_locked_system_sdk_current_selection_and_enabled_service_imports \
-            -m 'slow or not slow' --basetemp="$test_temp" \
-            -o junit_logging=all -o junit_log_passing_tests=true \
-            --junitxml="$evidence/native-junit.xml" -q
-          "${RUNNER_TEMP}/scene-proof-venv/bin/python" - "$evidence/native-junit.xml" <<'PYTHON'
-          import sys, xml.etree.ElementTree as ET
-          cases = list(ET.parse(sys.argv[1]).getroot().iter("testcase"))
-          assert len(cases) == 2, "both exact native startup selectors must execute"
-          assert {case.attrib["name"] for case in cases} == {"test_actual_default_off_root_bootstrap_drops_blueprint_uid_and_all_caps", "test_actual_locked_system_sdk_current_selection_and_enabled_service_imports"}
-          assert not any(case.find(tag) is not None for case in cases for tag in ("skipped", "error", "failure")), "a skip/refusal is not native startup proof"
-          PYTHON
-
-      - name: Retain actual native startup evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: scene-native-linux-${{ github.sha }}
-          path: ${{ runner.temp }}/scene-native-evidence/native-junit.xml
-          if-no-files-found: error
-          retention-days: 7
-
   native-feature-linux:
-    name: Real registered scratch and cache on Linux
+    name: Real storage-gc unit on Linux
     needs: impact
     if: needs.impact.outputs.native_feature_required == 'true'
     runs-on: ubuntu-24.04
@@ -417,7 +314,6 @@ jobs:
           # Give this root-sealed disposable distribution independent inodes.
           uv sync --frozen --extra dev --python /usr/bin/python3 --link-mode copy
           uv pip install --python /var/lib/blueprint-native-test-venv/bin/python --link-mode copy ./BlueprintContracts
-          uv pip install --python /var/lib/blueprint-native-test-venv/bin/python --link-mode copy --index-url https://download.pytorch.org/whl/cpu torch==2.10.0
           # ProtectHome hides /home/runner from the actual different-UID child.
           # Seal only this new disposable interpreter, with a root-owned base.
           sudo chown -hR root:root /var/lib/blueprint-native-test-venv
@@ -432,14 +328,13 @@ jobs:
           test_temp="$(mktemp -d "${RUNNER_TEMP}/blueprint-native-tests.XXXXXX")"
           trap 'rm -rf -- "$test_temp"' EXIT
           /var/lib/blueprint-native-test-venv/bin/python -m pytest \
-            tests/test_legacy_owner_linux.py::test_actual_legacy_owner_door_privilege_and_revocation \
             tests/test_storage_gc_unit_linux.py::test_shipped_storage_gc_unit_starts_confined_and_runs_a_real_tick \
             -m 'slow or not slow' --basetemp="$test_temp" \
             --maxfail=1 --junitxml="$evidence/native-junit.xml" -q
           /var/lib/blueprint-native-test-venv/bin/python - "$evidence/native-junit.xml" <<'PYTHON'
           import sys, xml.etree.ElementTree as ET
           cases = list(ET.parse(sys.argv[1]).getroot().iter("testcase"))
-          assert len(cases) == 2, "both selected native cases must execute"
+          assert len(cases) == 1, "the selected native case must execute"
           assert not any(case.find(tag) is not None for case in cases for tag in ("skipped", "error", "failure")), "native skips and refusals do not prove acceptance"
           PYTHON
 
@@ -454,14 +349,12 @@ jobs:
 
   cross-cutting-full-suite:
     name: Cross-cutting full suite
-    needs: [impact, native-feature-linux, native-scene-linux]
+    needs: [impact, native-feature-linux]
     if: >-
       !cancelled() && needs.impact.result == 'success' &&
       needs.impact.outputs.requires_full_suite == 'true' &&
       ((needs.impact.outputs.native_feature_required == 'true' && needs.native-feature-linux.result == 'success') ||
-       (needs.impact.outputs.native_feature_required != 'true' && needs.native-feature-linux.result == 'skipped')) &&
-      ((needs.impact.outputs.native_scene_required == 'true' && needs.native-scene-linux.result == 'success') ||
-       (needs.impact.outputs.native_scene_required != 'true' && needs.native-scene-linux.result == 'skipped'))
+       (needs.impact.outputs.native_feature_required != 'true' && needs.native-feature-linux.result == 'skipped'))
     uses: ./.github/workflows/full-test-lane.yml
     with:
       reason: cross_cutting_dependency_impact
@@ -469,14 +362,12 @@ jobs:
 
   impacted-wide:
     name: Wide impacted lane
-    needs: [impact, native-feature-linux, native-scene-linux]
+    needs: [impact, native-feature-linux]
     if: >-
       !cancelled() && needs.impact.result == 'success' &&
       needs.impact.outputs.requires_wide_impacted == 'true' &&
       ((needs.impact.outputs.native_feature_required == 'true' && needs.native-feature-linux.result == 'success') ||
-       (needs.impact.outputs.native_feature_required != 'true' && needs.native-feature-linux.result == 'skipped')) &&
-      ((needs.impact.outputs.native_scene_required == 'true' && needs.native-scene-linux.result == 'success') ||
-       (needs.impact.outputs.native_scene_required != 'true' && needs.native-scene-linux.result == 'skipped'))
+       (needs.impact.outputs.native_feature_required != 'true' && needs.native-feature-linux.result == 'skipped'))
     uses: ./.github/workflows/impacted-wide-lane.yml
     with:
       shard_matrix: ${{ needs.impact.outputs.wide_shard_matrix }}
@@ -484,8 +375,8 @@ jobs:
 
   impacted-gate:
     name: Impacted test and sentinel gate
-    needs: [impact, impacted-tests, native-scene-linux, native-feature-linux, cross-cutting-full-suite, impacted-wide,
-            dependency-security, container-contract, supply-chain-preview,
+    needs: [impact, impacted-tests, native-feature-linux, cross-cutting-full-suite, impacted-wide,
+            dependency-security, systemd-contract, supply-chain-preview,
             lint, typecheck, sast, critical-lane-policy]
     # Reports after failed or skipped needs, but not after cancellation: GitHub
     # keeps any job whose `if` is still true, so always() held a superseded run
@@ -506,10 +397,8 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           SUPPLY_INPUTS_CHANGED: ${{ needs.impact.outputs.supply_chain_inputs_changed }}
           DEPENDENCY_RESULT: ${{ needs.dependency-security.result }}
-          CONTAINER_RESULT: ${{ needs.container-contract.result }}
+          SYSTEMD_RESULT: ${{ needs.systemd-contract.result }}
           SUPPLY_PREVIEW_RESULT: ${{ needs.supply-chain-preview.result }}
-          NATIVE_SCENE_REQUIRED: ${{ needs.impact.outputs.native_scene_required }}
-          NATIVE_SCENE_RESULT: ${{ needs.native-scene-linux.result }}
           NATIVE_REQUIRED: ${{ needs.impact.outputs.native_feature_required }}
           NATIVE_RESULT: ${{ needs.native-feature-linux.result }}
           LINT_RESULT: ${{ needs.lint.result }}
@@ -523,11 +412,6 @@ jobs:
             test "${NATIVE_RESULT}" = "success"
           else
             test "${NATIVE_RESULT}" = "skipped"
-          fi
-          if test "${NATIVE_SCENE_REQUIRED}" = "true"; then
-            test "${NATIVE_SCENE_RESULT}" = "success"
-          else
-            test "${NATIVE_SCENE_RESULT}" = "skipped"
           fi
           if test "${FULL_REQUIRED}" = "true"; then
             test "${FULL_RESULT}" = "success"
@@ -543,7 +427,7 @@ jobs:
           # changes what they read runs them here, so they cannot first fail after merge.
           if test "${EVENT_NAME}" = "pull_request" && test "${SUPPLY_INPUTS_CHANGED}" = "true"; then
             test "${DEPENDENCY_RESULT}" = "success"
-            test "${CONTAINER_RESULT}" = "success"
+            test "${SYSTEMD_RESULT}" = "success"
             test "${SUPPLY_PREVIEW_RESULT}" = "success"
           fi
           # The checks main runs after merge, run here first. On main they stay
@@ -583,7 +467,6 @@ jobs:
         run: |
           uv run ruff check src/blueprint_pipeline scripts tests
           uv run python scripts/lint_public_scientific_claims.py
-          uv run python scripts/verify_paid_resource_allocator.py
 
   typecheck:
     name: Typed release contract core
@@ -611,18 +494,12 @@ jobs:
             --ignore-missing-imports \
             --show-error-codes \
             --no-error-summary \
-            src/blueprint_pipeline/release_evidence_graph.py \
             src/blueprint_pipeline/spend_admission_lock.py \
-            src/blueprint_pipeline/live_pipeline_manifest_alert.py \
             scripts/archive_release_evidence.py \
-            scripts/build_container_production_evidence.py \
             scripts/build_cpu_full_lane_evidence.py \
-            scripts/build_gpu_provider_canary_evidence.py \
-            scripts/build_release_evidence_graph.py \
             scripts/build_release_evidence_bundle.py \
             scripts/build_supply_chain_evidence.py \
             scripts/gpu_spend_guard.py \
-            scripts/run_native_lerobot_export_probe.py \
             scripts/run_pubsub_emulator_integration.py \
             scripts/run_deployment_service_canaries.py \
             scripts/validate_terraform_state_backend.py \
@@ -702,7 +579,7 @@ jobs:
 
   supply-chain:
     name: SBOM, license, and provenance contract
-    needs: [impacted-gate, lint, typecheck, sast, critical-lane-policy, dependency-security, container-contract]
+    needs: [impacted-gate, lint, typecheck, sast, critical-lane-policy, dependency-security, systemd-contract]
     # impacted-gate validates optional native/full skips. An implicit success()
     # here propagates those ancestor skips and silently omits release signing.
     if: >-
@@ -713,7 +590,7 @@ jobs:
       needs.sast.result == 'success' &&
       needs.critical-lane-policy.result == 'success' &&
       needs.dependency-security.result == 'success' &&
-      needs.container-contract.result == 'success'
+      needs.systemd-contract.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -941,8 +818,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  container-contract:
-    name: Container production contract
+  systemd-contract:
+    name: Systemd security baseline
     needs: impact
     if: github.event_name == 'push' || needs.impact.outputs.supply_chain_inputs_changed == 'true'
     runs-on: ubuntu-latest
@@ -958,116 +835,4 @@ jobs:
           cache-python: "true"
 
       - name: Enforce systemd security baseline
-        run: |
-          set -euo pipefail
-          mkdir -p "${{ runner.temp }}/blueprint-ci/container-production/container-production-sources"
-          uv run --no-project --python 3.12 python scripts/verify_systemd_ci.py \
-            > "${{ runner.temp }}/blueprint-ci/container-production/container-production-sources/systemd-security.log" 2>&1
-          printf '%s\n' 'systemd-security-ok' \
-            > "${{ runner.temp }}/blueprint-ci/container-production/container-production-sources/systemd-security.ok"
-
-      - name: Validate Compose contract
-        run: |
-          set -euo pipefail
-          mkdir -p "${{ runner.temp }}/blueprint-ci/container-production/container-production-sources"
-          docker compose config --quiet
-          docker compose config --no-interpolate \
-            > "${{ runner.temp }}/blueprint-ci/container-production/container-production-sources/compose-config.yml"
-          printf '%s\n' 'compose-config-ok' \
-            > "${{ runner.temp }}/blueprint-ci/container-production/container-production-sources/compose-config.ok"
-
-      - name: Configure public Docker Hub cache on the disposable runner
-        run: |
-          set -euo pipefail
-          sudo python3 - <<'PY'
-          import json
-          from pathlib import Path
-
-          path = Path('/etc/docker/daemon.json')
-          config = json.loads(path.read_text()) if path.exists() else {}
-          mirrors = config.setdefault('registry-mirrors', [])
-          if 'https://mirror.gcr.io' not in mirrors:
-              mirrors.append('https://mirror.gcr.io')
-          path.parent.mkdir(parents=True, exist_ok=True)
-          path.write_text(json.dumps(config) + '\n')
-          PY
-          sudo systemctl restart docker
-          docker info --format '{{json .RegistryConfig.Mirrors}}' | \
-            python3 -c 'import json, sys; assert "https://mirror.gcr.io" in [v.rstrip("/") for v in json.load(sys.stdin)]'
-
-      - name: Free runner disk for the production image build
-        # The hosted image's unused toolchains leave too little room for the CUDA torch and warp
-        # wheels: 2026-11-04/05 runs failed with "No space left on device" mid-install.
-        shell: bash
-        run: |
-          set -euo pipefail
-          df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
-            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell
-          sudo docker system prune --all --force >/dev/null
-          df -h /
-
-      - name: Build production and development targets
-        run: |
-          set -euo pipefail
-          docker build --target production \
-            --tag "blueprint-capture-pipeline:${GITHUB_SHA}" .
-          docker build --target development \
-            --tag "blueprint-capture-pipeline-dev:${GITHUB_SHA}" .
-          docker image inspect --format '{{.Id}}' \
-            "blueprint-capture-pipeline:${GITHUB_SHA}" \
-            > "${{ runner.temp }}/blueprint-ci/container-production/container-production-sources/production_image_id.txt"
-          docker image inspect --format '{{.Id}}' \
-            "blueprint-capture-pipeline-dev:${GITHUB_SHA}" \
-            > "${{ runner.temp }}/blueprint-ci/container-production/container-production-sources/development_image_id.txt"
-
-      - name: Enforce nonroot, read-only, no-network smoke
-        run: |
-          set -euo pipefail
-          production_image="blueprint-capture-pipeline:${GITHUB_SHA}"
-          development_image="blueprint-capture-pipeline-dev:${GITHUB_SHA}"
-          docker image inspect --format '{{.Config.User}}' "${production_image}" \
-            > "${{ runner.temp }}/blueprint-ci/container-production/container-production-sources/production_user.txt"
-          docker image inspect --format '{{.Config.User}}' "${development_image}" \
-            > "${{ runner.temp }}/blueprint-ci/container-production/container-production-sources/development_user.txt"
-          test "$(cat "${{ runner.temp }}/blueprint-ci/container-production/container-production-sources/production_user.txt")" = \
-            "blueprint:blueprint"
-          test "$(cat "${{ runner.temp }}/blueprint-ci/container-production/container-production-sources/development_user.txt")" = \
-            "blueprint:blueprint"
-          docker run --rm \
-            --read-only \
-            --network none \
-            --cap-drop ALL \
-            --security-opt no-new-privileges \
-            --tmpfs /tmp:size=64m,mode=1777 \
-            --entrypoint python \
-            "${production_image}" \
-            -c "import blueprint_pipeline; print('container-smoke-ok')" \
-            > "${{ runner.temp }}/blueprint-ci/container-production/container-production-sources/production-runtime-smoke.log"
-          docker run --rm \
-            --read-only \
-            --network none \
-            --cap-drop ALL \
-            --security-opt no-new-privileges \
-            --tmpfs /tmp:size=64m,mode=1777 \
-            --entrypoint python \
-            "${development_image}" \
-            -c "import blueprint_pipeline; print('container-smoke-ok')" \
-            > "${{ runner.temp }}/blueprint-ci/container-production/container-production-sources/development-runtime-smoke.log"
-
-      - name: Build strict container-production evidence
-        if: always()
-        run: |
-          python scripts/build_container_production_evidence.py \
-            --source-dir "${{ runner.temp }}/blueprint-ci/container-production/container-production-sources" \
-            --repository-sha '${{ github.sha }}' \
-            --output "${{ runner.temp }}/blueprint-ci/container-production/container_production.json"
-
-      - name: Upload container-production evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: container-production-${{ github.sha }}
-          path: ${{ runner.temp }}/blueprint-ci/container-production
-          if-no-files-found: error
-          retention-days: 7
+        run: uv run --no-project --python 3.12 python scripts/verify_systemd_ci.py

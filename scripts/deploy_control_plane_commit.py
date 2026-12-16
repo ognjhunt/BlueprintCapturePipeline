@@ -35,7 +35,6 @@ import socket
 import http.client
 import base64
 import contextlib
-import dataclasses
 import errno
 import fcntl
 import hashlib
@@ -336,58 +335,44 @@ from stage_task_evaluation_control_plane_release import (  # noqa: E402
     _activate_release,
     stage_task_evaluation_control_plane_release,
 )
-from bootstrap_task_evaluation_splat_render_prerequisites import (  # noqa: E402
-    validate_splat_render_prerequisites,
-)
-from blueprint_pipeline.production_blender_runtime import (  # noqa: E402
-    ARCHIVE_NAME as BLENDER_ARCHIVE_NAME,
-    DEFAULT_ROOT as BLENDER_INSTALL_ROOT,
-)
+from blueprint_pipeline.control_plane_disk_usage import tree_usage  # noqa: E402
 from blueprint_pipeline.control_plane_disk_budget import (  # noqa: E402
     DEFAULT_RESERVATION_ROOT,
     FOOTPRINT_HISTORY_DIRNAME,
     ControlPlaneDiskBudgetError,
-    DiskReservation,
     measured_footprint,
     reserve_control_plane_disk,
 )
-from blueprint_pipeline.control_plane_disk_usage import TreeUsage, tree_usage  # noqa: E402
-from blueprint_pipeline.git_checkout_ownership import (  # noqa: E402
-    checkout_owner,
-    git_run_options,
-    repair_checkout_ownership,
-)
-from blueprint_pipeline.provision_staging_sweep import sweep_stale_staging  # noqa: E402
-from blueprint_pipeline.control_plane_storage_pins import (  # noqa: E402
-    DEFAULT_PINS_ROOT,
-)
-from blueprint_pipeline.control_plane_release_leases import (  # noqa: E402
-    DEFAULT_PROTECTION_SOURCES,
-    ProtectionSources,
-    collect_release_protections,
-)
-from blueprint_pipeline.control_plane_release_retirement import (  # noqa: E402
-    DEFAULT_LOCK_TIMEOUT_SECONDS as DEFAULT_RELEASE_LOCK_TIMEOUT_SECONDS,
-    EXECUTE_ACK as RELEASE_RETIREMENT_ACK,
-    RUNTIME_COMPONENTS as RELEASE_RUNTIME_COMPONENTS,
-    apply_release_retirement_plan,
-    build_release_retirement_plan,
-    delete_retiring_trees,
-    live_release_commits as _live_release_commits,
-    publisher_lock_roots,
-)
-from blueprint_pipeline.task_evaluation_release_reference_lock import (  # noqa: E402
-    ReleaseReferenceLockError,
-    release_reference_lock,
-)
-from blueprint_pipeline.production_cad_skill_sources import (  # noqa: E402
-    DEFAULT_ROOT as DEFAULT_CAD_SKILL_SOURCE_ROOT,
-    ProductionCadSkillSourcesError,
-    provision_production_cad_skill_sources,
-)
-from blueprint_pipeline.active_deployed_release_admission import (  # noqa: E402
-    trusted_deploy_source,
-)
+_CONFIG_TOOLS_ROOT = Path("/opt/blueprint/control-plane-config-tools")
+_SOURCE_CHECKOUT = Path("/opt/blueprint/BlueprintCapturePipeline")
+
+
+def trusted_deploy_source(path: Path) -> bool:
+    """True for the canonical checkout, or a clean root-owned clone directly under the config-tools root.
+
+    Never an arbitrary caller path, and never a symlink out of the approved root. A release deployed
+    from any other source needs a break-glass note, and is flagged in its receipt.
+    """
+
+    path = Path(path)
+    if path == _SOURCE_CHECKOUT:
+        return True
+
+    def trusted(candidate: Path) -> bool:
+        try:
+            status = candidate.stat()
+            return (not any(item.is_symlink() for item in (candidate, *candidate.parents))
+                    and candidate.is_dir() and status.st_uid == 0 and not status.st_mode & 0o022)
+        except OSError:
+            return False
+
+    try:
+        return (path.parent == _CONFIG_TOOLS_ROOT and trusted(_CONFIG_TOOLS_ROOT) and trusted(path)
+                and path.resolve(strict=True) == path)
+    except OSError:
+        return False
+
+
 from blueprint_pipeline.control_plane_break_glass import (  # noqa: E402
     DEFAULT_NOTES_ROOT as DEFAULT_BREAK_GLASS_NOTES_ROOT,
     DEPLOY_FROM_UNTRUSTED_SOURCE,
@@ -404,22 +389,14 @@ _DEPLOY_ACTIVE_TRANSITION = False
 #: How long a break-glass note authorizes a deploy from an untrusted source.
 BREAK_GLASS_DEPLOY_NOTE_MAX_AGE_SECONDS = 24 * 3600
 UNTRUSTED_SOURCE_REFUSAL = (
-    "Merged commit: deploy through the operator door. Unmerged canary or "
-    "iteration: use deploy_control_plane_canary.sh or "
-    "deploy_control_plane_iteration.sh from the canonical checkout, or a "
-    "root-owned, non-group/world-writable clone directly under the config-tools "
+    "Merged commit: deploy through the operator door. An unmerged commit: use "
+    "a root-owned, non-group/world-writable clone directly under the config-tools "
     "root. A break-glass note (python -m blueprint_pipeline.control_plane_break_glass "
     "record --action deploy-from-untrusted-source --reason ...) lets this deploy "
     "proceed, but GPU admission will still refuse the release until a trusted "
     "deploy replaces it."
 )
 
-#: The single-flight guard a lane holds for the whole life of a paid instance.
-#: `vast_provider_adapter` writes it before the launch API call and clears it on
-#: teardown, and it records the holding pid and job directory.
-DEFAULT_PAID_LAUNCH_LOCKS = (
-    "/var/lib/blueprint/pipeline-control-plane/provider-locks/vast_paid_launch.lock",
-)
 DEFAULT_RESTART_UNITS = ("blueprint-pipeline-intake.service",)
 DEFAULT_DOOR_HOLDS_DIR = "/var/lib/blueprint-operator-door/requests/holds"
 DEFAULT_DEPLOYED_SYSTEMD_UNITS = (
@@ -433,45 +410,15 @@ DEFAULT_DEPLOYED_SYSTEMD_UNITS = (
     "blueprint-unit-failure@.service",
     "blueprint-pubsub-handoff-listener.service",
     "blueprint-pubsub-handoff-listener.timer",
-    "blueprint-task-evaluation-launch-dispatcher.service",
-    "blueprint-task-evaluation-launch-dispatcher.path",
-    "blueprint-task-evaluation-launch-preparation.service",
-    "blueprint-task-evaluation-launch-preparation.path",
-    "blueprint-task-evaluation-launch-preparation.timer",
-    "blueprint-task-evaluation-launch-activation.service",
-    "blueprint-task-evaluation-launch-activation.path",
-    "blueprint-task-evaluation-launch-activation.timer",
-    "blueprint-rigid-robot-free-probe-runner.service",
-    "blueprint-rigid-robot-free-probe-runner.path",
-    "blueprint-rigid-robot-free-probe-runner.timer",
-    # A prepared website scene's robot-team half, compiled on this host; no allocator.
-    "blueprint-team-scene-packet.service",
-    "blueprint-team-scene-packet.path",
-    # The team stage's paid remote-compilation unit, woken by its timer and by hand-offs.
-    "blueprint-team-scene-packet-remote.service",
-    "blueprint-team-scene-packet-remote.timer",
-    "blueprint-team-scene-packet-remote.path",
-    # The scene stage's no-spend maintenance pass: packet recovery and requeue, the site's
-    # success-rule exchange, held notices, cold-storage restore and probe queueing.
-    "blueprint-scene-stage-maintenance.service",
-    "blueprint-scene-stage-maintenance.timer",
-    "blueprint-task-evaluation-scene-progression.service",
-    "blueprint-task-evaluation-scene-progression.timer",
-    "blueprint-task-evaluation-launch-reconciler.service",
-    "blueprint-task-evaluation-launch-reconciler.timer",
     # Provider billing reconciliation is the accounting-closure feed the
     # capacity/credit guard reads; deploying its timer (not merely enabling it
     # once by hand) keeps the ten-minute reconciliation running across deploys
     # and reboots instead of drifting inactive.
     "blueprint-provider-billing-reconciler.service",
     "blueprint-provider-billing-reconciler.timer",
-    "blueprint-task-evaluation-terminal-resource-release.service",
-    "blueprint-task-evaluation-terminal-resource-release.path",
+    # Stays until the owner closes the Vast and RunPod accounts (scripts/gpu_spend_guard.py).
     "blueprint-gpu-spend-guard.service",
     "blueprint-gpu-spend-guard.timer",
-    "blueprint-completed-replay-cache-gc.service",
-    "blueprint-completed-replay-cache-gc.timer",
-    "blueprint-scene-project-spend-refresh.service",
     "blueprint-control-plane-storage-gc.service",
     "blueprint-control-plane-storage-gc.timer",
     # Plans a withdrawn site's deletion hourly; applies only under the owner's standing
@@ -482,9 +429,6 @@ DEFAULT_DEPLOYED_SYSTEMD_UNITS = (
     # writes only its report root and withdrawal purge receipts (control_plane_state_backup).
     "blueprint-control-plane-state-backup.service",
     "blueprint-control-plane-state-backup.timer",
-    # Publishes the host's heartbeat and Vast deadlines for the off-host GPU reaper.
-    "blueprint-off-host-reaper-heartbeat.service",
-    "blueprint-off-host-reaper-heartbeat.timer",
     # Retires superseded release and runtime trees behind receipts (its own owner switch).
     "blueprint-control-plane-release-lifecycle.service",
     "blueprint-control-plane-release-lifecycle.timer",
@@ -497,30 +441,18 @@ DEFAULT_DEPLOYED_SYSTEMD_UNITS = (
     "blueprint-control-plane-preflight.service",
     "blueprint-control-plane-preflight.timer",
     "blueprint-pipeline-intake.service",
-    "blueprint-website-atlas-preview.service",
-    "blueprint-website-atlas-preview.timer",
-    "blueprint-website-atlas-provider-poll.service",
-    "blueprint-website-atlas-provider-poll.timer",
-    "blueprint-website-atlas-provider-poll.path",
+    # The website tick: the company clip of each approved capture, then the simulation a company asked for.
+    "blueprint-website-tick.service",
+    "blueprint-website-tick.timer",
 )
-#: Triggers a deploy never quiesces. The Atlas provider poll only reads
-#: operations World Labs is already running for us and records what the next
-#: preview tick would; it uploads, reserves, submits and settles nothing and
-#: never advances a job, so it cannot spend while release identities move, and
-#: a finished operation is not left waiting out a 30-40 minute deploy. A run
-#: that overlaps the release switch keeps the release it started in. Each
-#: deploy still installs these units and restarts the triggers (never a running
-#: poll) with the other no-spend watchers; an owner hold still stops them.
-#: The GPU spend guard is the other: it writes the Google Cloud budget report
-#: every paid admission requires to be at most 5 minutes old, and a 6-7 minute
-#: pause let it expire, so the first paid step after a release was refused and
-#: parked for 30 minutes (2026-11-16). It starts nothing: it reads providers and
-#: billing, writes its reports and tears down only orphans past their boot or
-#: hard TTL (minutes to hours, never a pause's worth), from its own run roots.
-#: It is paused only across the switch itself (SWITCH_PAUSED_TRIGGER_UNITS).
+#: Triggers a deploy never quiesces. The GPU spend guard writes the Google Cloud
+#: budget report every paid admission requires to be at most 5 minutes old, and a
+#: 6-7 minute pause let it expire, so the first paid step after a release was
+#: refused and parked for 30 minutes (2026-11-16). It starts nothing: it reads
+#: providers and billing, writes its reports and tears down only orphans past
+#: their boot or hard TTL (minutes to hours, never a pause's worth), from its own
+#: run roots. It is paused only across the switch itself (SWITCH_PAUSED_TRIGGER_UNITS).
 DEPLOY_EXEMPT_TRIGGER_UNITS = (
-    "blueprint-website-atlas-provider-poll.timer",
-    "blueprint-website-atlas-provider-poll.path",
     "blueprint-gpu-spend-guard.timer",
 )
 #: Exempt triggers stopped only across the switch: from just before the source
@@ -534,92 +466,32 @@ DEPLOY_EXEMPT_TRIGGER_UNITS = (
 #: going on the release it started in. The receipt records the pause.
 SWITCH_PAUSED_TRIGGER_UNITS = ("blueprint-gpu-spend-guard.timer",)
 #: Watchers whose execution surface is provably no-spend and may be armed on a
-#: fresh host without widening provider authority.  The paid dispatcher is
-#: deliberately absent: its operator freeze must survive every deploy unless
-#: ``--arm-path-units`` is explicitly supplied.
-DEFAULT_ALWAYS_ARM_PATH_UNITS = (
-    "blueprint-task-evaluation-launch-preparation.path",
-    "blueprint-task-evaluation-launch-activation.path",
-    # Starts the same no-spend activation oneshot hourly, so a claim a killed
-    # worker left is retired on an idle queue too; a hold on the path stops it.
-    "blueprint-task-evaluation-launch-activation.timer",
-    # CPU compile of a prepared scene's team half, its derived registry row and a
-    # signed offer republish (facts, never authority); it holds no provider path.
-    "blueprint-team-scene-packet.path",
-)
-#: Paid execution is still impossible without a consumed, digest-bound
-#: activation authority, a clear global spend guard, and the provider-zero
-#: preflight inside the dispatcher.  Keeping this watcher active therefore
-#: restores Website-to-GPU liveness without granting spend authority by
-#: itself.  It is separated from the no-spend watchers so deploy receipts do
-#: not blur that distinction.
-DEFAULT_ALWAYS_ARM_AUTHORITY_GATED_PATH_UNITS = (
-    # Records a queued rigid scene's robot-free probe while its enable setting
-    # is on (the service default, with an operator opt-out), and
-    # only under that capture's own website grant, $1.00 and 3600 s per attempt.
-    "blueprint-rigid-robot-free-probe-runner.path",
-    # Remote team-scene compilation dispatches only in a remote mode (set, or
-    # auto once the remote CPU config names team_scene_packet), with that
-    # config, the owner's standing authority and the dispatcher credential; in
-    # host mode its ExecCondition skips it.
-    "blueprint-team-scene-packet-remote.path",
-)
-#: Timers (and the replay path that carries a timer's authority) every release
-#: re-arms.  Each may eventually reach already-authorized downstream spend, so
-#: the receipt names that authority instead of the no-spend watcher category.
-#: Paused lanes are not here: see DEFAULT_PAUSED_LANE_DISARM_UNITS below.
+#: fresh host without widening provider authority. None ships now.
+DEFAULT_ALWAYS_ARM_PATH_UNITS: tuple[str, ...] = ()
+#: Path watchers that dispatch work only behind separate authority. None ships now.
+DEFAULT_ALWAYS_ARM_AUTHORITY_GATED_PATH_UNITS: tuple[str, ...] = ()
+#: Timers every release re-arms. Each is no-spend housekeeping or the intake of a
+#: website job; the receipt names the category.
 DEFAULT_ALWAYS_ARM_TIMER_UNITS = (
-    "blueprint-rigid-robot-free-probe-runner.timer",
-    "blueprint-task-evaluation-launch-preparation.timer",
-    # No-spend: the scene stage's maintenance pass (scene_stage_maintenance). It
-    # recovers and requeues team halves, runs the site's success-rule exchange,
-    # delivers held notices, restores an open job's run and only queues a probe.
-    "blueprint-scene-stage-maintenance.timer",
-    "blueprint-task-evaluation-scene-progression.timer",
-    # Follow, collect and tear down a remote team-scene compilation
-    # (compute-zero and provider-zero) already handed off: money.
-    "blueprint-team-scene-packet-remote.timer",
-    # The storage reaper is no-spend housekeeping. By default it removes
-    # unpinned cache and replay bytes, releases stale pins, offloads sealed
-    # evidence and registry residue behind pointers, and retires finished
-    # website scene workspaces, each behind its own proofs (docs/CONTROL_PLANE_STORAGE.md).
+    # The storage reaper is no-spend housekeeping. It removes unpinned content blobs and
+    # stale scratch, each behind its own proofs (docs/CONTROL_PLANE_STORAGE.md).
     "blueprint-control-plane-storage-gc.timer",
-    "blueprint-completed-replay-cache-gc.timer",
-    # No-spend privacy housekeeping: plans withdrawn sites' deletion, one per run, never
-    # while a paid stage is live; deletes only under the owner's standing approval file.
+    # No-spend privacy housekeeping: plans withdrawn sites' deletion, one per run; deletes only
+    # under the owner's standing approval file.
     "blueprint-website-withdrawal-deletion.timer",
     # No-spend state backup and its withdrawal purge; a door hold pauses it.
     "blueprint-control-plane-state-backup.timer",
-    # Money safety, no spend: left off, the off-host GPU reaper would read the host as gone.
-    "blueprint-off-host-reaper-heartbeat.timer",
     # No-spend housekeeping with its own receipts and owner switch; a door hold pauses it.
     "blueprint-control-plane-release-lifecycle.timer",
     "blueprint-control-plane-capacity.timer",
     "blueprint-control-plane-preflight.timer",
-    # Launch liveness and post-teardown provider-zero bookkeeping. It never
-    # launches, retries or tears down a provider; it moves leases a dispatcher
-    # no longer owns, files the provider-zero receipt that completion and
-    # release succession join on, and projects launch progress to the WebApp.
-    # Left to "prior state", one stop kept it off across every later deploy.
-    "blueprint-task-evaluation-launch-reconciler.timer",
-    # Advances only preview jobs that intake recorded for routed uploads
-    # (BLUEPRINT_WEBSITE_ATLAS_ROUTING, off by default): with routing off there
-    # are none. Every paid call still needs that upload's WebApp grant and cap.
-    "blueprint-website-atlas-preview.timer",
+    # The website tick takes no paid step of its own; a hold on the timer stops it.
+    "blueprint-website-tick.timer",
 )
 
-CONFIGURED_CONTROLS_AUTOMATION_UNITS = (
-)
-#: Triggers of lanes paused by the owner's frame of 2026-11-12 (one site video
-#: in, one job packet out; keep the code, start no new work).  No website job
-#: or safeguard needs them.  A lane is wholly armed or wholly disarmed: every
-#: trigger that can start work in a lane listed here is listed too, and no lane
-#: whose work an armed trigger can start is listed.  A release stops and
-#: disables each one that is installed, idempotently, and never touches a unit
-#: outside this list.  Their unit files and code stay.  To re-arm a lane, move
-#: all its names back into the arm lists (a name in both refuses the release).
-DEFAULT_PAUSED_LANE_DISARM_UNITS = (
-)
+#: Triggers of lanes paused by the owner (keep the code, start no new work). None is paused now.
+#: A lane is wholly armed or wholly disarmed; a name in both lists refuses the release.
+DEFAULT_PAUSED_LANE_DISARM_UNITS: tuple[str, ...] = ()
 
 #: Triggers this repository no longer ships that a host may still have
 #: installed and enabled (the same names as the operator door's
@@ -648,33 +520,39 @@ DEFAULT_RETIRED_TRIGGER_UNITS = (
     "blueprint-task-evaluation-configured-controls-progression.timer",
     # Blueprint's own early trial of open robot software (owner, 2026-11-14).
     "blueprint-beta-policy-screening.timer",
-    # Agent runs (robot-team runs, deleted): founder stop since 2026-10-02. The
-    # door keeps holding the dispatcher timer; no release starts it.
+    # Agent runs (robot-team runs, deleted): founder stop since 2026-10-02.
     "blueprint-agent-run-dispatcher.timer",
-    # The agent service's offline replay of a retained stage for its own
-    # recovery tasks (the agent service is retired; a job retries by itself).
     "blueprint-agent-stage-replay.timer",
     "blueprint-agent-stage-replay.path",
-    # Episode compilation, host and remote (robot-team evaluation lanes, deleted
-    # by the owner). Launch preparation stages it only for a
-    # reuse_configured_scene request (policy and controls runs); a website job
-    # prepares as scene_configuration and never compiles episodes. The remote
-    # collector found zero rows on every run, so nothing is in flight.
+    # Episode compilation, host and remote (robot-team evaluation lanes, deleted by the owner).
     "blueprint-task-evaluation-episode-compilation.path",
     "blueprint-task-evaluation-episode-compilation.timer",
     "blueprint-task-evaluation-episode-compilation-remote.path",
     "blueprint-task-evaluation-episode-compilation-remote.timer",
+    # Removed with the Proxima-1-only simplification (owner, 2026-12-16): the launch, preparation,
+    # activation, reconciliation and release lanes, the robot-free probe, the team-scene stages,
+    # the scene-stage maintenance pass, the Atlas preview and provider poll, and two housekeeping
+    # timers whose modules are gone.
+    "blueprint-task-evaluation-launch-dispatcher.path",
+    "blueprint-task-evaluation-launch-preparation.path",
+    "blueprint-task-evaluation-launch-preparation.timer",
+    "blueprint-task-evaluation-launch-activation.path",
+    "blueprint-task-evaluation-launch-activation.timer",
+    "blueprint-task-evaluation-launch-reconciler.timer",
+    "blueprint-task-evaluation-scene-progression.timer",
+    "blueprint-task-evaluation-terminal-resource-release.path",
+    "blueprint-rigid-robot-free-probe-runner.path",
+    "blueprint-rigid-robot-free-probe-runner.timer",
+    "blueprint-team-scene-packet.path",
+    "blueprint-team-scene-packet-remote.path",
+    "blueprint-team-scene-packet-remote.timer",
+    "blueprint-scene-stage-maintenance.timer",
+    "blueprint-website-atlas-preview.timer",
+    "blueprint-website-atlas-provider-poll.timer",
+    "blueprint-website-atlas-provider-poll.path",
+    "blueprint-completed-replay-cache-gc.timer",
+    "blueprint-off-host-reaper-heartbeat.timer",
 )
-#: Where typed release protection is read: live queue envelopes, standing
-#: authorizations, retention bindings (with their sidecar leases) and the
-#: configuration files that name runtime paths.  Nothing is grepped.
-DEFAULT_RELEASE_PROTECTION_SOURCES = DEFAULT_PROTECTION_SOURCES
-#: The latest actual retirement summary; the historical deploy-named file is retained.
-#: Written under ``<state_root>/release-retention``
-#: (0644) so capacity paging can read its alerts without root.
-RELEASE_RETIREMENT_SUMMARY_NAME = "latest-deploy-retirement.json"
-RELEASE_RETIREMENT_SUMMARY_SCHEMA = "control_plane_release_retirement_summary.v1"
-DEFAULT_RELEASE_RETIREMENT_KEEP_LAST = 3
 #: The only unit kinds a release may install.  Services and their queue-watching
 #: paths stay paired, while the one fixed progression timer (and its
 #: compilation-result path watcher) stays paired with its oneshot service.
@@ -682,78 +560,11 @@ DEFAULT_RELEASE_RETIREMENT_KEEP_LAST = 3
 #: Sockets, mounts, and anything else remain refused.
 DEPLOYED_SYSTEMD_UNIT_SUFFIXES = (".service", ".path", ".timer", ".slice")
 DEFAULT_SYSTEMD_DIR = "/etc/systemd/system"
-DEFAULT_SCENE_OBJECT_DISCOVERY_QUEUE_ROOT = (
-    "/var/lib/blueprint/pipeline-control-plane/scene-object-discoveries"
-)
-DEFAULT_SCENE_OBJECT_DISCOVERY_RUNTIME_DIRECTORIES = (
-    DEFAULT_SCENE_OBJECT_DISCOVERY_QUEUE_ROOT,
-    *(f"{DEFAULT_SCENE_OBJECT_DISCOVERY_QUEUE_ROOT}/{name}" for name in (
-        "pending",
-        "processing",
-        "blocked",
-        "results",
-        "identities",
-        "selections",
-    )),
-    "/var/lib/blueprint/task-evaluation-inputs/scene-object-discoveries",
-    "/var/lib/blueprint/task-evaluation-inputs/scene-object-discovery-outputs",
-)
-DEFAULT_EPISODE_COMPILATION_QUEUE_ROOT = (
-    "/var/lib/blueprint/pipeline-control-plane/task-evaluation-episode-compilations"
-)
-DEFAULT_POLICY_DISPATCH_QUEUE_ROOT = (
-    "/var/lib/blueprint/pipeline-control-plane/task-evaluation-policy-canary-dispatches"
-)
-DEFAULT_REMOTE_CPU_JOBS_ROOT = "/var/lib/blueprint/pipeline-control-plane/remote-cpu-jobs"
-DEFAULT_EPISODE_COMPILATION_RUNTIME_DIRECTORIES = (
-    DEFAULT_EPISODE_COMPILATION_QUEUE_ROOT,
-    *(
-        f"{DEFAULT_EPISODE_COMPILATION_QUEUE_ROOT}/{name}"
-        for name in ("pending", "processing", "completed", "blocked")
-    ),
-    # Plan 14 §1: the remote episode-compilation markers, so a host set up
-    # before PR 4 has them owned by the service before any path unit watches.
-    DEFAULT_REMOTE_CPU_JOBS_ROOT,
-    *(f"{DEFAULT_REMOTE_CPU_JOBS_ROOT}/{kind}{stage}" for kind in
-      ("handoffs", "shadow", "fallback", "recovery") for stage in ("", "/episode_compilation")),
-    # The team-scene stage's markers and envelopes, which both of its path units watch.
-    *(f"{DEFAULT_REMOTE_CPU_JOBS_ROOT}/{kind}" for kind in ("collected", "envelopes")),
-    *(f"{DEFAULT_REMOTE_CPU_JOBS_ROOT}/{kind}/team_scene_packet" for kind in
-      ("handoffs", "shadow", "fallback", "collected", "envelopes")),
-    # Older root-run GC created stranded/ under umask 0077. The owning
-    # dispatcher must be able to discover and resume its sealed deliveries.
-    DEFAULT_POLICY_DISPATCH_QUEUE_ROOT,
-    *(f"{DEFAULT_POLICY_DISPATCH_QUEUE_ROOT}/{name}" for name in
-      ("pending", "processing", "completed", "blocked", "stranded")),
-)
-DEFAULT_CONFIGURED_CONTROLS_PLAN_ROOT = (
-    "/etc/blueprint/task-evaluation-configured-controls-plans"
-)
-DEFAULT_CONFIGURED_CONTROLS_WEBAPP_SECRET = (
-    "/etc/blueprint/provider-secrets/blueprint_task_evaluation_launch_submit_secret"
-)
 DEFAULT_INTAKE_RUNTIME_DROP_IN = (
     "/etc/systemd/system/blueprint-pipeline-intake.service.d/"
     "90-blueprint-deploy-identity.conf"
 )
 DEFAULT_INTAKE_VERSION_URL = "http://127.0.0.1:8765/api/live-pipeline/version"
-DEFAULT_SCENE_CONFIGURATION_ENVIRONMENT_FILE = (
-    "/etc/blueprint/task-evaluation-scene-configuration-release.env"
-)
-DEFAULT_SCENE_CONFIGURATION_RUNTIME_ROOT = (
-    "/var/lib/blueprint/task-evaluation-inputs/system-runtimes"
-)
-DEFAULT_SPLAT_RENDER_PREREQUISITE_ROOT = (
-    "/var/lib/blueprint/task-evaluation-inputs/system-runtime-prerequisites/"
-    "splat-render-v1"
-)
-DEFAULT_ARTIFIXER_SOURCE_ROOT = (
-    "/var/lib/blueprint/task-evaluation-inputs/sources/artifixer-a392c4df"
-)
-DEFAULT_CONTENT_AGENTS_SOURCE_ROOT = (
-    "/var/lib/blueprint/task-evaluation-inputs/sources/"
-    "usd-content-agents-v0.5.2-36dbf3f2"
-)
 INTAKE_START_TIMEOUT_SECONDS = 300
 DEPLOY_RELEASE_PROVENANCE_NAME = "deploy-release-provenance.json"
 SUPERSEDED_ITERATION_PROVENANCE_NAME = (
@@ -775,56 +586,6 @@ class UntrustedDeploySourceError(ControlPlaneDeployError):
             if door_clone else ""
         )
 
-
-# ARTISAN's sealed runtime is about 10.8 GB in 39,000 files, and every release proves
-# it byte for byte several times (copy, package digests, service-account readback,
-# validation). On the 4-core control plane under its usual load that ran past the
-# old 30 min limit (2026-10-13). The door gives the whole deploy 3 h.
-SCENE_CONFIGURATION_PROVISION_TIMEOUT_SECONDS = 7200
-
-
-def _provision_scene_configuration_from_release(*, repository_root, source_commit,
-        readback_user, **paths) -> dict[str, Any]:
-    """Run target-release builders, never modules imported by the old deployer."""
-    repository = Path(repository_root).resolve()
-    command = [sys.executable,
-        str(repository / "scripts/provision_task_evaluation_scene_configuration_release.py"),
-        "--repository-root", str(repository), "--source-commit", source_commit,
-        "--readback-user", readback_user]
-    for key, value in paths.items():
-        if value is not None:
-            flag = "astra-blender-archive" if key == "astra_blender_archive_path" else key.replace("_", "-")
-            command.extend(["--" + flag, str(value)])
-    environment = dict(os.environ)
-    environment.update(PYTHONPATH=os.pathsep.join([str(repository / "src"), str(repository)]),
-                       PYTHONDONTWRITEBYTECODE="1")
-    if paths.get("artisan_vendor_reuse_plan") is not None:
-        from blueprint_pipeline.decision_evidence_contracts import canonical_digest
-        reuse = json.loads(Path(paths["artisan_vendor_reuse_plan"]).read_text())
-        if reuse.get("digest") != canonical_digest(reuse, digest_field="digest"):
-            raise ValueError("deploy_vendor_reuse_plan_changed")
-        # Every component/build temporary directory must share the SDK's device;
-        # otherwise package publication would copy the linked payload again.
-        environment["TMPDIR"] = reuse["staging_root"]
-    try:
-        result = subprocess.run(command, cwd=repository, env=environment,
-            check=True, capture_output=True, text=True,
-            timeout=SCENE_CONFIGURATION_PROVISION_TIMEOUT_SECONDS)
-        value = json.loads(result.stdout.strip().splitlines()[-1])
-    except (OSError, subprocess.SubprocessError, ValueError, IndexError) as exc:
-        # The receipt keeps only the code; the operator door captures this
-        # stream, so the builder's own error is not lost (2026-10-13 ARTISAN).
-        detail = getattr(exc, "stderr", None) or getattr(exc, "output", None) or ""
-        if isinstance(detail, bytes):
-            detail = detail.decode("utf-8", "replace")
-        print("scene_configuration_target_release_provision_failed: " + type(exc).__name__
-              + (": " + detail[-4000:] if detail else ""), file=sys.stderr, flush=True)
-        raise ValueError("scene_configuration_target_release_provision_failed") from exc
-    if (not isinstance(value, dict) or value.get("status") != "ready"
-            or value.get("source_commit") != source_commit
-            or not isinstance(value.get("environment"), dict)):
-        raise ValueError("scene_configuration_target_release_provision_receipt_invalid")
-    return value
 
 
 def _sha256_bytes(payload: bytes) -> str:
@@ -1034,74 +795,9 @@ def _install_release_provenance(
     return installed
 
 
-def _expanded_slots(lock_paths: Sequence[str]) -> list[Path]:
-    """Every concurrency slot, not just slot 0.
-
-    The launch lock became an N-slot semaphore so lanes stop queueing behind
-    the slowest run. A deploy that held only the historical filename would be
-    exclusive with slot 0 and blind to the rest -- which is worse than the
-    check it replaced, because it would look correct while swapping the release
-    under two live GPUs.
-    """
-
-    from blueprint_pipeline.vast_provider_adapter import vast_launch_lock_paths
-
-    expanded: list[Path] = []
-    for raw in lock_paths:
-        for slot in vast_launch_lock_paths(Path(raw).expanduser()):
-            if slot not in expanded:
-                expanded.append(slot)
-    return expanded
-
 
 DEFAULT_SERVICE_ACCOUNT = "blueprint"
 
-
-def _repair_paid_launch_lock_slots(
-    lock_paths: Sequence[str],
-    *,
-    owner_uid: int,
-    owner_gid: int,
-    chown: Any = os.chown,
-) -> dict[str, Any]:
-    """Give every existing lock slot back to the account that launches.
-
-    The launch lock is an N-slot semaphore, and a slot only counts if the
-    service account can open it. A paid-lane tool run once as root left
-    `slot1`/`slot2` owned `root:root` at 0644 on the live control plane, so the
-    authorized N=3 was really N=1 -- invisibly, because the lane holding slot 0
-    kept succeeding.
-
-    The runtime guard detects this on every service start but runs as the
-    service account and can never repair it. This is the only root-run repo
-    code that touches these files on every deploy, so the repair belongs here
-    rather than in an operator's remembered `chown`, which a rebuilt host never
-    performs. With the guard blocking on an unusable slot, an unrepaired host
-    refuses to start intake at all.
-
-    Absent slots are left alone: the guard creates those as the service account
-    at 0600, and `open("a+")` never changes an existing file's owner, so a slot
-    created correctly once survives every later root-run tool.
-    """
-
-    from blueprint_pipeline.vast_provider_adapter import vast_launch_gate_path
-
-    repaired: list[str] = []
-    gates = [vast_launch_gate_path(Path(raw).expanduser()) for raw in lock_paths]
-    for path in [*_expanded_slots(lock_paths), *gates]:
-        if not path.is_file():
-            continue
-        metadata = path.stat()
-        changed = False
-        if metadata.st_uid != owner_uid or metadata.st_gid != owner_gid:
-            chown(path, owner_uid, owner_gid)
-            changed = True
-        if stat.S_IMODE(metadata.st_mode) != 0o600:
-            path.chmod(0o600)
-            changed = True
-        if changed:
-            repaired.append(str(path))
-    return {"repaired_slots": repaired, "owner_uid": owner_uid, "owner_gid": owner_gid}
 
 
 def _service_account_ids(account: str) -> tuple[int, int] | None:
@@ -1355,372 +1051,6 @@ def _install_disk_reservation_runtime_prerequisites(
     }
 
 
-def _install_release_lease_root(lease_root: str | Path) -> dict[str, Any]:
-    """Create the directory that holds the sidecar leases of immutable bindings.
-
-    Only the root deploy writes sidecars, so the tree is root:root 0750.  A
-    symlink or a file where the tree belongs is refused rather than repaired.
-    """
-
-    root = Path(lease_root)
-    installed = os.geteuid() == 0
-    for path in (root, root / "bindings"):
-        if path.is_symlink() or (path.exists() and not path.is_dir()):
-            raise ControlPlaneDeployError("deploy_release_lease_root_unsafe")
-        path.mkdir(mode=0o750, exist_ok=True)
-        if installed:
-            os.chown(path, 0, 0)
-        path.chmod(0o750)
-    return {"status": "ready", "path": str(root / "bindings"), "mode": "0750",
-            "owner": "root" if installed else "deploying_user"}
-
-
-class _ProtectionRootCreated(Exception):
-    """Retirement created a missing protection root and must stop this time."""
-
-    def __init__(self, codes: list[str], roots: list[str]) -> None:
-        super().__init__(",".join(codes))
-        self.codes = codes
-        self.roots = roots
-
-
-def _install_release_protection_roots(
-    sources: ProtectionSources, *, account: str = DEFAULT_SERVICE_ACCOUNT
-) -> list[str]:
-    """Create, empty, the authorization and binding roots a host lacks.
-
-    Retirement treats a missing root as a source it cannot read.  On a fresh
-    host they may simply not exist yet (the host installer creates the
-    standing-authorization directory, but nothing creates the binding root
-    until a binding is published), so deploy creates them with the service
-    account's ownership (0750).  An existing root is never touched, and a
-    symlink or file in its place refuses.  A deploy that had to create one
-    retires nothing: an empty root proves nothing about what used to be in it.
-    """
-
-    created: list[str] = []
-    for root in (Path(sources.standing_authorization_dir), Path(sources.binding_root)):
-        if root.is_symlink() or (root.exists() and not root.is_dir()):
-            raise ControlPlaneDeployError("deploy_release_protection_root_unsafe")
-        if root.exists():
-            continue
-        root.mkdir(mode=0o750)
-        ids = _service_account_ids(account) if os.geteuid() == 0 else None
-        if ids is not None:
-            os.chown(root, ids[0], ids[1])
-        root.chmod(0o750)
-        created.append(str(root))
-    return created
-
-
-def _write_release_retirement_summary(
-    path: Path, result: Mapping[str, Any], *, source_commit: str, generated_at: float
-) -> dict[str, Any]:
-    """Replace the latest retirement summary atomically; never fail the deploy."""
-
-    summary = {
-        "schema_version": RELEASE_RETIREMENT_SUMMARY_SCHEMA,
-        "generated_at_epoch": generated_at,
-        "source_commit": source_commit,
-        **{key: value for key, value in result.items() if key != "summary"},
-    }
-    payload = (json.dumps(summary, indent=1, sort_keys=True) + "\n").encode("utf-8")
-    directory = path.parent
-    try:
-        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
-            raise OSError("release retention directory unsafe")
-        directory.mkdir(mode=0o750, exist_ok=True)
-        descriptor, temporary = tempfile.mkstemp(
-            prefix=f".{path.name}.", suffix=".tmp", dir=directory
-        )
-        try:
-            with os.fdopen(descriptor, "wb") as stream:
-                stream.write(payload)
-                stream.flush()
-                os.fchmod(stream.fileno(), 0o644)
-                os.fsync(stream.fileno())
-            os.replace(temporary, path)
-        except BaseException:
-            with contextlib.suppress(OSError):
-                os.unlink(temporary)
-            raise
-    except OSError as exc:
-        return {"status": "write_failed", "path": str(path), "error": type(exc).__name__}
-    return {"status": "written", "path": str(path), "mode": "0644"}
-
-
-def _retirement_protection_summary(
-    plan: Mapping[str, Any], protections: Mapping[str, Any]
-) -> dict[str, Any]:
-    return {
-        "protected_commit_count": len(plan["protected_commits"]),
-        "protected_by_kind": {
-            kind: len(commits) for kind, commits in plan["protected_by_kind"].items()
-        },
-        "protected_tree_count": plan["protected_tree_count"],
-        "lease_protected_tree_count": plan["lease_protected_tree_count"],
-        "lapsed_count": plan["lapsed_count"],
-        "migrated_binding_count": len(protections["migrated"]),
-        "renewed_lease_count": len(protections["renewed"]),
-        "warning_count": plan["warning_count"],
-        "alerts": list(plan["alerts"]),
-    }
-
-
-def _retire_superseded_release_trees(
-    *,
-    release_root: str | Path,
-    runtime_root: str | Path,
-    active_link: str | Path,
-    current_commit: str,
-    protection_sources: ProtectionSources,
-    keep_last: int,
-    state_root: str | Path | None = None,
-    extra_config_files: Sequence[str | Path] = (),
-    now: Callable[[], float] = time.time,
-    proc_root: str | Path = "/proc",
-    summary_path: str | Path | None = None,
-    lock_timeout_seconds: float = DEFAULT_RELEASE_LOCK_TIMEOUT_SECONDS,
-    source_repo: str | Path | None = None,
-    defer_deletion: bool = False,
-) -> dict[str, Any]:
-    """Explicitly retire superseded release and runtime trees.
-
-    This compatibility helper requires separate retirement authority; ordinary
-    deployment never calls it. Every release-reference publisher takes the reference
-    lock shared on its root: queue writers, the launch-profile publisher, the
-    standing-authorization materializer, release activation and the SAM
-    prefix binding writer.  Retirement holds each of those roots exclusively
-    only while it collects typed protection, plans, re-checks live processes
-    and renames each candidate into ``<root>/.retiring``, so no reference can
-    appear in between; walking and deleting the moved trees happens after
-    the locks are released (``_finish_release_retirement``; with
-    ``defer_deletion`` the caller runs it later, outside its own locks too),
-    and leftovers of an interrupted retirement are swept before they are
-    taken.  Anything the plan cannot prove safe is left in place and
-    reported; a retirement failure never fails a deploy whose surfaces
-    already moved.
-    """
-
-    roots: list[Path] = []
-    staged_roots = _release_retiring_roots(release_root, runtime_root)
-    renamed: list[dict[str, Any]] = []
-    fallback: list[dict[str, Any]] = []
-    swept: dict[str, Any] = {"deleted": [], "failed": []}
-
-    def in_use() -> list[str]:
-        return _live_release_commits(release_root, runtime_root=runtime_root, proc_root=proc_root)
-
-    try:
-        sources = protection_sources
-        extra = [Path(path) for path in extra_config_files if Path(path) not in sources.config_files]
-        if extra:
-            # The bootstrap this deploy installed may name a non-default
-            # machinery file; retirement must read the same configuration.
-            sources = dataclasses.replace(sources, config_files=(*sources.config_files, *extra))
-        # A previous retirement that stopped after renaming left trees that no
-        # reference can reach any more; they go before any lock is taken.
-        swept = _sweep_retiring_trees(staged_roots)
-        # The same directories publishers lock shared, plus this deploy's own
-        # state root (release activation locks it), each exactly once.
-        roots.extend(
-            publisher_lock_roots(sources, *([] if state_root is None else [state_root]))
-        )
-        with contextlib.ExitStack() as held:
-            for root in roots:
-                held.enter_context(
-                    release_reference_lock(
-                        root, exclusive=True, timeout_seconds=lock_timeout_seconds
-                    )
-                )
-            created_roots = _install_release_protection_roots(sources)
-            if created_roots:
-                created = [
-                    f"release_protection_root_created:{Path(path).name}" for path in created_roots
-                ]
-                raise _ProtectionRootCreated(created, created_roots)
-            _install_release_lease_root(sources.lease_root)
-            protections = collect_release_protections(sources, now=float(now()), migrate=True)
-            plan = build_release_retirement_plan(
-                release_root=release_root,
-                runtime_root=runtime_root,
-                active_link=active_link,
-                current_commit=current_commit,
-                protections=protections,
-                keep_last=keep_last,
-                now=now,
-                in_use_commits=in_use(),
-                measure_sizes=False,
-            )
-            if plan["status"] != "dry_run":
-                result: dict[str, Any] = {
-                    "status": "skipped",
-                    "blockers": list(plan["blockers"]),
-                    "plan_digest": plan["plan_digest"],
-                    "created_protection_roots": created_roots,
-                    **_retirement_protection_summary(plan, protections),
-                }
-            else:
-                receipt = apply_release_retirement_plan(
-                    plan,
-                    ack=RELEASE_RETIREMENT_ACK,
-                    active_link=active_link,
-                    release_root=release_root,
-                    in_use_now=lambda: set(in_use()),
-                )
-                renamed = list(receipt["renamed"])
-                fallback = list(receipt["direct_delete_fallback"])
-                result = {
-                    "status": "applied",
-                    "plan_digest": plan["plan_digest"],
-                    "receipt_digest": receipt["result_digest"],
-                    "unmanaged_children": list(plan["unmanaged_children"]),
-                    "skipped": list(receipt["skipped"]),
-                    "created_protection_roots": created_roots,
-                    **_retirement_protection_summary(plan, protections),
-                }
-    except _ProtectionRootCreated as created:
-        # The roots now exist for the next deploy, which retires normally.
-        result = {
-            "status": "skipped",
-            "reason": "protection_root_created",
-            "blockers": list(created.codes),
-            "created_protection_roots": list(created.roots),
-            "alerts": list(created.codes),
-        }
-    except (ReleaseReferenceLockError, ControlPlaneDeployError) as exc:
-        # Both carry typed codes, never host paths.
-        result = {"status": "blocked", "blockers": [str(exc)]}
-    except Exception as exc:  # the surfaces already moved; report, never fail the deploy
-        partial = getattr(exc, "release_retirement_receipt", None)
-        if isinstance(partial, Mapping):
-            renamed = list(partial.get("renamed") or [])
-            fallback = list(partial.get("direct_delete_fallback") or [])
-        result = {
-            "status": "blocked",
-            "blockers": [f"deploy_release_retirement_failed:{type(exc).__name__}"],
-        }
-    result["renamed"] = renamed
-    result["direct_delete_fallback"] = fallback
-    result["retired_commits"] = sorted({str(row["commit"]) for row in (*renamed, *fallback)})
-    result["swept"] = swept["deleted"]
-    result["deletion_failures"] = list(swept["failed"])
-    if result["status"] == "blocked":
-        result["alerts"] = [f"release_retirement_blocked:{result['blockers'][0]}"]
-    result["lock_roots"] = [str(root) for root in roots]
-    if defer_deletion:
-        return result
-    return _finish_release_retirement(
-        result,
-        retiring_roots=staged_roots,
-        source_repo=source_repo,
-        current_commit=current_commit,
-        summary_path=summary_path,
-        now=now,
-    )
-
-
-def _release_retiring_roots(release_root: str | Path, runtime_root: str | Path) -> list[Path]:
-    """Every managed root whose ``.retiring`` directory holds trees moved aside."""
-
-    return [
-        Path(release_root),
-        *(Path(runtime_root) / component for component in RELEASE_RUNTIME_COMPONENTS),
-    ]
-
-
-def _sweep_retiring_trees(roots: Sequence[Path]) -> dict[str, Any]:
-    """Delete what earlier retirements moved aside; never raises."""
-
-    try:
-        return delete_retiring_trees(roots)
-    except Exception as exc:
-        return {
-            "deleted": [],
-            "deleted_bytes": 0,
-            "shared_bytes": 0,
-            "failed": [{"path": "", "reason": f"deletion_failed:{type(exc).__name__}"}],
-        }
-
-
-def _prune_release_worktrees(source_repo: str | Path) -> dict[str, Any]:
-    """Make Git forget the release worktrees retirement deleted.  Never raises.
-
-    Release trees are worktrees of the source clone.  Retirement renames and
-    deletes them without ``git worktree remove``, so their registrations stay
-    behind and ``git worktree add`` later refuses the same path as "missing
-    but already registered", which would break a rollback to a retired
-    commit.  ``git worktree prune`` drops only registrations whose
-    directories are gone.
-    """
-
-    checkout = Path(source_repo).resolve()
-    argv = ["git", "-c", f"safe.directory={checkout}", "-C", str(checkout), "worktree", "prune"]
-    try:
-        completed = subprocess.run(  # nosec B603 B607 - fixed argv, no shell
-            argv, capture_output=True, text=True, check=False, timeout=120
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        return {"status": "failed", "error": type(exc).__name__}
-    if completed.returncode != 0:
-        return {"status": "failed", "returncode": completed.returncode}
-    return {"status": "pruned"}
-
-
-def _finish_release_retirement(
-    result: dict[str, Any],
-    *,
-    retiring_roots: Sequence[Path],
-    source_repo: str | Path | None,
-    current_commit: str,
-    summary_path: str | Path | None,
-    now: Callable[[], float] = time.time,
-    startup_sweep: Mapping[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Outside every lock: delete and measure what retirement moved aside, then report.
-
-    Runs after the publishers' locks and, in a deploy, after the paid-launch
-    gate and disk reservation are released, so no launch or publisher waits
-    while about ninety trees are deleted.  Then prunes the source clone's
-    registrations of the deleted worktrees, adds the deletion, the prune and
-    the alerts to the receipt, and writes the retirement summary.  Never
-    raises.
-    """
-
-    deletion = _sweep_retiring_trees(retiring_roots)
-    fallback = list(result.get("direct_delete_fallback") or [])
-    result["deleted"] = deletion["deleted"]
-    result["retired_bytes"] = deletion["deleted_bytes"] + sum(row["bytes"] for row in fallback)
-    result["shared_bytes"] = deletion.get("shared_bytes", 0) + sum(
-        row["shared_bytes"] for row in fallback
-    )
-    failures = [*result.get("deletion_failures", []), *deletion["failed"]]
-    if startup_sweep is not None:
-        result["startup_swept"] = list(startup_sweep["deleted"])
-        failures = [*startup_sweep["failed"], *failures]
-    result["deletion_failures"] = failures
-    result["worktree_prune"] = (
-        _prune_release_worktrees(source_repo)
-        if source_repo is not None
-        else {"status": "not_requested"}
-    )
-    alerts = list(result.get("alerts") or [])
-    rename_failures = sum(
-        1
-        for row in result.get("skipped") or []
-        if str(row.get("reason", "")).startswith(("rename_failed:", "direct_delete_failed:"))
-    )
-    if rename_failures:
-        alerts.append(f"release_retirement_rename_failed:{rename_failures}")
-    if failures:
-        alerts.append(f"release_retirement_deletion_failed:{len(failures)}")
-    result["alerts"] = alerts
-    if summary_path is not None:
-        result["summary"] = _write_release_retirement_summary(
-            Path(summary_path), result, source_commit=current_commit, generated_at=float(now())
-        )
-    return result
-
 
 _SANDBOX_DIRECTIVES = ("ReadWritePaths=", "ReadOnlyPaths=")
 _UNIT_PROVISIONABLE_PREFIX = "/var/lib/blueprint/"
@@ -1902,101 +1232,6 @@ def _install_scene_retirement_stores(*, root_prefix: str | Path | None = None) -
                      errno=getattr(exc, 'errno', None)) from exc
 
 
-def _capture_transfer_configuration(
-    unit_text: str, *, read_file: Callable[[Path], str] | None = None,
-) -> dict[str, Any] | None:
-    from blueprint_pipeline.capture_upload_prerequisites import load_configuration
-    from blueprint_pipeline.capture_upload_runtime import CaptureUploadRuntimeError
-    try:
-        return load_configuration(unit_text, read_file=read_file)
-    except CaptureUploadRuntimeError as exc:
-        raise ControlPlaneDeployError("deploy_" + str(exc)) from exc
-    except ValueError as exc:
-        raise ControlPlaneDeployError("deploy_capture_transfer_environment_invalid") from exc
-
-
-def _prepare_capture_transfer_runtime(*, release: Path, unit_text: str, account: str) -> dict[str, Any] | None:
-    from blueprint_pipeline.capture_upload_prerequisites import provision_runtime
-    from blueprint_pipeline.capture_upload_runtime import CaptureUploadRuntimeError
-    configuration = _capture_transfer_configuration(unit_text)
-    if configuration is None:
-        return None
-    ids = _service_account_ids(account)
-    if ids is None:
-        raise ControlPlaneDeployError("deploy_capture_transfer_service_account_missing")
-    try:
-        prerequisites = provision_runtime(configuration, owner_ids=ids, install_system_scanner=True)
-    except CaptureUploadRuntimeError as exc:
-        failure = ControlPlaneDeployError("deploy_" + str(exc))
-        if exc.diagnostic:
-            setattr(failure, "capture_upload_runtime_diagnostic", exc.diagnostic)
-        raise failure from exc
-    if _capture_transfer_configuration(unit_text) != configuration:
-        raise ControlPlaneDeployError("deploy_capture_transfer_configuration_changed")
-    controls = _verify_capture_transfer_runtime(release=release, unit_text=unit_text, account=account)
-    return {"prerequisites": prerequisites, "controls": controls}
-
-
-def _prepare_capture_transfer_from_source(source: Path, source_commit: str) -> dict[str, Any] | None:
-    code, unit_text = _git(
-        source, "show", f"{source_commit}:deploy/systemd/blueprint-pipeline-intake.service"
-    )
-    if code != 0:
-        raise ControlPlaneDeployError("deploy_capture_transfer_unit_unavailable")
-    return _prepare_capture_transfer_runtime(
-        release=Path(__file__).resolve().parents[1], unit_text=unit_text,
-        account=DEFAULT_SERVICE_ACCOUNT,
-    )
-
-
-def _verify_capture_transfer_runtime(*, release: Path, unit_text: str, account: str) -> dict[str, Any] | None:
-    from blueprint_pipeline.capture_upload_runtime import SCANNER_CONTROLS_TIMEOUT_SECONDS
-    configuration = _capture_transfer_configuration(unit_text)
-    if configuration is None:
-        return None
-    try:
-        result = subprocess.run(
-            ["/usr/sbin/runuser", "--user", account, "--", sys.executable,
-             "-m", "blueprint_pipeline.capture_upload_runtime"],
-            input=json.dumps(configuration), text=True, check=False, capture_output=True,
-            timeout=SCANNER_CONTROLS_TIMEOUT_SECONDS,
-            cwd=release, env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "LC_ALL": "C",
-                              "PYTHONPATH": str(release / "src"), "PYTHONDONTWRITEBYTECODE": "1"},
-        )
-        value = json.loads(result.stdout) if len(result.stdout) <= 16384 else {}
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        raise ControlPlaneDeployError("deploy_capture_transfer_runtime_probe_failed") from exc
-    if not isinstance(value, dict):
-        raise ControlPlaneDeployError("deploy_capture_transfer_runtime_probe_invalid")
-    if result.returncode != 0 or value.get("status") != "ready":
-        reason = value.get("reason", "capture_transfer_runtime_probe_failed")
-        if not isinstance(reason, str) or not re.fullmatch(r"capture_transfer_[a-z0-9_:]+", reason):
-            reason = "capture_transfer_runtime_probe_failed"
-        failure = ControlPlaneDeployError("deploy_" + reason)
-        diagnostic = value.get("diagnostic")
-        if (isinstance(diagnostic, dict) and set(diagnostic) == {
-                "control", "exit_code", "evidence_relative_path", "evidence_sha256"}
-                and diagnostic["control"] in {"clean", "known_test_signature"}
-                and type(diagnostic["exit_code"]) is int
-                and isinstance(diagnostic["evidence_relative_path"], str)
-                and re.fullmatch(r"runtime-preflight/[0-9a-f]{32}\.json", diagnostic["evidence_relative_path"])
-                and isinstance(diagnostic["evidence_sha256"], str)
-                and re.fullmatch(r"[0-9a-f]{64}", diagnostic["evidence_sha256"])):
-            setattr(failure, "capture_upload_runtime_diagnostic", diagnostic)
-        raise failure
-    controls = value.get("controls")
-    if (not isinstance(controls, dict)
-            or not all(isinstance(controls.get(key), dict) for key in ("clean", "known_test_signature"))
-            or value.get("provider_mutation_performed") is not False
-            or value.get("source_footage_processed") is not False
-            or value.get("robot_episode_executed") is not False
-            or type(controls["clean"].get("exit_code")) is not int
-            or controls["clean"]["exit_code"] != 0
-            or type(controls["known_test_signature"].get("exit_code")) is not int
-            or controls["known_test_signature"]["exit_code"] != 1):
-        raise ControlPlaneDeployError("deploy_capture_transfer_runtime_probe_invalid")
-    return value
-
 
 def _install_unit_sandbox_paths(
     *,
@@ -2097,328 +1332,8 @@ def _install_unit_sandbox_paths(
         "created_count": len(created),
         "created": created,
     }
-    intake_unit = release / "deploy/systemd/blueprint-pipeline-intake.service"
-    if root_prefix is None and intake_unit.is_file() and "blueprint-pipeline-intake.service" in units:
-        runtime = _verify_capture_transfer_runtime(
-            release=release, unit_text=intake_unit.read_text(encoding="utf-8"), account=account,
-        )
-        if runtime is not None:
-            receipt["capture_upload_runtime"] = runtime
     return receipt
 
-
-def _install_scene_object_discovery_runtime_directories(
-    *,
-    directories: Sequence[str] = DEFAULT_SCENE_OBJECT_DISCOVERY_RUNTIME_DIRECTORIES,
-    account: str = DEFAULT_SERVICE_ACCOUNT,
-) -> list[dict[str, Any]]:
-    """Install the no-spend discovery queue and materialization roots.
-
-    Exact-release deployment must be sufficient on an already-provisioned host;
-    requiring an operator to remember to rerun the broad bootstrap installer
-    leaves the newly installed path unit watching an absent directory.
-    """
-
-    account_ids = _service_account_ids(account)
-    if account_ids is None:
-        raise ControlPlaneDeployError(
-            f"deploy_scene_object_discovery_account_missing:{account}"
-        )
-    owner_uid, owner_gid = account_ids
-    receipts: list[dict[str, Any]] = []
-    for raw_path in directories:
-        path = Path(raw_path)
-        if not path.is_absolute():
-            raise ControlPlaneDeployError(
-                "deploy_scene_object_discovery_directory_not_absolute"
-            )
-        if path.is_symlink():
-            raise ControlPlaneDeployError(
-                f"deploy_scene_object_discovery_directory_symlink:{path}"
-            )
-        try:
-            path.mkdir(parents=True, exist_ok=True, mode=0o750)
-            if path.is_symlink() or not path.is_dir():
-                raise ControlPlaneDeployError(
-                    f"deploy_scene_object_discovery_directory_invalid:{path}"
-                )
-            os.chown(path, owner_uid, owner_gid)
-            path.chmod(0o750)
-            stat_result = path.stat()
-        except OSError as exc:
-            raise ControlPlaneDeployError(
-                f"deploy_scene_object_discovery_directory_install_failed:{path}"
-            ) from exc
-        if (
-            stat_result.st_uid != owner_uid
-            or stat_result.st_gid != owner_gid
-            or stat.S_IMODE(stat_result.st_mode) != 0o750
-        ):
-            raise ControlPlaneDeployError(
-                f"deploy_scene_object_discovery_directory_readback_mismatch:{path}"
-            )
-        receipts.append(
-            {
-                "path": str(path),
-                "account": account,
-                "owner_uid": owner_uid,
-                "owner_gid": owner_gid,
-                "mode": "0750",
-            }
-        )
-    return receipts
-
-
-def _install_episode_compilation_runtime_directories(
-    *,
-    directories: Sequence[str] = DEFAULT_EPISODE_COMPILATION_RUNTIME_DIRECTORIES,
-    account: str = DEFAULT_SERVICE_ACCOUNT,
-) -> list[dict[str, Any]]:
-    """Install every state watched or consumed by the episode queue units."""
-
-    account_ids = _service_account_ids(account)
-    if account_ids is None:
-        raise ControlPlaneDeployError(
-            f"deploy_episode_compilation_account_missing:{account}"
-        )
-    owner_uid, owner_gid = account_ids
-    receipts: list[dict[str, Any]] = []
-    for raw_path in directories:
-        path = Path(raw_path)
-        if not path.is_absolute():
-            raise ControlPlaneDeployError(
-                "deploy_episode_compilation_directory_not_absolute"
-            )
-        if path.is_symlink():
-            raise ControlPlaneDeployError(
-                f"deploy_episode_compilation_directory_symlink:{path}"
-            )
-        try:
-            path.mkdir(parents=True, exist_ok=True, mode=0o750)
-            if path.is_symlink() or not path.is_dir():
-                raise ControlPlaneDeployError(
-                    f"deploy_episode_compilation_directory_invalid:{path}"
-                )
-            metadata = path.stat()
-            if metadata.st_uid != owner_uid or metadata.st_gid != owner_gid:
-                os.chown(path, owner_uid, owner_gid)
-            if stat.S_IMODE(metadata.st_mode) != 0o750:
-                path.chmod(0o750)
-            readback = path.stat()
-        except OSError as exc:
-            raise ControlPlaneDeployError(
-                f"deploy_episode_compilation_directory_install_failed:{path}"
-            ) from exc
-        if (
-            readback.st_uid != owner_uid
-            or readback.st_gid != owner_gid
-            or stat.S_IMODE(readback.st_mode) != 0o750
-        ):
-            raise ControlPlaneDeployError(
-                f"deploy_episode_compilation_directory_readback_mismatch:{path}"
-            )
-        receipts.append(
-            {
-                "path": str(path),
-                "account": account,
-                "owner_uid": owner_uid,
-                "owner_gid": owner_gid,
-                "mode": "0750",
-            }
-        )
-    return receipts
-
-
-def _install_storage_pins_runtime_root(
-    *,
-    pins_root: str | Path = DEFAULT_PINS_ROOT,
-    account: str = DEFAULT_SERVICE_ACCOUNT,
-    chown: Any = os.chown,
-    stat_reader: Any = lambda path: path.stat(),
-) -> dict[str, Any]:
-    """Install the service-owned root required by every storage-pin writer."""
-
-    account_ids = _service_account_ids(account)
-    if account_ids is None:
-        raise ControlPlaneDeployError(
-            f"deploy_storage_pins_account_missing:{account}"
-        )
-    owner_uid, owner_gid = account_ids
-    root = Path(pins_root).expanduser()
-    if not root.is_absolute():
-        raise ControlPlaneDeployError("deploy_storage_pins_root_not_absolute")
-    if root.is_symlink():
-        raise ControlPlaneDeployError(
-            f"deploy_storage_pins_root_symlink:{root}"
-        )
-    try:
-        root.mkdir(parents=True, exist_ok=True, mode=0o750)
-        if root.is_symlink() or not root.is_dir():
-            raise ControlPlaneDeployError(
-                f"deploy_storage_pins_root_invalid:{root}"
-            )
-        metadata = stat_reader(root)
-        repaired = False
-        if metadata.st_uid != owner_uid or metadata.st_gid != owner_gid:
-            chown(root, owner_uid, owner_gid)
-            repaired = True
-            metadata = stat_reader(root)
-        if stat.S_IMODE(metadata.st_mode) != 0o750:
-            root.chmod(0o750)
-            repaired = True
-        readback = stat_reader(root)
-    except ControlPlaneDeployError:
-        raise
-    except OSError as exc:
-        raise ControlPlaneDeployError(
-            f"deploy_storage_pins_root_install_failed:{root}"
-        ) from exc
-    if (
-        readback.st_uid != owner_uid
-        or readback.st_gid != owner_gid
-        or stat.S_IMODE(readback.st_mode) != 0o750
-    ):
-        raise ControlPlaneDeployError(
-            f"deploy_storage_pins_root_readback_mismatch:{root}"
-        )
-    return {
-        "status": "ready",
-        "path": str(root),
-        "account": account,
-        "owner_uid": owner_uid,
-        "owner_gid": owner_gid,
-        "mode": "0750",
-        "repaired": repaired,
-    }
-
-
-def _install_configured_controls_runtime_prerequisites(
-    *,
-    plan_root: str = DEFAULT_CONFIGURED_CONTROLS_PLAN_ROOT,
-    webapp_secret: str = DEFAULT_CONFIGURED_CONTROLS_WEBAPP_SECRET,
-    account: str = DEFAULT_SERVICE_ACCOUNT,
-    root_uid: int = 0,
-    chown: Any = os.chown,
-    stat_reader: Any = lambda path: path.stat(),
-) -> dict[str, Any]:
-    """Provision the timer plan root and secret permission without reading it."""
-
-    account_ids = _service_account_ids(account)
-    if account_ids is None:
-        raise ControlPlaneDeployError(
-            f"deploy_configured_controls_account_missing:{account}"
-        )
-    owner_uid, owner_gid = account_ids
-    root = Path(plan_root)
-    secret = Path(webapp_secret)
-    if (
-        not root.is_absolute()
-        or not secret.is_absolute()
-        or root.is_symlink()
-        or secret.is_symlink()
-    ):
-        raise ControlPlaneDeployError(
-            "deploy_configured_controls_runtime_path_invalid"
-        )
-    try:
-        root.mkdir(parents=True, exist_ok=True, mode=0o750)
-        if not root.is_dir() or not secret.is_file():
-            raise ControlPlaneDeployError(
-                "deploy_configured_controls_runtime_prerequisite_missing"
-            )
-        root_metadata = stat_reader(root)
-        if root_metadata.st_uid != owner_uid or root_metadata.st_gid != owner_gid:
-            chown(root, owner_uid, owner_gid)
-        if stat.S_IMODE(root_metadata.st_mode) != 0o750:
-            root.chmod(0o750)
-        secret_metadata = stat_reader(secret)
-        if secret_metadata.st_uid != root_uid or secret_metadata.st_gid != owner_gid:
-            chown(secret, root_uid, owner_gid)
-        if stat.S_IMODE(secret_metadata.st_mode) != 0o440:
-            secret.chmod(0o440)
-        root_readback = stat_reader(root)
-        secret_readback = stat_reader(secret)
-    except OSError as exc:
-        raise ControlPlaneDeployError(
-            "deploy_configured_controls_runtime_prerequisite_install_failed"
-        ) from exc
-    if (
-        root_readback.st_uid != owner_uid
-        or root_readback.st_gid != owner_gid
-        or stat.S_IMODE(root_readback.st_mode) != 0o750
-        or secret_readback.st_uid != root_uid
-        or secret_readback.st_gid != owner_gid
-        or stat.S_IMODE(secret_readback.st_mode) != 0o440
-    ):
-        raise ControlPlaneDeployError(
-            "deploy_configured_controls_runtime_prerequisite_readback_mismatch"
-        )
-    return {
-        "plan_root": str(root),
-        "plan_root_owner_uid": owner_uid,
-        "plan_root_owner_gid": owner_gid,
-        "plan_root_mode": "0750",
-        "webapp_secret": str(secret),
-        "webapp_secret_owner_uid": root_uid,
-        "webapp_secret_owner_gid": owner_gid,
-        "webapp_secret_mode": "0440",
-        "secret_bytes_read": False,
-    }
-
-
-@contextlib.contextmanager
-def _holding_paid_launch_locks(lock_paths: Sequence[str]):
-    """Hold the provider's own launch lock for the whole deploy.
-
-    Checking whether a lock is held and then deploying is two steps, and a
-    launch can start between them -- which is exactly what happened on
-    2026-08-13: the check passed and the parallel lane acquired the lock 20
-    seconds later, mid-deploy.
-
-    `vast_provider_adapter` guards a paid launch with `fcntl.flock` on this
-    file, so taking the same lock makes deploy and launch genuinely exclusive
-    rather than politely sequenced. While the deploy holds it a launch refuses
-    with `vast_paid_launch_lock_busy`, which is the correct outcome: a run must
-    not start against a release that is being swapped underneath it.
-
-    Opened read-only and never created. The adapter creates this file as the
-    service account at 0600; a deploy running as root that created it first
-    would leave a file the service can never open again, taking every paid lane
-    down. A lock that does not exist yet means no adapter has ever launched
-    here, so there is nothing to be exclusive with.
-    """
-
-    handles: list[Any] = []
-    try:
-        for path in _expanded_slots(lock_paths):
-            try:
-                handle = path.open("r", encoding="utf-8")
-            except FileNotFoundError:
-                continue
-            except OSError as exc:
-                raise ControlPlaneDeployError(
-                    f"deploy_paid_launch_lock_unreadable:{path.name}"
-                ) from exc
-            try:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                handle.seek(0)
-                holder = handle.read(1000)
-                handle.close()
-                # Slots already taken are released by the `finally` below.
-                # Closing them here too made the unlock operate on a closed
-                # file, which raises ValueError -- not the OSError the cleanup
-                # suppresses -- so a refusal crashed instead of refusing.
-                raise ControlPlaneDeployError(
-                    "deploy_refused_paid_launch_in_flight:" + _holder_summary(holder)
-                ) from None
-            handles.append(handle)
-        yield
-    finally:
-        for handle in handles:
-            with contextlib.suppress(OSError):
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-                handle.close()
 
 
 #: A launch holds the gate shared only while taking a slot, so the wait is short.
@@ -2458,135 +1373,6 @@ def _holding_deploy_lock(state_root: Path, *, sleeper: Any = time.sleep, clock: 
         os.close(descriptor)
 
 
-@contextlib.contextmanager
-def _holding_paid_launch_gate(
-    lock_paths: Sequence[str],
-    *,
-    wait_seconds: float | None = None,
-    sleeper: Any = time.sleep,
-    clock: Any = time.monotonic,
-):
-    """Close paid launches for the deploy without waiting out runs in flight.
-
-    Holding every slot made a deploy wait for the longest paid run, and with
-    three slots busy a deploy could wait for hours. What the deploy must
-    exclude is a launch *starting* while the release is swapped (2026-08-13).
-    A run that started earlier runs on its own immutable release tree, which
-    retirement never removes while a live process uses it.
-
-    So the deploy takes the gate exclusively, which new launches take shared
-    while they acquire a slot, and also holds every free slot, so a process
-    still running pre-gate adapter code cannot start a launch either. Busy
-    slots are reported as in flight, not refused. Files are opened read-only
-    and never created, for the same ownership reason as the slots.
-    """
-
-    from blueprint_pipeline.vast_provider_adapter import vast_launch_gate_path
-
-    handles: list[Any] = []
-    in_flight: list[dict[str, Any]] = []
-    try:
-        for raw in lock_paths:
-            gate = vast_launch_gate_path(Path(raw).expanduser())
-            try:
-                handle = gate.open("r", encoding="utf-8")
-            except FileNotFoundError:
-                continue
-            except OSError as exc:
-                raise ControlPlaneDeployError(
-                    f"deploy_paid_launch_gate_unreadable:{gate.name}"
-                ) from exc
-            deadline = clock() + (
-                PAID_LAUNCH_GATE_WAIT_SECONDS if wait_seconds is None else wait_seconds
-            )
-            while True:
-                try:
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError:
-                    if clock() >= deadline:
-                        handle.close()
-                        raise ControlPlaneDeployError(
-                            "deploy_refused_paid_launch_gate_busy"
-                        ) from None
-                    sleeper(1.0)
-            handles.append(handle)
-        for path in _expanded_slots(lock_paths):
-            try:
-                handle = path.open("r", encoding="utf-8")
-            except FileNotFoundError:
-                continue
-            except OSError as exc:
-                raise ControlPlaneDeployError(
-                    f"deploy_paid_launch_lock_unreadable:{path.name}"
-                ) from exc
-            try:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                handle.seek(0)
-                holder = handle.read(1000)
-                handle.close()
-                in_flight.append({
-                    "slot": path.name,
-                    "holder": _holder_summary(holder),
-                    "pid": _holder_pid(holder),
-                })
-                continue
-            handles.append(handle)
-        yield in_flight
-    finally:
-        for handle in handles:
-            with contextlib.suppress(OSError, ValueError):
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-                handle.close()
-
-
-def _holder_pid(holder: str) -> int | None:
-    try:
-        record = json.loads(holder)
-    except (ValueError, json.JSONDecodeError):
-        return None
-    pid = record.get("pid") if isinstance(record, Mapping) else None
-    return pid if type(pid) is int and pid > 0 else None
-
-
-def _require_in_flight_runs_outside_units(
-    in_flight: Sequence[Mapping[str, Any]],
-    units: Sequence[str],
-    *,
-    proc_root: str | Path = "/proc",
-) -> None:
-    """A restart must never take down the controller of a live paid instance."""
-
-    for run in in_flight:
-        pid = run.get("pid")
-        if pid is None:
-            # A holder that names no process cannot be placed outside a unit.
-            raise ControlPlaneDeployError(
-                "deploy_refused_paid_launch_holder_unknown:" + str(run.get("holder"))
-            )
-        try:
-            cgroup = (Path(proc_root) / str(pid) / "cgroup").read_text(encoding="utf-8")
-        except OSError:
-            continue  # Gone: its slot is free again and nothing is restarted under it.
-        for unit in units:
-            if f"/{unit}" in cgroup:
-                raise ControlPlaneDeployError(
-                    f"deploy_refused_paid_launch_in_restarted_unit:{unit}:{run.get('holder')}"
-                )
-
-
-def _holder_summary(holder: str) -> str:
-    """Name the run that holds the lock, not the file that records it."""
-
-    try:
-        record = json.loads(holder)
-    except (ValueError, json.JSONDecodeError):
-        return "unparseable_holder"
-    if not isinstance(record, Mapping):
-        return "unparseable_holder"
-    return str(record.get("job_dir") or record.get("pid") or "unknown_holder")
-
 
 def _git(repo: Path, *arguments: str) -> tuple[int, str]:
     # As the checkout's owner: Git run as root here left the service clone unwritable to its account.
@@ -2595,7 +1381,6 @@ def _git(repo: Path, *arguments: str) -> tuple[int, str]:
         capture_output=True,
         text=True,
         check=False,
-        **git_run_options(repo),
     )
     return result.returncode, result.stdout.strip()
 
@@ -2653,209 +1438,6 @@ def _release_footprint_estimate(
     }
 
 
-SCENE_CONFIGURATION_TOOLCHAIN_MANIFEST = "task_evaluation_scene_configuration_toolchain.v1.json"
-SCENE_CONFIGURATION_STAGING_HEADROOM = 1.05
-#: A full ARTISAN-era build when no toolchain has been published to measure.
-SCENE_CONFIGURATION_STAGING_DECLARED_BYTES = 12 * 1024**3
-
-
-def _scene_configuration_staging_estimate(runtime_root: str | Path, commit: str) -> dict[str, Any] | None:
-    """What the provision step stages under the temporary directory for ``commit``.
-
-    A commit without a published toolchain has every component rebuilt there
-    in full (ARTISAN's Blender and site-packages, ArtiFixer) before publication
-    links unchanged bytes to earlier toolchains. On 2026-10-23 those 10.4 GB
-    were outside admission, and a deploy took the root disk to 6 GB free
-    mid-provision. The newest published toolchain's own file list is the
-    estimate. None when the commit's toolchain exists: the step reuses it.
-    """
-
-    root = Path(runtime_root).expanduser() / "scene-configuration"
-    if (root / commit).exists():
-        return None
-    target = tempfile.gettempdir()
-    try:
-        manifests = sorted(
-            (path for path in root.glob(f"*/{SCENE_CONFIGURATION_TOOLCHAIN_MANIFEST}")
-             if re.fullmatch(r"[0-9a-f]{40}", path.parent.name)),
-            key=lambda path: path.stat().st_mtime, reverse=True,
-        )
-    except OSError:
-        manifests = []
-    for manifest in manifests:
-        try:
-            files = json.loads(manifest.read_text(encoding="utf-8"))["files"]
-            size = sum(int(row["size_bytes"]) for row in files)
-        except (OSError, ValueError, KeyError, TypeError):
-            continue
-        return {
-            "bytes": math.ceil(size * SCENE_CONFIGURATION_STAGING_HEADROOM)
-            + RELEASE_ESTIMATE_BLOCK_BYTES * len(files),
-            "basis": "published_toolchain:" + manifest.parent.name,
-            "file_count": len(files),
-            "target_root": target,
-        }
-    return {
-        "bytes": SCENE_CONFIGURATION_STAGING_DECLARED_BYTES,
-        "basis": "declared_default",
-        "file_count": None,
-        "target_root": target,
-    }
-
-
-def _cache_linked_toolchain_bytes(files, *, runtime_root, staging_root) -> dict[str, int]:
-    """Toolchain files the ArtiFixer builder hard-links from the governed model cache.
-
-    The builder links the sealed VGG16 weights (0444) into its component and
-    copies only on ``EXDEV``; any other link failure stops the deploy. So when
-    the cached weights are a sealed regular file on the staging filesystem,
-    their bytes are never written by this deploy. ``{}`` when anything differs.
-    """
-    from blueprint_pipeline.public_scene_artifixer3d_bundle import (
-        RUNTIME_VGG16_WEIGHTS, VGG16_WEIGHTS_FILENAME, VGG16_WEIGHTS_SIZE_BYTES,
-    )
-
-    relative = ("components/artifixer3d_observed_object_removal/package/blueprint_runtime/"
-                + RUNTIME_VGG16_WEIGHTS)
-    cached = Path(runtime_root) / "public-model-cache" / VGG16_WEIGHTS_FILENAME
-    try:
-        info, staging = cached.lstat(), Path(staging_root).stat()
-    except OSError:
-        return {}
-    row = next((row for row in files if row.get("relative_path") == relative), None)
-    if (row is None or not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o444
-            or info.st_size != VGG16_WEIGHTS_SIZE_BYTES or int(row["size_bytes"]) != info.st_size
-            or info.st_dev != staging.st_dev):
-        return {}
-    return {relative: info.st_size}
-
-
-def _toolchain_directory_count(files) -> int:
-    directories = set()
-    for row in files:
-        parent = Path(str(row["relative_path"])).parent
-        while parent != Path(".") and parent not in directories:
-            directories.add(parent)
-            parent = parent.parent
-    return len(directories)
-
-
-def _bind_artisan_vendor_reuse(estimate, *, runtime_root, state_root,
-                             site_packages_root, blender_root):
-    """Only discount bytes the target builder is required to hard-link.
-
-    The vendor plan's files and the cache-linked model weights are links, not
-    writes; a link costs a directory entry, not a block. So the reservation is
-    the bytes still written (with the same headroom), a block for each written
-    file and each directory of the tree, and the usual overhead. On 2026-11-02
-    the full-file-count estimate held 1.16 GB per deploy for about 30 MiB
-    actually written (13.7 MB of new file bytes plus directories).
-    """
-    from blueprint_pipeline.artisan_vendor_reuse import prepare_vendor_reuse
-
-    prefix = "published_toolchain:"
-    if not estimate["basis"].startswith(prefix):
-        return None
-    previous = Path(runtime_root) / "scene-configuration" / estimate["basis"][len(prefix):]
-    directory = Path(state_root) / "deploy-vendor-reuse"
-    planning_started = time.monotonic()
-    plan = prepare_vendor_reuse(toolchain_root=previous, site_packages_root=site_packages_root,
-                               blender_root=blender_root,
-                               staging_device=previous.parent.stat().st_dev,
-                               previous_plans=directory)
-    if plan is None:
-        return None
-    planning_seconds = round(time.monotonic() - planning_started, 1)
-    files = json.loads((previous / SCENE_CONFIGURATION_TOOLCHAIN_MANIFEST).read_text())["files"]
-    unshared = sum(int(row["size_bytes"]) for row in files) - plan["shared_bytes"]
-    if unshared < 0:
-        raise ControlPlaneDeployError("deploy_vendor_reuse_size_invalid")
-    shared_paths = {row["published_path"] for row in plan["files"]}
-    cache_linked = _cache_linked_toolchain_bytes(files, runtime_root=runtime_root,
-                                                 staging_root=plan["staging_root"])
-    written = [row for row in files
-               if row["relative_path"] not in shared_paths and row["relative_path"] not in cache_linked]
-    written_bytes = sum(int(row["size_bytes"]) for row in written)
-    if written_bytes > unshared:
-        raise ControlPlaneDeployError("deploy_vendor_reuse_size_invalid")
-    directory_count = _toolchain_directory_count(files)
-    directory.mkdir(parents=True, exist_ok=True, mode=0o750)
-    path = directory / (plan["digest"][7:] + ".json")
-    payload = (json.dumps(plan, sort_keys=True) + "\n").encode()
-    try:
-        descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o444)
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
-    except FileExistsError:
-        if path.is_symlink() or path.read_bytes() != payload:
-            raise ControlPlaneDeployError("deploy_vendor_reuse_plan_changed") from None
-    estimate["full_copy_bytes"] = estimate["bytes"]
-    estimate["target_root"] = plan["staging_root"]
-    estimate["bytes"] = (math.ceil(written_bytes * SCENE_CONFIGURATION_STAGING_HEADROOM)
-                         + RELEASE_ESTIMATE_BLOCK_BYTES * (len(written) + directory_count)
-                         + RELEASE_ESTIMATE_OVERHEAD_BYTES)
-    estimate["vendor_reuse"] = {"path": str(path), "digest": plan["digest"],
-                               "shared_bytes": plan["shared_bytes"], "file_count": len(plan["files"]),
-                               "source_files_hashed": plan["source_files_hashed"],
-                               "source_bytes_hashed": plan["source_bytes_hashed"],
-                               "planning_seconds": planning_seconds,
-                               "cache_linked_bytes": sum(cache_linked.values()),
-                               "written_bytes": written_bytes, "written_file_count": len(written),
-                               "directory_count": directory_count}
-    return path
-
-
-def _release_runtime_trees(runtime_root: Path, commit: str) -> set[Path]:
-    """The per-release runtime trees, ``<runtime_root>/<component>/<commit>``, present now."""
-
-    try:
-        return {
-            path
-            for path in runtime_root.glob(f"*/{commit}")
-            if path.is_dir() and not path.is_symlink()
-        }
-    except OSError:
-        return set()
-
-
-def _created_release_usage(
-    *,
-    created_release_checkout: bool,
-    release_path: str | Path,
-    runtime_root: Path,
-    commit: str,
-    runtime_trees_before: set[Path],
-) -> TreeUsage | None:
-    """Allocated bytes and scan completeness, or None when nothing was created.
-
-    A redeploy that reuses an existing checkout and runtime trees costs nothing
-    to stage; recording it as a zero-byte sample would only drag the role's
-    measured footprint down, so it records no sample at all.
-    """
-
-    created_trees = _release_runtime_trees(runtime_root, commit) - runtime_trees_before
-    if not created_release_checkout and not created_trees:
-        return None
-    usages = ([tree_usage(release_path)] if created_release_checkout else []) + [
-        tree_usage(path) for path in sorted(created_trees)
-    ]
-    return TreeUsage(
-        allocated_bytes=sum(usage.allocated_bytes for usage in usages),
-        unreadable=sum(usage.unreadable for usage in usages),
-    )
-
-
-def _observe_created_release_usage(
-    reservation: DiskReservation, usage: TreeUsage | None,
-) -> None:
-    if usage is None:
-        return
-    reservation.observe(usage.allocated_bytes)
-    if usage.unreadable:
-        reservation.measurement_incomplete = True
-
 
 def _surface_commit(path: Path, *, name: str) -> str:
     """What commit does this surface *say* it is? Refuse if it cannot say."""
@@ -2874,10 +1456,6 @@ def _surface_commit(path: Path, *, name: str) -> str:
 
 
 def _move_source_checkout(repo: Path, commit: str) -> None:
-    owner = checkout_owner(repo)
-    if owner is not None:
-        # Give back what earlier root-run deploys left, so Git can run as the owner below.
-        repair_checkout_ownership(repo, owner_uid=owner[0], owner_gid=owner[1])
     if _git(repo, "status", "--porcelain")[1]:
         # Never carry a local edit across a deploy: it would be running code
         # that is on no commit at all.
@@ -2911,44 +1489,25 @@ def _restart_units(units: Sequence[str]) -> list[dict[str, Any]]:
     return restarted
 
 
-# The candidate release's own launch-catalog phase of its runtime env guard, run
-# read-only before the release link moves. On 2026-11-15 a release switched and
-# then intake's ExecStartPre (that guard) refused host profiles the new code
-# rejected; intake sat in a restart loop for 17 minutes. The projection is the
-# guard's own phase on the candidate's own code; the served catalog is not
-# rewritten. A candidate too old to carry either function is not judged here.
+
+# The candidate's own runtime guard, run on the candidate's own code with the environment its intake
+# unit would get, read-only before the release link moves. On 2026-11-15 a release switched and then
+# intake's ExecStartPre (that guard) refused host settings the new code rejected; intake sat in a restart
+# loop for 17 minutes. The probe reports the guard's own verdict and its blockers.
 _CANDIDATE_RUNTIME_GUARD_PROBE = r"""
-import json, os
+import json
 def done(status, phase=None, blockers=(), phases=()):
     print(json.dumps({"status": status, "phase": phase,
                       "blockers": [str(item)[:300] for item in blockers], "phases": list(phases)}))
     raise SystemExit(0)
-def failure(exc):
-    return type(exc).__name__ + ":" + str(exc)
 try:
     from blueprint_pipeline import production_runtime_env_guard as guard
+    report = guard.build_production_runtime_env_guard()
 except Exception as exc:
-    done("blocked", "guard_import", [failure(exc)])
-profile_env = getattr(guard, "LAUNCH_PROFILE_DIR_ENV", "BLUEPRINT_TASK_EVALUATION_LAUNCH_PROFILE_DIR")
-catalog_env = getattr(guard, "LAUNCH_PUBLIC_CATALOG_PATH_ENV", "BLUEPRINT_TASK_EVALUATION_LAUNCH_PUBLIC_CATALOG_PATH")
-profile_dir = (os.environ.get(profile_env) or "").strip()
-if not profile_dir or not (os.environ.get(catalog_env) or "").strip():
-    done("ready", phases=[{"phase": "launch_profile_catalog", "status": "not_configured"}])
-try:
-    from blueprint_pipeline import task_evaluation_launch_catalog as catalog
-except Exception as exc:
-    done("blocked", "launch_profile_catalog", [failure(exc)])
-check = getattr(guard, "_check_launch_profile_catalog", None)
-project = getattr(catalog, "build_catalog_payload", None)
-if check is None or project is None:
-    done("not_supported_by_candidate")
-try:
-    detail, blockers = check(lambda: {"status": "projected", "catalog_bytes": len(project(profile_dir))})
-except Exception as exc:
-    done("blocked", "launch_profile_catalog", [failure(exc)])
-if blockers:
-    done("blocked", "launch_profile_catalog", blockers)
-done("ready", phases=[{"phase": "launch_profile_catalog", **detail}])
+    done("blocked", "guard_import", [type(exc).__name__ + ":" + str(exc)])
+if report.get("status") != "ready":
+    done("blocked", "runtime_guard", report.get("blockers") or [])
+done("ready", phases=[{"phase": "runtime_guard", "status": "ready"}])
 """
 
 
@@ -3048,7 +1607,7 @@ def _unit_states(units: Sequence[str]) -> list[dict[str, str]]:
 def _return_to_previous_release(
     *, active: Path, previous_link: str | None, new_release_path: str | Path, source: Path,
     systemd_dir: str | Path, intake_runtime_drop_in: str | Path, units: Sequence[str],
-    paid_runs_in_flight: Sequence[Mapping[str, Any]], intake_version_url: str,
+    intake_version_url: str,
 ) -> dict[str, Any]:
     """Put the release link, source checkout and units back on the previous release, once.
 
@@ -3087,8 +1646,6 @@ def _return_to_previous_release(
         _install_intake_runtime_identity_drop_in(
             Path(intake_runtime_drop_in).expanduser(), source_repo=source, source_commit=commit
         )
-        step = "paid_runs_in_flight"
-        _require_in_flight_runs_outside_units(paid_runs_in_flight, units)
         step = "unit_restart"
         states = _restart_units(units)
         step = "intake_commit_proof"
@@ -3567,7 +2124,6 @@ def _restore_installed_path_units(
     always_arm_units: Sequence[str] = (),
     always_arm_authority_gated_units: Sequence[str] = (),
     always_arm_timer_units: Sequence[str] = (),
-    preserve_configured_controls_state: bool = False,
     held_units: Mapping[str, Mapping[str, Any]] | None = None,
     defer_start_verification: bool = False,
     disarm_units: Sequence[str] = (),
@@ -3585,8 +2141,6 @@ def _restore_installed_path_units(
     progression authority instead of misreporting it as no-spend.
     """
 
-    if preserve_configured_controls_state and arm_path_units:
-        raise ControlPlaneDeployError("deploy_conflicting_configured_controls_intent")
     receipts: list[dict[str, Any]] = []
     for entry in installed_units:
         unit = str(entry.get("unit") or "")
@@ -3617,10 +2171,7 @@ def _restore_installed_path_units(
             continue
         arm_no_spend = unit in always_arm_units
         arm_authority_gated = unit in always_arm_authority_gated_units
-        arm_progression = unit in always_arm_timer_units and not (
-            preserve_configured_controls_state
-            and unit in CONFIGURED_CONTROLS_AUTOMATION_UNITS
-        )
+        arm_progression = unit in always_arm_timer_units
         if sum((arm_no_spend, arm_authority_gated, arm_progression)) > 1:
             raise ControlPlaneDeployError(
                 f"deploy_automation_unit_authority_ambiguous:{unit}"
@@ -3814,90 +2365,6 @@ def _required_restart_units(units: Sequence[str]) -> tuple[str, ...]:
     return tuple(required)
 
 
-def _drain_agent_execution_before_release_switch(
-    *, expected_commit: str, config_path: str | Path = "/etc/blueprint/agent-execution.json"
-) -> dict[str, Any]:
-    """Quiesce the old agent while its matching worker can still perform cleanup."""
-    path = Path(config_path)
-    if not path.exists():
-        return {"status": "not_configured"}
-    from blueprint_pipeline.agent_execution.production import ProductionAgentService, ProductionConfig, _read_private
-    from blueprint_pipeline.agent_execution.release import drain, pending_cleanup
-    from blueprint_pipeline.agent_execution.journal import AgentJournal
-
-    config = ProductionConfig.model_validate_json(_read_private(path))
-    if config.source_commit == expected_commit:
-        return {"status": "already_bound", "source_commit": expected_commit}
-    if pending_cleanup(AgentJournal(config.state_root)) and (
-        _systemd_unit_state("blueprint-agent-execution.service").get("state") != "active"
-    ):
-        raise ControlPlaneDeployError("deploy_agent_cleanup_worker_not_active")
-    try:
-        service = ProductionAgentService(path, source_commit=config.source_commit)
-        result = drain(service, target_source_commit=expected_commit, timeout_seconds=30, drive_worker=False)
-    except Exception as exc:
-        raise ControlPlaneDeployError("deploy_agent_configuration_requires_clean_drain") from exc
-    if result["status"] != "drained":
-        raise ControlPlaneDeployError("deploy_agent_cleanup_reconciliation_pending")
-    return result
-
-
-AGENT_EXECUTION_UNIT = "blueprint-agent-execution.service"
-
-
-def _stop_and_disable_agent_worker() -> dict[str, Any]:
-    """Stop and disable the agent worker if the host has it; refuse unless it ends off."""
-
-    try:
-        load = subprocess.run(  # nosec B603 B607 - fixed argv, no shell
-            ["systemctl", "show", "--property=LoadState", "--value", AGENT_EXECUTION_UNIT],
-            capture_output=True, text=True, check=False, timeout=15,
-        ).stdout.strip() or "unknown"
-    except (OSError, subprocess.SubprocessError):
-        load = "unknown"
-    if load == "not-found":
-        return {"unit": AGENT_EXECUTION_UNIT, "load_state": load, "outcome": "absent"}
-    before = _systemd_unit_state(AGENT_EXECUTION_UNIT)
-    for verb in ("stop", "disable"):
-        _systemctl_verb(verb, AGENT_EXECUTION_UNIT, timeout=45)
-    after = _systemd_unit_state(AGENT_EXECUTION_UNIT)
-    if after["state"] != "inactive" or after["enabled"] == "enabled":
-        raise ControlPlaneDeployError("deploy_agent_worker_not_retired")
-    return {"unit": AGENT_EXECUTION_UNIT, "load_state": load, "before": before, "after": after,
-            "outcome": "already_off" if before["state"] == "inactive" and before["enabled"] != "enabled"
-            else "retired"}
-
-
-def _retire_agent_execution(
-    *, pre_activation_drain: Mapping[str, Any],
-    config_path: str | Path = "/etc/blueprint/agent-execution.json",
-) -> dict[str, Any]:
-    """Turn the agent worker off for good once nothing it owns still needs cleanup.
-
-    The agent service is retired (robot-team runs are removed).  Its worker is
-    stopped only after the pre-switch drain and with no task left whose provider
-    session still needs the worker's cleanup protocol; otherwise the release is
-    refused and the worker keeps running.  The config file is left in place.
-    """
-    path = Path(config_path)
-    if not path.exists():
-        return {"status": "not_configured", "worker": _stop_and_disable_agent_worker(),
-                "pre_activation_drain": dict(pre_activation_drain)}
-    from blueprint_pipeline.agent_execution.production import ProductionConfig, _read_private
-    from blueprint_pipeline.agent_execution.release import pending_cleanup
-    from blueprint_pipeline.agent_execution.journal import AgentJournal
-    if pre_activation_drain.get("status") not in {"drained", "already_bound"}:
-        raise ControlPlaneDeployError("deploy_agent_cleanup_reconciliation_pending")
-    try:
-        config = ProductionConfig.model_validate_json(_read_private(path))
-        pending = pending_cleanup(AgentJournal(config.state_root))
-    except Exception as exc:
-        raise ControlPlaneDeployError("deploy_agent_configuration_requires_clean_drain") from exc
-    if pending:
-        raise ControlPlaneDeployError("deploy_agent_cleanup_reconciliation_pending")
-    return {"status": "retired", "worker": _stop_and_disable_agent_worker(),
-            "pre_activation_drain": dict(pre_activation_drain)}
-
 
 _DRAINABLE_SERVICE = re.compile(r"blueprint-[A-Za-z0-9_.@-]+\.service")
 
@@ -4033,52 +2500,6 @@ def _draining_service_units(
         raise
 
 
-def _controls_lane_files(bootstrap: Path) -> dict[str, str | None] | None:
-    """Digests of the files the installer writes, or None when they cannot be named."""
-    from blueprint_pipeline.task_evaluation_controls_autoprovision_installation import (
-        DEFAULT_CATALOG, DEFAULT_CONFIG, DEFAULT_ENVIRONMENT,
-    )
-    try:
-        root = Path(json.loads(bootstrap.read_text(encoding="utf-8"))["config_root"])
-        digests: dict[str, str | None] = {}
-        for default in (DEFAULT_CATALOG, DEFAULT_CONFIG, DEFAULT_ENVIRONMENT):
-            path = root / Path(default).name
-            digests[str(path)] = (hashlib.sha256(path.read_bytes()).hexdigest()
-                                  if path.is_file() else None)
-        return digests
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-
-
-def _install_controls_autoprovision_lane(*, bootstrap: Path) -> dict[str, Any]:
-    """Install the controls lane; its own inputs never block the release.
-
-    The installer validates every retained robot asset before it writes
-    anything, so an asset refusal leaves the catalog, config and environment
-    pointer as the last successful install left them. The receipt names the
-    blocker and whether those files changed (compared before and after, or
-    ``not_determined``). The owner-store reader and the scene-progression
-    lookup read the installed config.
-    """
-    from blueprint_pipeline.task_evaluation_controls_autoprovision_installation import (
-        install_controls_autoprovision,
-    )
-
-    files_before = _controls_lane_files(bootstrap)
-    try:
-        return install_controls_autoprovision(bootstrap_path=bootstrap)
-    except (ValueError, OSError, KeyError, TypeError) as exc:
-        code = str(exc).split(":", 1)[0] if isinstance(exc, ValueError) else ""
-        if not re.fullmatch(r"[a-z][a-z0-9_]{0,159}", code):
-            code = "controls_autoprovision_installation_failed:" + type(exc).__name__
-        files_after = _controls_lane_files(bootstrap)
-        if files_before is None or files_after is None:
-            written: bool | str = "not_determined"
-        else:
-            written = files_before != files_after
-        return {"status": "blocked", "blocker": code, "bootstrap_path": str(bootstrap),
-                "configuration_written": written, "provider_mutation_performed": False}
-
 
 def _install_intake_runtime_identity_drop_in(
     drop_in: Path, *, source_repo: Path, source_commit: str
@@ -4119,8 +2540,6 @@ def _install_intake_runtime_identity_drop_in(
         # the system interpreter and silently drops production dependencies.
         f"BLUEPRINT_PIPELINE_PYTHON={Path(sys.executable).absolute()}\n"
         f"PYTHONPATH={source_repo / 'src'}\n"
-        "BLUEPRINT_SCENE_OBJECT_DISCOVERY_QUEUE_ROOT="
-        f"{DEFAULT_SCENE_OBJECT_DISCOVERY_QUEUE_ROOT}\n"
     )
     drop_in_content = (
         "# Managed by scripts/deploy_control_plane_commit.py.\n"
@@ -4177,80 +2596,6 @@ def _install_intake_runtime_identity_drop_in(
         "credential_values_recorded": False,
     }
 
-
-def _install_scene_configuration_environment(
-    path: Path, *, environment: Mapping[str, str]
-) -> dict[str, Any]:
-    """Atomically install exact-release, non-secret scene runtime bindings."""
-
-    expected_names = {
-        "BLUEPRINT_TASK_EVALUATION_SPLAT_RENDER_RUNTIME_ROOT",
-        "BLUEPRINT_TASK_EVALUATION_SCENE_CONFIGURATION_TOOLCHAIN_ROOT",
-        "BLUEPRINT_TASK_EVALUATION_LAUNCH_ACTIVATION_RELEASE_WINDOW_PREFIX",
-        "BLUEPRINT_TASK_EVALUATION_LAUNCH_ACTIVATION_DESTINATION_PREFIX",
-        "BLUEPRINT_ARTISAN_AUTHORING_MAX_COST_USD",
-    }
-    if (
-        set(environment) != expected_names
-        or path.is_symlink()
-        or (path.exists() and not stat.S_ISREG(path.stat().st_mode))
-        or any(
-            not value
-            or "\n" in value
-            or "\r" in value
-            or any(character.isspace() for character in value)
-            for value in environment.values()
-        )
-    ):
-        raise ControlPlaneDeployError("deploy_scene_configuration_environment_invalid")
-    content = (
-        "# Managed by scripts/deploy_control_plane_commit.py.\n"
-        "# Exact-release paths and public object-store prefixes only; no credentials.\n"
-        + "".join(f"{name}={environment[name]}\n" for name in sorted(environment))
-    )
-    temporary: Path | None = None
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            delete=False,
-        ) as handle:
-            temporary = Path(handle.name)
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(temporary, 0o644)
-        os.replace(temporary, path)
-        temporary = None
-        descriptor = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
-    except OSError as exc:
-        raise ControlPlaneDeployError(
-            "deploy_scene_configuration_environment_update_failed"
-        ) from exc
-    finally:
-        if temporary is not None:
-            with contextlib.suppress(OSError):
-                temporary.unlink()
-    payload = path.read_bytes()
-    if payload != content.encode("utf-8"):
-        raise ControlPlaneDeployError(
-            "deploy_scene_configuration_environment_readback_mismatch"
-        )
-    return {
-        "path": str(path),
-        "sha256": _sha256_bytes(payload),
-        "size_bytes": len(payload),
-        "mode": "0644",
-        "credential_values_recorded": False,
-        "environment_names": sorted(environment),
-    }
 
 
 def _verify_intake_runtime(
@@ -5296,35 +3641,11 @@ def deploy_control_plane_commit(
     iteration: bool = False,
     canary: bool = False,
     restart_units: Sequence[str] = DEFAULT_RESTART_UNITS,
-    paid_launch_locks: Sequence[str] = DEFAULT_PAID_LAUNCH_LOCKS,
     intake_runtime_drop_in: str | Path = DEFAULT_INTAKE_RUNTIME_DROP_IN,
     intake_version_url: str = DEFAULT_INTAKE_VERSION_URL,
     systemd_dir: str | Path = DEFAULT_SYSTEMD_DIR,
-    scene_configuration_environment_file: str | Path = (
-        DEFAULT_SCENE_CONFIGURATION_ENVIRONMENT_FILE
-    ),
-    scene_configuration_runtime_root: str | Path = (
-        DEFAULT_SCENE_CONFIGURATION_RUNTIME_ROOT
-    ),
-    splat_render_prerequisite_root: str | Path = (
-        DEFAULT_SPLAT_RENDER_PREREQUISITE_ROOT
-    ),
-    artifixer_source_root: str | Path = DEFAULT_ARTIFIXER_SOURCE_ROOT,
-    content_agents_source_root: str | Path = DEFAULT_CONTENT_AGENTS_SOURCE_ROOT,
-    cad_skill_source_root: str | Path = DEFAULT_CAD_SKILL_SOURCE_ROOT,
-    astra_blender_archive_path: str | Path | None = BLENDER_INSTALL_ROOT.parent / 'archives' / BLENDER_ARCHIVE_NAME,
-    authoring_backend: str | None = None,
-    artisan_root: str | Path | None = None,
-    artisan_site_packages_root: str | Path | None = None,
-    artisan_blender_root: str | Path | None = None,
-    configured_controls_autostart_intent_sources: Sequence[str] = (),
-    scene_preparation_bootstrap_file: str | Path = "/etc/blueprint/task-evaluation-scene-preparation-bootstrap.json",
-    controls_autoprovision_bootstrap_file: str | Path = "/etc/blueprint/task-evaluation-controls-autoprovision-bootstrap.json",
-    arm_path_units: bool = False,
-    preserve_configured_controls_state: bool = False,
     disk_reservation_root: str | Path | None = None,
-    release_protection_sources: ProtectionSources = DEFAULT_RELEASE_PROTECTION_SOURCES,
-    release_retirement_keep_last: int = DEFAULT_RELEASE_RETIREMENT_KEEP_LAST,
+    arm_path_units: bool = False,
     break_glass_notes_root: str | Path | None = None,
     door_holds_dir: str | Path = DEFAULT_DOOR_HOLDS_DIR,
     drain_units: Sequence[str] = (),
@@ -5345,12 +3666,6 @@ def deploy_control_plane_commit(
     _DEPLOY_ACTIVE_TRANSITION = False
     deploy_started = time.monotonic()
 
-    # Staging configured-controls autostart intents is retired with control search (owner,
-    # 2026-12-09): refused before any step runs.
-    if configured_controls_autostart_intent_sources:
-        raise ControlPlaneDeployError("deploy_configured_controls_autostart_intent_retired_2026_12_09")
-    if preserve_configured_controls_state and arm_path_units:
-        raise ControlPlaneDeployError("deploy_conflicting_configured_controls_intent")
     _validate_retired_trigger_units()
     source = Path(source_repo).expanduser().resolve()
     active = Path(active_link).expanduser()
@@ -5449,29 +3764,18 @@ def deploy_control_plane_commit(
         provenance_receipt.setdefault("promotion_eligible", True)
 
     disk_reservation = None
-    staging_reservation = None
     disk_reservation_runtime = None
     disk_reservation_estimate = None
-    artisan_vendor_reuse_plan = None
     if disk_reservation_root is not None:
         disk_reservation_runtime = _install_disk_reservation_runtime_prerequisites(
             disk_reservation_root
         )
         try:
-            # Scratch a stopped deploy left is reclaimed before this one is
-            # admitted; otherwise its bytes would refuse every later deploy.
-            try:
-                swept_staging = sweep_stale_staging(
-                    runtime_root=Path(scene_configuration_runtime_root).expanduser()
-                )
-            except OSError as exc:  # best effort: admission still decides
-                swept_staging = [f"sweep_failed:{type(exc).__name__}"]
             # Reserve what this release costs to stage, not a flat 2 GiB: on
             # 2026-09-26 the flat figure refused a deploy the disk could hold.
             disk_reservation_estimate = _release_footprint_estimate(
                 source, source_commit, reservation_root=disk_reservation_root
             )
-            disk_reservation_estimate["swept_stale_staging"] = swept_staging
             disk_reservation = reserve_control_plane_disk(
                 "control_plane_deploy",
                 target_root=releases,
@@ -5479,29 +3783,6 @@ def deploy_control_plane_commit(
                 reservation_root=disk_reservation_root,
                 workload="control_plane_release",
             )
-            # The provision step's scratch copy is admitted on the filesystem
-            # it lands on, before any copy starts, and freed when the step ends.
-            staging_estimate = _scene_configuration_staging_estimate(
-                scene_configuration_runtime_root, source_commit
-            )
-            if staging_estimate is not None:
-                from blueprint_pipeline.task_object_authoring_backend import default_backend
-                if (authoring_backend or default_backend()) == "artisan_v1" and all((
-                    artisan_site_packages_root, artisan_blender_root
-                )):
-                    artisan_vendor_reuse_plan = _bind_artisan_vendor_reuse(
-                        staging_estimate, runtime_root=scene_configuration_runtime_root,
-                        state_root=state, site_packages_root=artisan_site_packages_root,
-                        blender_root=artisan_blender_root)
-                disk_reservation_estimate["scene_configuration_staging"] = staging_estimate
-                staging_reservation = reserve_control_plane_disk(
-                    "control_plane_deploy",
-                    target_root=staging_estimate["target_root"],
-                    expected_bytes=staging_estimate["bytes"],
-                    reservation_root=disk_reservation_root,
-                    workload="scene_configuration_staging",
-                )
-                staging_estimate["reservation"] = staging_reservation.receipt()
         except ControlPlaneDiskBudgetError as exc:
             if disk_reservation is not None:
                 disk_reservation.release(outcome="blocked")
@@ -5519,7 +3800,6 @@ def deploy_control_plane_commit(
     # Where a deploy's minutes go is otherwise invisible; the receipt records
     # each stage so a slow deploy is a measurement, not a feeling.
     stage_timings: dict[str, float] = {}
-    capture_transfer_prerequisites = None
     stage_clock = [deploy_started]
     pause_clock: dict[str, float] = {}
 
@@ -5541,17 +3821,12 @@ def deploy_control_plane_commit(
     # before the paid locks are released, as before.
     with (
         disk_reservation or contextlib.nullcontext(),
-        staging_reservation or contextlib.nullcontext(),
         _holding_deploy_lock(state),
         contextlib.ExitStack() as pause,
     ):
         _mark_stage("admission_and_deploy_lock")
         if drain_units:
             _drain_unit_triggers(tuple(drain_units), automation_unit_names)
-        # Intake, the only unit that uses the capture-transfer runtime, is never
-        # paused, so this needs no pause; it still fails before the long build.
-        capture_transfer_prerequisites = _prepare_capture_transfer_from_source(source, source_commit)
-        _mark_stage("capture_transfer_prerequisites")
         staged_release = stage_task_evaluation_control_plane_release(
             source_repo=source,
             source_commit=source_commit,
@@ -5562,62 +3837,15 @@ def deploy_control_plane_commit(
             allow_unmerged_remote_commit=canary,
         )
         _mark_stage("release_checkout_staged")
-        # Record what this deploy really stages (the release checkout it created
-        # and the runtime trees it provisions) as the deploy role's footprint.
-        runtime_trees_root = Path(scene_configuration_runtime_root).expanduser()
-        runtime_trees_before: set[Path] = set()
-        if disk_reservation is not None:
-            runtime_trees_before = _release_runtime_trees(runtime_trees_root, source_commit)
-        try:
-            # Unnamed: the one builder setting (Astra until ARTISAN go-live).
-            from blueprint_pipeline.task_object_authoring_backend import default_backend
-            authoring_backend = authoring_backend or default_backend()
-            cad_sources_by_id = {}
-            cad_skill_sources = {"status": "not_required_for_artisan", "sources": []}
-            if authoring_backend != "artisan_v1":
-                cad_skill_sources = provision_production_cad_skill_sources(cad_skill_source_root)
-                cad_sources_by_id = {str(row["id"]): str(row["path"]) for row in cad_skill_sources["sources"]}
-            prerequisite = validate_splat_render_prerequisites(
-                root=splat_render_prerequisite_root,
-                repository_root=staged_release["release_path"],
-            )
-            prerequisite_entrypoints = prerequisite["entrypoints"]
-            scene_configuration_runtime = _provision_scene_configuration_from_release(
-                repository_root=staged_release["release_path"],
-                source_commit=source_commit,
-                runtime_root=scene_configuration_runtime_root,
-                node_executable=prerequisite_entrypoints["node"],
-                browser_root=prerequisite_entrypoints["browser_root"],
-                browser_executable=prerequisite_entrypoints["browser"],
-                node_modules_root=prerequisite_entrypoints["node_modules"],
-                artifixer_root=artifixer_source_root,
-                authoring_backend=authoring_backend,
-                artisan_root=artisan_root,
-                artisan_site_packages_root=artisan_site_packages_root,
-                artisan_blender_root=artisan_blender_root,
-                artisan_vendor_reuse_plan=artisan_vendor_reuse_plan,
-                content_agents_root=content_agents_source_root if authoring_backend != "artisan_v1" else None,
-                text_to_cad_root=cad_sources_by_id.get("text-to-cad"),
-                multi_agent_cad_root=cad_sources_by_id.get("multi-agent-cad"),
-                astra_blender_archive_path=astra_blender_archive_path if authoring_backend == "astra_cad_blender_v1" else None,
-                readback_user=DEFAULT_SERVICE_ACCOUNT,
-            )
-        except (ValueError, ProductionCadSkillSourcesError) as exc:
-            raise ControlPlaneDeployError(
-                f"deploy_scene_configuration_runtime_invalid:{exc}"
-            ) from exc
-        if staging_reservation is not None:
-            staging_reservation.release()  # the step removed its scratch copy
-        if disk_reservation is not None:
-            created_usage = _created_release_usage(
-                created_release_checkout=bool(staged_release.get("created_release_checkout")),
-                release_path=staged_release["release_path"],
-                runtime_root=runtime_trees_root,
-                commit=source_commit,
-                runtime_trees_before=runtime_trees_before,
-            )
-            _observe_created_release_usage(disk_reservation, created_usage)
-        _mark_stage("runtime_trees_provisioned")
+        # Record what this deploy really stages (the release checkout it created) as the deploy role's
+        # footprint. A redeploy that reuses a checkout records no sample at all: a zero would only drag
+        # the role's measured footprint down.
+        if disk_reservation is not None and staged_release.get("created_release_checkout"):
+            usage = tree_usage(staged_release["release_path"])
+            disk_reservation.observe(usage.allocated_bytes)
+            if usage.unreadable:
+                disk_reservation.measurement_incomplete = True
+        _mark_stage("release_footprint_observed")
 
         # The build needs no attestation, so a deploy can start at merge and overlap
         # main's CI. A commit that never gets one stops here, with nothing to restore.
@@ -5635,14 +3863,6 @@ def deploy_control_plane_commit(
             tuple(drain_units), wait_seconds=drain_seconds,
             installed_units=automation_unit_names, door_holds_dir=door_holds_dir,
         ))
-        paid_runs_in_flight = pause.enter_context(_holding_paid_launch_gate(paid_launch_locks))
-        pause_clock["gate_acquired"] = time.monotonic()
-        # The build left launches open, so a run may have started in a unit this
-        # deploy restarts. With the gate held that set can only shrink: refuse
-        # now, before anything moves, not after the release link has.
-        _require_in_flight_runs_outside_units(
-            paid_runs_in_flight, _required_restart_units(restart_units)
-        )
         automation_unit_states_before, quiesced_automation_units = pause.enter_context(
             _restore_path_unit_states_on_deploy_failure(
                 automation_unit_names, door_holds_dir=door_holds_dir,
@@ -5672,18 +3892,6 @@ def deploy_control_plane_commit(
             release_path=staged_release["release_path"]
         )
         _mark_stage("unit_sandbox_paths")
-        scene_configuration_environment = _install_scene_configuration_environment(
-            Path(scene_configuration_environment_file).expanduser(),
-            environment=scene_configuration_runtime["environment"],
-        )
-        bootstrap = Path(scene_preparation_bootstrap_file).expanduser()
-        if bootstrap.exists():
-            from blueprint_pipeline.task_evaluation_scene_preparation_installation import install_scene_preparation
-            scene_preparation_installation = install_scene_preparation(bootstrap_path=bootstrap)
-        else:
-            scene_preparation_installation = {"status": "not_configured", "bootstrap_path": str(bootstrap),
-                                              "provider_mutation_performed": False}
-        _mark_stage("scene_configuration_environment_installed")
         # Before anything switches: a release whose own guard would keep intake
         # from starting is refused here, and the pause stack restores triggers.
         candidate_runtime_guard = _check_candidate_runtime_guard(
@@ -5691,9 +3899,6 @@ def deploy_control_plane_commit(
             intake_runtime_drop_in=intake_runtime_drop_in,
         )
         _mark_stage("candidate_runtime_guard")
-        agent_pre_activation_drain = _drain_agent_execution_before_release_switch(
-            expected_commit=source_commit
-        )
         # Every refusal has passed; nothing has switched yet. A legacy trigger
         # left on would fire on the new code mid-release and fail, so triggers
         # this repository no longer ships go off first. A rollback leaves them
@@ -5749,67 +3954,14 @@ def deploy_control_plane_commit(
         switch_resumed = _resume_triggers_after_switch(switch_paused)
         switch_pause = {"units": switch_paused, "resumed": switch_resumed,
                         "seconds": round(time.monotonic() - switch_paused_at, 3)}
-        scene_object_discovery_runtime_directories = (
-            _install_scene_object_discovery_runtime_directories()
-        )
-        episode_compilation_runtime_directories = (
-            _install_episode_compilation_runtime_directories()
-        )
-        storage_pins_runtime = _install_storage_pins_runtime_root()
-        configured_controls_runtime = (
-            _install_configured_controls_runtime_prerequisites()
-        )
-        # The configured-controls intent registry is no longer installed,
-        # created or re-permissioned (retired with control search, owner
-        # 2026-12-09): an existing folder and its files are left exactly as
-        # they are, and nothing reads them on the launch path any more.
-        # Controls-autoprovision config + sealed content catalog + env pointer
-        # (Spec B). Runs BEFORE the unit restart so the config the
-        # env pointer names already exists when the worker reads it. The bootstrap
-        # is operator-owned; without it the worker stays in the legacy lane and
-        # BLUEPRINT_TASK_EVALUATION_CONTROLS_AUTOPROVISION_CONFIG stays unset, so
-        # progression is never pointed at a missing config (which fails closed).
-        controls_autoprovision_bootstrap = Path(
-            controls_autoprovision_bootstrap_file
-        ).expanduser()
-        if controls_autoprovision_bootstrap.exists():
-            controls_autoprovision_installation = _install_controls_autoprovision_lane(
-                bootstrap=controls_autoprovision_bootstrap,
-            )
-        else:
-            controls_autoprovision_installation = {
-                "status": "not_configured",
-                "bootstrap_path": str(controls_autoprovision_bootstrap),
-                "provider_mutation_performed": False,
-            }
-        # Half the deploys of 2026-10-30 spent ~5 minutes in the stage around
-        # this and half ~10 seconds; mark it so the next receipt says which step.
-        _mark_stage("controls_autoprovision_installed")
 
         runtime_binding = _install_intake_runtime_identity_drop_in(
             Path(intake_runtime_drop_in).expanduser(),
             source_repo=source,
             source_commit=commit,
         )
-        # Before the restart, not after: the runtime guard blocks a unit from
-        # starting on a lock slot the service account cannot use, so a host
-        # carrying a root-created slot would fail its own restart here.
-        service_ids = _service_account_ids(DEFAULT_SERVICE_ACCOUNT)
-        if service_ids is None:
-            lock_repair: dict[str, Any] = {
-                "status": "not_applicable_no_service_account",
-                "account": DEFAULT_SERVICE_ACCOUNT,
-                "repaired_slots": [],
-            }
-        else:
-            lock_repair = _repair_paid_launch_lock_slots(
-                paid_launch_locks, owner_uid=service_ids[0], owner_gid=service_ids[1]
-            )
-            lock_repair["status"] = "repaired"
-            lock_repair["account"] = DEFAULT_SERVICE_ACCOUNT
         _mark_stage("units_and_directories_installed")
         required_units = _required_restart_units(restart_units)
-        _require_in_flight_runs_outside_units(paid_runs_in_flight, required_units)
         try:
             restarted = _restart_units(required_units)
         except ControlPlaneDeployError as restart_error:
@@ -5828,7 +3980,7 @@ def deploy_control_plane_commit(
                     active=active, previous_link=previous_link,
                     new_release_path=release["release_path"], source=source,
                     systemd_dir=systemd_dir, intake_runtime_drop_in=intake_runtime_drop_in,
-                    units=required_units, paid_runs_in_flight=paid_runs_in_flight,
+                    units=required_units,
                     intake_version_url=intake_version_url,
                 )
             finally:
@@ -5838,7 +3990,6 @@ def deploy_control_plane_commit(
             intake_version_url, expected_commit=commit
         )
         _mark_stage("intake_restarted_and_proven")
-        agent_execution = _retire_agent_execution(pre_activation_drain=agent_pre_activation_drain)
         # Last inside the held locks: the queue watcher only starts watching
         # once the restarted intake has proven the new commit, and no launch
         # can slip in between the watcher restart and the lock release.
@@ -5852,7 +4003,6 @@ def deploy_control_plane_commit(
                     DEFAULT_ALWAYS_ARM_AUTHORITY_GATED_PATH_UNITS
                 ),
                 always_arm_timer_units=DEFAULT_ALWAYS_ARM_TIMER_UNITS,
-                preserve_configured_controls_state=preserve_configured_controls_state,
                 held_units=held_units,
                 defer_start_verification=True,
                 disarm_units=DEFAULT_PAUSED_LANE_DISARM_UNITS,
@@ -5861,16 +4011,13 @@ def deploy_control_plane_commit(
             automation_unit_state_receipts, door_holds_dir=door_holds_dir,
         )
         door_holds_warning = door_holds_warning or verification_warning
-        _mark_stage("agent_activated_and_triggers_rearmed")
+        _mark_stage("triggers_rearmed")
         pause_clock["rearmed"] = time.monotonic()
-    pause_clock["gate_released"] = time.monotonic()
     # How long jobs actually stood still, which the stage list alone hides:
-    # drained triggers from the drain, every other watcher from the quiesce,
-    # and new paid launches while the gate was held.
+    # drained triggers from the drain, every other watcher from the quiesce.
     trigger_pause_seconds = {
         "drained_triggers": round(pause_clock["rearmed"] - pause_clock["drain_started"], 3),
         "all_triggers": round(pause_clock["rearmed"] - pause_clock["quiesced"], 3),
-        "paid_launch_gate": round(pause_clock["gate_released"] - pause_clock["gate_acquired"], 3),
     }
 
     # Deployment authority does not authorize deletion. Leave even interrupted
@@ -5892,10 +4039,8 @@ def deploy_control_plane_commit(
     receipt: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "status": "deployed",
-        "preserve_configured_controls_state": preserve_configured_controls_state,
         "release_retirement": release_retirement,
         "unit_sandbox_paths": unit_sandbox_paths,
-        "capture_transfer_prerequisites": capture_transfer_prerequisites,
         "stage_timings_seconds": stage_timings,
         "trigger_pause_seconds": trigger_pause_seconds,
         "switch_pause": switch_pause,
@@ -5919,16 +4064,7 @@ def deploy_control_plane_commit(
         "created_release_checkout": staged_release["created_release_checkout"],
         "restarted_units": restarted,
         "candidate_runtime_guard": candidate_runtime_guard,
-        "agent_execution": agent_execution,
         "installed_systemd_units": installed_systemd_units,
-        "scene_object_discovery_runtime_directories": (
-            scene_object_discovery_runtime_directories
-        ),
-        "episode_compilation_runtime_directories": (
-            episode_compilation_runtime_directories
-        ),
-        "storage_pins_runtime": storage_pins_runtime,
-        "configured_controls_runtime": configured_controls_runtime,
         "paused_lane_disarm": _paused_lane_disarm_summary(automation_unit_state_receipts),
         "unshipped_trigger_retirement": _unshipped_trigger_retirement_summary(
             unshipped_trigger_receipts
@@ -5968,23 +4104,6 @@ def deploy_control_plane_commit(
         ],
         "intake_runtime_binding": runtime_binding,
         "intake_runtime": runtime,
-        "scene_configuration_runtime": scene_configuration_runtime,
-        "cad_skill_sources": cad_skill_sources,
-        "scene_configuration_environment": scene_configuration_environment,
-        "scene_preparation_installation": scene_preparation_installation,
-        "controls_autoprovision_installation": controls_autoprovision_installation,
-        # Every slot actually held, not the one base path the caller named.
-        # The lock is an N-slot semaphore, so recording the input would
-        # under-report what this deploy was exclusive with -- and a receipt
-        # that under-reports its own guarantee is the thing a later reader
-        # trusts.
-        "paid_launch_locks_held": [
-            str(path) for path in _expanded_slots(paid_launch_locks)
-            if path.name not in {run["slot"] for run in paid_runs_in_flight}
-        ],
-        # Runs that started before the deploy and kept their own release tree.
-        "paid_runs_in_flight": list(paid_runs_in_flight),
-        "paid_launch_lock_repair": lock_repair,
         "provider_mutation_performed": False,
         "raw_secret_values_recorded": False,
         "claim_boundary": (
@@ -6145,42 +4264,8 @@ def _finalize_deploy_receipt(
     return receipt
 
 
-# The operator door launches a deploy with only its validated DOOR_* values, so
-# the one task-object builder setting and ARTISAN's installed roots are read from
-# the root-owned control-plane settings file that every service already loads.
-# One file keeps the deploy's provisioned toolchain and new requests on one builder.
-BUILDER_SETTINGS_FILE = Path("/etc/blueprint/pipeline-control-plane.env")
-BUILDER_SETTING_KEYS = ("BLUEPRINT_TASK_OBJECT_AUTHORING_BACKEND", "BLUEPRINT_ARTISAN_UPSTREAM_ROOT",
-                        "BLUEPRINT_ARTISAN_SITE_PACKAGES_ROOT", "BLUEPRINT_ARTISAN_BLENDER_ROOT")
-
-
-def builder_settings(path: str | Path | None = None,
-                     environ: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The builder keys from the process environment, else from the settings file."""
-    path = BUILDER_SETTINGS_FILE if path is None else path
-    environ = os.environ if environ is None else environ
-    values = {key: environ[key] for key in BUILDER_SETTING_KEYS if environ.get(key)}
-    path = Path(path)
-    if len(values) < len(BUILDER_SETTING_KEYS) and path.is_file() and not path.is_symlink():
-        for line in path.read_text().splitlines():
-            key, separator, value = line.partition("=")
-            key = key.strip().removeprefix("export ").strip()
-            if separator and key in BUILDER_SETTING_KEYS and key not in values:
-                value = value.strip()
-                if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-                    value = value[1:-1]
-                if value:
-                    values[key] = value
-    return values
-
-
-def _settings_backend(settings: Mapping[str, str]) -> str:
-    from blueprint_pipeline.task_object_authoring_backend import default_backend
-    return default_backend(settings)
-
 
 def main(argv: Sequence[str] | None = None) -> int:
-    settings = builder_settings()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-repo", required=True)
     parser.add_argument(
@@ -6242,76 +4327,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             "Repeatable; the canonical intake unit is always restarted."
         ),
     )
-    parser.add_argument(
-        "--paid-launch-lock",
-        action="append",
-        default=None,
-        help=(
-            "A provider single-flight lock to check before activating. "
-            "Repeatable. Defaults to the canonical Vast paid-launch lock."
-        ),
-    )
     parser.add_argument("--receipt-out")
     parser.add_argument(
         "--intake-runtime-drop-in", default=DEFAULT_INTAKE_RUNTIME_DROP_IN
     )
     parser.add_argument("--intake-version-url", default=DEFAULT_INTAKE_VERSION_URL)
-    parser.add_argument(
-        "--scene-configuration-environment-file",
-        default=DEFAULT_SCENE_CONFIGURATION_ENVIRONMENT_FILE,
-    )
-    parser.add_argument(
-        "--scene-configuration-runtime-root",
-        default=DEFAULT_SCENE_CONFIGURATION_RUNTIME_ROOT,
-    )
-    parser.add_argument("--scene-preparation-bootstrap-file",
-                        default="/etc/blueprint/task-evaluation-scene-preparation-bootstrap.json")
-    parser.add_argument("--controls-autoprovision-bootstrap-file",
-                        default="/etc/blueprint/task-evaluation-controls-autoprovision-bootstrap.json")
-    parser.add_argument(
-        "--splat-render-prerequisite-root",
-        default=DEFAULT_SPLAT_RENDER_PREREQUISITE_ROOT,
-    )
-    parser.add_argument("--artifixer-source-root", default=DEFAULT_ARTIFIXER_SOURCE_ROOT)
-    parser.add_argument("--authoring-backend", choices=("artisan_v1", "astra_cad_blender_v1", "content_agents"), default=None,
-                        help="default: BLUEPRINT_TASK_OBJECT_AUTHORING_BACKEND (Astra until ARTISAN go-live)")
-    parser.add_argument("--artisan-root", default=settings.get("BLUEPRINT_ARTISAN_UPSTREAM_ROOT"))
-    parser.add_argument("--artisan-site-packages-root", default=settings.get("BLUEPRINT_ARTISAN_SITE_PACKAGES_ROOT"))
-    parser.add_argument("--artisan-blender-root", default=settings.get("BLUEPRINT_ARTISAN_BLENDER_ROOT"))
-    parser.add_argument(
-        "--content-agents-source-root", default=DEFAULT_CONTENT_AGENTS_SOURCE_ROOT
-    )
-    parser.add_argument(
-        "--cad-skill-source-root", default=DEFAULT_CAD_SKILL_SOURCE_ROOT
-    )
-    parser.add_argument(
-        "--astra-blender-archive", type=Path,
-        default=BLENDER_INSTALL_ROOT.parent / 'archives' / BLENDER_ARCHIVE_NAME,
-        help="Verified official Linux Blender archive to seal with the Astra authoring runtime.",
-    )
-    # Accepted and ignored so an older door script that still passes it keeps
-    # working: the intent registry is no longer installed (owner, 2026-12-09).
-    parser.add_argument(
-        "--configured-controls-autostart-intent-root", default=None, help=argparse.SUPPRESS
-    )
-    parser.add_argument(
-        "--configured-controls-autostart-intent",
-        action="append",
-        default=None,
-        help=(
-            "Retired with control search (owner, 2026-12-09): passing it is refused "
-            "before any step runs."
-        ),
-    )
-    parser.add_argument(
-        "--preserve-configured-controls-state",
-        action="store_true",
-        help=(
-            "Preserve the current enabled and active state of the configured-controls "
-            "progression timer and path, including an operator pause. Other automation "
-            "retains its normal deployment behavior. Incompatible with --arm-path-units."
-        ),
-    )
     parser.add_argument(
         "--drain-unit",
         action="append",
@@ -6346,9 +4366,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         ),
     )
     args = parser.parse_args(argv)
-    if args.configured_controls_autostart_intent:
-        parser.error("deploy_configured_controls_autostart_intent_retired_2026_12_09: staging "
-                     "configured-controls intents is retired (owner, 2026-12-09)")
 
     try:
         # Before the deploy function, so a refused source reserves no disk,
@@ -6367,30 +4384,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             iteration=args.iteration,
             canary=args.canary,
             restart_units=tuple(args.restart_unit or ()),
-            paid_launch_locks=tuple(args.paid_launch_lock or DEFAULT_PAID_LAUNCH_LOCKS),
             intake_runtime_drop_in=args.intake_runtime_drop_in,
             intake_version_url=args.intake_version_url,
             systemd_dir=args.systemd_dir,
-            scene_configuration_environment_file=(
-                args.scene_configuration_environment_file
-            ),
-            scene_configuration_runtime_root=args.scene_configuration_runtime_root,
-            scene_preparation_bootstrap_file=args.scene_preparation_bootstrap_file,
-            controls_autoprovision_bootstrap_file=args.controls_autoprovision_bootstrap_file,
-            splat_render_prerequisite_root=args.splat_render_prerequisite_root,
-            artifixer_source_root=args.artifixer_source_root,
-            content_agents_source_root=args.content_agents_source_root,
-            cad_skill_source_root=args.cad_skill_source_root,
-            astra_blender_archive_path=args.astra_blender_archive,
-            authoring_backend=args.authoring_backend or _settings_backend(settings),
-            artisan_root=args.artisan_root,
-            artisan_site_packages_root=args.artisan_site_packages_root,
-            artisan_blender_root=args.artisan_blender_root,
-            configured_controls_autostart_intent_sources=tuple(
-                args.configured_controls_autostart_intent or ()
-            ),
             arm_path_units=args.arm_path_units,
-            preserve_configured_controls_state=args.preserve_configured_controls_state,
             disk_reservation_root=(
                 Path(args.state_root).expanduser() / "disk-reservations"
             ),

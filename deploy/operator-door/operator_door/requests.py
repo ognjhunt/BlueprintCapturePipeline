@@ -16,30 +16,12 @@ Spool layout under ``<state_root>/requests``::
 Only commits already on ``origin/main`` can be deployed: a ``deploy`` token lets
 its holder get merged code running as root, and nothing more. Arbitrary pushed
 branches (canary deploys) and candidate-code stage replays are deliberately not
-offered, because either would run unreviewed code as root. ``retire-scene-workspace``
-(``operate``) runs the active release's own retention module for one scene: a plan,
-or with ``apply`` a retirement that deletes nothing it cannot restore.
-``purge-experiment-folder`` (``operate``) runs the door's own ``experiment_purge`` for
+offered, because either would run unreviewed code as root. ``purge-experiment-folder`` (``operate``) runs the door's own ``experiment_purge`` for
 one owner-approved old experiment folder: a plan, or with ``apply`` its contents deleted
 for good once no process, mount or recent write touches it.
-``provider-output-resume`` (``operate``) runs the active release's
-``provider_output_promotion resume`` for one streamed policy-canary attempt,
-as the service user: promotion, the gated cleanup, the absence proof and, with
-``ingest``, the needed members' ingestion. It runs no new code.
-``retire-parked-delivery`` (``operate``) plans, or with ``apply`` performs, the
-active release's owner-approved retirement of one parked website preparation
-delivery (``website_preparation_delivery_retirement``): one capture-relative path
-of the shape the delivery index keys, and the owner's approval text. It moves
-that delivery's record to its terminal ``retired`` state, keeping every field;
-it changes nothing else, deletes nothing, starts no compute and moves no money.
-``test-job-retry-now`` (``operate``) runs the active release's ``internal_test_job_retry_now`` for one internal test
-job, as the service user, with no network: it sets that job's scheduled Atlas preview and preparation retries due now,
-at most once per release, and changes no count, wall, grant, spend or admission.
-``test-company`` (``operate``) runs the active release's ``internal_test_company_door`` as the service user: one signed
-call to the website for Blueprint's internal test company (ensure it, send it one internal test job, answer for it on
-one, press the site's Accept for it on one, one test job's site link, read its page of one, or ask one date's outcome
-questions of its introduction on one now). The website opens internal test jobs only to that company. The door spends nothing itself; a model pass the website's path starts (the screening
-of words, a page read's job brief) is held by the website against the job's USD 40 cap.
+Kinds of lanes that no longer exist (scene workspaces, lane scratch, owner census,
+selected handoff, provider output resume, parked-delivery retirement, internal test jobs
+and company) are not admitted; their ids stay readable.
 """
 
 from __future__ import annotations
@@ -73,113 +55,23 @@ _SCOPES = {
     "hold": "operate",
     "release-hold": "operate",
     "door-upgrade": "deploy",
-    # Plans or retires one website scene workspace with the active release's own module; it
-    # runs no new code, and the module deletes nothing it cannot restore.
-    "retire-scene-workspace": "operate",
-    "restore-scene-workspace": "operate",
-    "lane-scratch": "operate",
-    "owner-census-decision": "operate",
-    "retire-scene": "operate",
-    "restore-scene": "operate",
-    "legacy-owner-census": "operate",
-    # Resumes one streamed canary attempt's promotion/ingestion with the active release's module.
-    "provider-output-resume": "operate",
-    "selected-handoff": "operate",
-    # One owner-approved spend/attempt ceiling grant for a sealed scene intent.
-    # Retires one parked website preparation delivery on the owner's recorded approval.
-    "retire-parked-delivery": "operate",
-    # Starts one internal test job through the website's signed internal route; its spend passes every paid admission.
-    "test-job": "operate",
-    # Brings one internal test job's next attempt forward to now, once per release; timing only, no network.
-    "test-job-retry-now": "operate",
-    # Acts for Blueprint's internal test company on internal test jobs only: one signed website call; nothing is spent.
-    "test-company": "operate",
     # Plans, or with apply empties, one owner-approved old experiment folder named in
     # experiment_purge.FOLDERS. It runs the door's own module; nothing can be restored.
     "purge-experiment-folder": "operate",
 }
 if DISPATCHER_HOLD_ONLY:
-    # Preserve the installed d78ee479 controls plus the approved dispatcher gate.
-    # The API and privileged spool reader share this exact request allowlist.
-    # Production provenance uses the existing deploy operation. The owner also
-    # approved receipt-bound single-handoff dispatch and bounded existing Atlas
-    # job status/requeue; the legacy inspect mode stays refused. The owner also
-    # approved (2026-10-31) the time-only scene intent window extension: it
-    # writes one sealed record, starts no compute and moves no money. The
-    # owner approved (2026-11-01) the scene budget grant the same way: a
-    # preview, then an apply bound to that preview's digest, appending one
-    # owner-approved ceiling record; it starts no compute itself. The owner
-    # approved (2026-11-02, verbatim: "approve adding preparation-reissue to
-    # the operator door's restricted profile") the preparation re-issue: it
-    # acts only on a completed preparation whose grant the owner renewed (the
-    # renewal names the owner as approver), recomputes CPU inputs, buys
-    # nothing, and leaves every money check to the intake. The owner
-    # approved (2026-11-06, verbatim: "yes retire the 7") retiring the parked
-    # preparation deliveries: one parked delivery's record moves to its
-    # terminal state with that approval on it; nothing is deleted, no compute
-    # starts and no money moves. The owner approved (2026-11-15, verbatim: "i
-    # thought the whole point was that YOU could submit and do everything, i
-    # dont need to do it? and yes - already pre--approve the upgrade/test
-    # videos, etc.") starting internal test jobs through the door: one signed
-    # call to the website's test-job route; the job's spend passes every paid
-    # admission a site's job does, and no limit changes. The owner approved
-    # (2026-11-18, answering "Add workspace cleanup (retire-scene-workspace:
-    # plan first, then apply behind a receipt; restore available) to the
-    # operator door's owner-approved fenced list, so I can free disk by
-    # retiring finished test jobs' workspaces?" with "Yes, add it") scene
-    # workspace retirement and its restore: a plan by default; an apply
-    # re-proves every retention check under the listener's ledger locks,
-    # archives what Firebase Storage does not hold and writes a replayable
-    # receipt before removing anything; restore puts a retired workspace back
-    # from that receipt. Neither starts compute or moves money. The owner
-    # approved (2026-11-18, answering "Build a door command that permanently
-    # deletes exactly these three old experiment folders on the host (after I
-    # verify nothing uses them): atlas-beta-dishwasher-20261021,
-    # flora-episode-benchmarks, g1-841757-development (~60 GB)?" with "Yes,
-    # delete those 3 (Recommended)") purging old experiment folders: a plan by
-    # default; an apply empties one folder named in experiment_purge.FOLDERS
-    # after proving no process, mount or recent write touches it, behind a
-    # receipt. g1-841757-development and the other G1 leftovers, each under its
-    # own parent, are admitted too: the owner approved them on 2026-12-12 once
-    # G1 had left the service. It starts no compute and moves no money.
-    # The owner approved (2026-11-25, answering "Approve \"retry now\" for test jobs. Without it, every
-    # test retry after a fix waits hours." with "i approve") bringing one internal test job's scheduled
-    # retries forward to now (test-job-retry-now): at most once per release, as the service user with no
-    # network; it changes no count, wall, grant, spend or admission, and the job's next step asks every
-    # one of them again. A site's job is refused: only the door's own test jobs. The owner approved (2026-11-25,
-    # answering how the internal test company's buttons are pressed with "Both": "I add the signed route so I can test
-    # repeatedly by myself, and you click through once") acting for Blueprint's internal test company
-    # (test-company): one signed website call to ensure it, send it one internal test job, answer for it on one, or
-    # get one test job's site link. The website opens internal test jobs to that company only, its emails go to the
-    # owner's own inbox only, and its introductions are never billable; nothing is spent.
-    _SCOPES = {kind: scope for kind, scope in _SCOPES.items()
-               if kind in {"deploy", "unit", "door-upgrade", "hold", "release-hold", "selected-handoff",
-                           "retire-parked-delivery", "test-job", "test-job-retry-now", "test-company",
-                           "retire-scene-workspace", "restore-scene-workspace", "purge-experiment-folder"}}
+    # The restricted profile admits the same kinds as the full door, less nothing: every
+    # kind left is a deploy, a unit or hold request, a door upgrade or the folder purge.
+    pass
 _COMMIT = re.compile(r"[0-9a-f]{40}")
-_TEST_JOB_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{7,127}")
-_TEST_JOB_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}")
-_TEST_JOB_FOOTAGE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
-# The website's id for a test job (Blueprint-WebApp server/routes/internal-test-jobs.ts internalTestJobId).
-_TEST_JOB_ID = re.compile(r"itest-[0-9a-f]{40}")
-# The answers a company gives on the website (Blueprint-WebApp client/src/lib/companyResponses.ts).
-_COMPANY_ANSWER_STATES = ("interested", "declined", "needs_something", "tested_can_do", "tested_cannot_yet")
-# The dates an introduction's outcome question is asked on (Blueprint-WebApp server/utils/jobOutcomes.ts).
-_OUTCOME_QUESTION_DAYS = (14, 45, 90)
+_LEASE_DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 # A short logged reason to deploy past a live activation; the same pattern as
 # activation_hold.OVERRIDE_REASON. "fixes_live_activation" is the usual one.
 ACTIVATION_HOLD_OVERRIDE = re.compile(r"[a-z0-9][a-z0-9_:.-]{0,63}")
-# The grammar the Pub/Sub listener accepts for a scene id and a GCS bucket.
-_SCENE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
-_BUCKET = re.compile(r"[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]")
-# A capture's path under the handoff storage root, the shape the preparation delivery index keys
-# (website_preparation_delivery_retirement.CAPTURE_PATH): it reaches a unit's writable paths.
-_DELIVERY_CAPTURE = re.compile(
-    r"[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]/scenes/site-[A-Za-z0-9][A-Za-z0-9._-]{0,122}"
-    r"/captures/(?:walkthrough|supplement)-[A-Za-z0-9][A-Za-z0-9._-]{0,114}")
 #: Kinds the door no longer admits. Their ids stay readable so ``requests`` and ``show``
 #: still list and read the outcomes those requests already wrote; nothing admits them.
-_RETIRED_KINDS = ("confirm-owner-success-contract", "extend-scene-execution-window")
+_RETIRED_KINDS = ("confirm-owner-success-contract", "extend-scene-execution-window",
+                  "retire-scene-workspace", "restore-scene-workspace", "lane-scratch", "owner-census-decision", "retire-scene", "restore-scene", "legacy-owner-census", "provider-output-resume", "selected-handoff", "retire-parked-delivery", "test-job", "test-job-retry-now", "test-company")
 _REQUEST_ID = re.compile(
     r"[0-9]{8}T[0-9]{6}Z-("
     + "|".join(re.escape(kind) for kind in sorted({*_SCOPES, *_RETIRED_KINDS}))
@@ -188,12 +80,6 @@ _REQUEST_ID = re.compile(
 _UNIT_ACTIONS = ("start", "reset-failed", "stop", "restart")
 _TRIGGER_ONLY_ACTIONS = ("stop", "restart")
 _HOLD_OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,63}\Z")
-_LANE_PART = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\Z")
-_LEASE_DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
-# A policy-canary dispatch directory name (the activation id).
-_CANARY_RUN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
-# A scene intent id.
-_INTENT_ID = re.compile(r"scene-[0-9a-f]{64}\Z")
 # Timers that protect money or cleanup are never paused through the door.
 _SAFETY_CRITICAL = re.compile(
     r"spend-guard|watchdog|teardown|reaper|provider-zero|"
@@ -230,6 +116,25 @@ RETIRED_HOLD_UNITS = (
     "blueprint-task-evaluation-episode-compilation.timer",
     "blueprint-task-evaluation-episode-compilation-remote.path",
     "blueprint-task-evaluation-episode-compilation-remote.timer",
+    "blueprint-task-evaluation-launch-dispatcher.path",
+    "blueprint-task-evaluation-launch-preparation.path",
+    "blueprint-task-evaluation-launch-preparation.timer",
+    "blueprint-task-evaluation-launch-activation.path",
+    "blueprint-task-evaluation-launch-activation.timer",
+    "blueprint-task-evaluation-launch-reconciler.timer",
+    "blueprint-task-evaluation-scene-progression.timer",
+    "blueprint-task-evaluation-terminal-resource-release.path",
+    "blueprint-rigid-robot-free-probe-runner.path",
+    "blueprint-rigid-robot-free-probe-runner.timer",
+    "blueprint-team-scene-packet.path",
+    "blueprint-team-scene-packet-remote.path",
+    "blueprint-team-scene-packet-remote.timer",
+    "blueprint-scene-stage-maintenance.timer",
+    "blueprint-website-atlas-preview.timer",
+    "blueprint-website-atlas-provider-poll.timer",
+    "blueprint-website-atlas-provider-poll.path",
+    "blueprint-completed-replay-cache-gc.timer",
+    "blueprint-off-host-reaper-heartbeat.timer",
 )
 EXPLICIT_RELEASE_UNITS = RETIRED_HOLD_UNITS
 # No unit request starts a retired trigger, the founder-stopped agent-run dispatcher's service,
@@ -311,17 +216,12 @@ def _hold_unit(unit: Any) -> str:
         raise RequestRefused("hold_unit_invalid")
     if unit.startswith("blueprint-operator-door"):
         raise RequestRefused("unit_is_door")
-    if _SAFETY_CRITICAL.search(unit):
+    # A retired unit protects nothing any more, whatever its name once said it guarded.
+    if unit not in RETIRED_HOLD_UNITS and _SAFETY_CRITICAL.search(unit):
         raise RequestRefused("unit_safety_critical")
     if DISPATCHER_HOLD_ONLY and unit not in RETIRED_HOLD_UNITS:
         raise RequestRefused("hold_unit_profile_refused")
     return unit
-
-
-def _lane_part(value: Any, field: str) -> str:
-    if not isinstance(value, str) or _LANE_PART.fullmatch(value) is None:
-        raise RequestRefused(f"lane_scratch_{field}_invalid")
-    return value
 
 
 def validate_request(body: dict[str, Any]) -> dict[str, Any]:
@@ -331,33 +231,6 @@ def validate_request(body: dict[str, Any]) -> dict[str, Any]:
         raise RequestRefused("request_not_object")
     kind = body.get("kind")
     required_scope(kind)
-    if kind in ("retire-scene", "restore-scene"):
-        fields = {"kind", "intent_id", "consent_id", "expected_sha256", "expected_size_bytes"}
-        if kind == "retire-scene":
-            fields.add("apply")
-        consent_id, digest, size = (body.get(key) for key in
-                                  ("consent_id", "expected_sha256", "expected_size_bytes"))
-        intent = body.get("intent_id")
-        if (set(body) != fields or not isinstance(intent, str) or not _SCENE_ID.fullmatch(intent)
-                or not isinstance(consent_id, str) or not re.fullmatch("[0-9a-f]{32}", consent_id)
-                or not isinstance(digest, str) or not _LEASE_DIGEST.fullmatch(digest)
-                or type(size) is not int or not 1 <= size <= 512 * 1024
-                or (kind == "retire-scene" and type(body["apply"]) is not bool)):
-            raise RequestRefused("scene_lifecycle_options_invalid")
-        return {key: body[key] for key in fields}
-    if kind == "legacy-owner-census":
-        if set(body) != {"kind"}:
-            raise RequestRefused("legacy_owner_options_invalid")
-        return {"kind": kind}
-    if kind == "owner-census-decision":
-        allowed = {"kind", "consent_id", "expected_sha256", "expected_size_bytes"}
-        consent_id, digest, size = (body.get(k) for k in ("consent_id", "expected_sha256", "expected_size_bytes"))
-        if (set(body) != allowed or not isinstance(consent_id, str) or len(consent_id) != 32
-                or re.fullmatch(r"[0-9a-f]{32}", consent_id) is None
-                or not isinstance(digest, str) or len(digest) != 71 or _LEASE_DIGEST.fullmatch(digest) is None
-                or type(size) is not int or not 1 <= size <= 512 * 1024):
-            raise RequestRefused("owner_consent_options_invalid")
-        return {"kind": kind, "consent_id": consent_id, "expected_sha256": digest, "expected_size_bytes": size}
     if kind == "deploy":
         _only(body, ("kind", "commit", "wait_for_idle", "activation_hold_override",
                      "release_provenance_json", "release_provenance_sha256"))
@@ -429,40 +302,6 @@ def validate_request(body: dict[str, Any]) -> dict[str, Any]:
     if kind == "door-upgrade":
         _only(body, ("kind", "commit"))
         return {"kind": kind, "commit": _commit(body)}
-    if kind == "lane-scratch":
-        action = body.get("action")
-        if action == "ls":
-            _only(body, ("kind", "action", "root", "lane", "limit", "offset"))
-        elif action in ("renew", "release"):
-            _only(body, ("kind", "action", "root", "lane", "name", "owner", "expected_digest",
-                         "ttl_seconds") if action == "renew" else
-                  ("kind", "action", "root", "lane", "name", "owner", "expected_digest"))
-        else:
-            raise RequestRefused("lane_scratch_action_invalid")
-        root = body.get("root")
-        if root not in ("work", "inputs"):
-            raise RequestRefused("lane_scratch_root_invalid")
-        normalized = {"kind": kind, "action": action, "root": root,
-                      "lane": _lane_part(body.get("lane"), "lane")}
-        if action == "ls":
-            limit, offset = body.get("limit", 50), body.get("offset", 0)
-            if type(limit) is not int or not 1 <= limit <= 100:
-                raise RequestRefused("lane_scratch_limit_invalid")
-            if type(offset) is not int or not 0 <= offset <= 10000:
-                raise RequestRefused("lane_scratch_offset_invalid")
-            return {**normalized, "limit": limit, "offset": offset}
-        normalized["name"] = _lane_part(body.get("name"), "name")
-        normalized["owner"] = _lane_part(body.get("owner"), "owner")
-        digest = body.get("expected_digest")
-        if not isinstance(digest, str) or _LEASE_DIGEST.fullmatch(digest) is None:
-            raise RequestRefused("lane_scratch_digest_invalid")
-        normalized["expected_digest"] = digest
-        if action == "renew":
-            ttl = body.get("ttl_seconds")
-            if type(ttl) is not int or not 0 < ttl <= 14 * 86400:
-                raise RequestRefused("lane_scratch_ttl_invalid")
-            normalized["ttl_seconds"] = ttl
-        return normalized
     if kind == "purge-experiment-folder":
         _only(body, ("kind", "folder", "apply"))
         folder = body.get("folder")
@@ -472,152 +311,6 @@ def validate_request(body: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(apply, bool):
             raise RequestRefused("apply_invalid")
         return {"kind": kind, "folder": folder, "apply": apply}
-    if kind == "retire-scene-workspace":
-        _only(body, ("kind", "scene_id", "bucket", "apply"))
-        scene_id = body.get("scene_id")
-        if not isinstance(scene_id, str) or not _SCENE_ID.fullmatch(scene_id) or scene_id in {".", ".."}:
-            raise RequestRefused("scene_id_invalid")
-        apply = body.get("apply", False)
-        if not isinstance(apply, bool):
-            raise RequestRefused("apply_invalid")
-        normalized: dict[str, Any] = {"kind": kind, "scene_id": scene_id, "apply": apply}
-        if "bucket" in body:
-            bucket = body["bucket"]
-            if not isinstance(bucket, str) or not _BUCKET.fullmatch(bucket) or ".." in bucket:
-                raise RequestRefused("bucket_invalid")
-            normalized["bucket"] = bucket
-        return normalized
-    if kind == "selected-handoff":
-        if DISPATCHER_HOLD_ONLY and body.get("mode") not in ("dispatch", "atlas-status", "atlas-retry", "preparation-resume",
-                                                             "preparation-reissue", "discover-selector"):
-            raise RequestRefused("selected_handoff_dispatch_only")
-        fields = {"kind", "mode", "bucket", "scene_id", "capture_id", "marker_generation",
-                  "handoff_generation", "handoff_sha256", "handoff_size_bytes", "receipt_generation",
-                  "receipt_sha256", "receipt_size_bytes"}
-        mode = body.get("mode")
-        identity_fields = {"kind", "mode", "bucket", "scene_id", "capture_id", "marker_generation"}
-        # A preparation reissue (a completed preparation as a new job under its sponsor-renewed
-        # grant) is not in the hold-only allowlist above: that profile needs the owner's approval.
-        reviewed = ("atlas-retry", "preparation-resume", "preparation-reissue")
-        allowed = (identity_fields,) if mode == "discover-selector" else (
-            (fields | {"atlas_status_digest"},) if mode in reviewed else (
-                (fields, fields | {"resume_request_id"}) if mode == "dispatch" else (fields,)))
-        if (set(body) not in allowed or type(mode) is not str
-                or mode not in {"inspect", "dispatch", "atlas-status", "discover-selector", *reviewed}):
-            raise RequestRefused("selected_handoff_fields_invalid")
-        if mode in reviewed and (type(body["atlas_status_digest"]) is not str
-                or not _LEASE_DIGEST.fullmatch(body["atlas_status_digest"])):
-            raise RequestRefused("selected_handoff_atlas_status_digest_invalid")
-        if "resume_request_id" in body:
-            if (body["mode"] != "dispatch" or type(body["resume_request_id"]) is not str
-                    or not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-selected-handoff-[0-9a-f]{8}", body["resume_request_id"])):
-                raise RequestRefused("selected_handoff_resume_identity_invalid")
-        if not isinstance(body["bucket"], str) or not _BUCKET.fullmatch(body["bucket"]):
-            raise RequestRefused("selected_handoff_bucket_invalid")
-        for field in ("scene_id", "capture_id"):
-            if not isinstance(body[field], str) or not _SCENE_ID.fullmatch(body[field]):
-                raise RequestRefused("selected_handoff_identity_invalid")
-        if (not body["capture_id"].startswith("walkthrough-")
-                or body["scene_id"] != "site-" + body["capture_id"].removeprefix("walkthrough-")):
-            raise RequestRefused("selected_handoff_identity_invalid")
-        for field in (("marker_generation",) if mode == "discover-selector" else
-                      ("marker_generation", "handoff_generation", "receipt_generation")):
-            if type(body[field]) is not str or not re.fullmatch(r"[1-9][0-9]{0,19}", body[field]):
-                raise RequestRefused("selected_handoff_generation_invalid")
-        if mode == "discover-selector":
-            return dict(body)
-        for role in ("handoff", "receipt"):
-            if (type(body[role + "_size_bytes"]) is not int or not 0 < body[role + "_size_bytes"] <= 65536
-                    or type(body[role + "_sha256"]) is not str
-                    or not _LEASE_DIGEST.fullmatch(body[role + "_sha256"])):
-                raise RequestRefused("selected_handoff_object_selector_invalid")
-        return dict(body)
-    if kind == "provider-output-resume":
-        _only(body, ("kind", "run", "attempt", "ingest"))
-        run, attempt, ingest = body.get("run"), body.get("attempt"), body.get("ingest", False)
-        if not isinstance(run, str) or not _CANARY_RUN.fullmatch(run) or run in {".", ".."}:
-            raise RequestRefused("provider_output_resume_run_invalid")
-        if type(attempt) is not int or not 1 <= attempt <= 999:
-            raise RequestRefused("provider_output_resume_attempt_invalid")
-        if not isinstance(ingest, bool):
-            raise RequestRefused("provider_output_resume_ingest_invalid")
-        return {"kind": kind, "run": run, "attempt": attempt, "ingest": ingest}
-        return {key: body[key] for key in sorted(fields)}
-    if kind == "retire-parked-delivery":
-        _only(body, ("kind", "capture", "approval_evidence", "apply"))
-        capture, evidence, apply = body.get("capture"), body.get("approval_evidence"), body.get("apply", False)
-        if (not isinstance(capture, str) or not _DELIVERY_CAPTURE.fullmatch(capture)
-                or ".." in capture.split("/")):
-            raise RequestRefused("parked_delivery_capture_invalid")
-        if (not isinstance(evidence, str) or evidence != evidence.strip()
-                or not 1 <= len(evidence) <= 500 or not evidence.isprintable()):
-            raise RequestRefused("parked_delivery_approval_evidence_invalid")
-        if type(apply) is not bool:
-            raise RequestRefused("parked_delivery_apply_invalid")
-        return {"kind": kind, "capture": capture, "approval_evidence": evidence, "apply": apply}
-    if kind == "test-job":
-        # The website route's own patterns (Blueprint-WebApp server/routes/internal-test-jobs.ts).
-        required = {"kind", "idempotency_key", "label", "footage_id", "description"}
-        # Optional since 2026-11-28: ``on_request`` makes a test job that waits for its simulation to be asked
-        # for, as a site's job does; absent or ``now``, the website asks for it when it makes the job.
-        if body.get("simulation", "now") not in ("now", "on_request"):
-            raise RequestRefused("test_job_fields_invalid")
-        if (set(body) - {"simulation"} != required
-                or not all(isinstance(body[key], str) for key in required - {"kind"})
-                or not _TEST_JOB_KEY.fullmatch(body["idempotency_key"]) or not _TEST_JOB_LABEL.fullmatch(body["label"])
-                or not _TEST_JOB_FOOTAGE.fullmatch(body["footage_id"])
-                or not 1 <= len(body["description"].strip()) <= 2000):
-            raise RequestRefused("test_job_fields_invalid")
-        return {key: body[key] for key in sorted(body)}
-    if kind == "test-job-retry-now":
-        # The job by its website id, and why; the release module finds it in the door's own test-job records. The
-        # handoff bucket names the one scene its sandbox makes writable: the root runner cannot list the service
-        # user's folders to find it (Austin, 2026-11-25: the scene stayed read-only, EROFS on its Atlas lock).
-        _only(body, ("kind", "job_id", "reason", "bucket"))
-        job_id, reason, bucket = body.get("job_id"), body.get("reason"), body.get("bucket")
-        if not isinstance(job_id, str) or not _TEST_JOB_ID.fullmatch(job_id):
-            raise RequestRefused("test_job_retry_now_job_invalid")
-        if (not isinstance(reason, str) or reason != reason.strip() or not 1 <= len(reason) <= 500
-                or not reason.isprintable()):
-            raise RequestRefused("test_job_retry_now_reason_invalid")
-        if not isinstance(bucket, str) or not _BUCKET.fullmatch(bucket) or ".." in bucket:
-            raise RequestRefused("test_job_retry_now_bucket_invalid")
-        return {"kind": kind, "job_id": job_id, "reason": reason, "bucket": bucket}
-    if kind == "test-company":
-        # One action for Blueprint's internal test company, on an internal test job by its website id where it names one.
-        action, job_id = body.get("action"), body.get("job_id")
-        allowed = {"ensure": ("kind", "action"), "send": ("kind", "action", "job_id"),
-                   "site-link": ("kind", "action", "job_id"), "accept": ("kind", "action", "job_id"),
-                   "page": ("kind", "action", "job_id"), "outcome-questions": ("kind", "action", "job_id", "day"),
-                   "answer": ("kind", "action", "job_id", "state", "inputs")}
-        if action not in allowed:
-            raise RequestRefused("test_company_action_invalid")
-        _only(body, allowed[action])
-        if action == "ensure":
-            return {"kind": kind, "action": action}
-        if not isinstance(job_id, str) or not _TEST_JOB_ID.fullmatch(job_id):
-            raise RequestRefused("test_company_job_invalid")
-        if action == "outcome-questions":
-            day = body.get("day")
-            if type(day) is not int or day not in _OUTCOME_QUESTION_DAYS:
-                raise RequestRefused("test_company_day_invalid")
-            return {"kind": kind, "action": action, "job_id": job_id, "day": day}
-        if action != "answer":
-            return {"kind": kind, "action": action, "job_id": job_id}
-        state, inputs = body.get("state"), body.get("inputs", "")
-        if state not in _COMPANY_ANSWER_STATES:
-            raise RequestRefused("test_company_state_invalid")
-        if not isinstance(inputs, str) or len(inputs) > 2000 or not all(ch.isprintable() or ch == "\n" for ch in inputs):
-            raise RequestRefused("test_company_inputs_invalid")
-        return {"kind": kind, "action": action, "job_id": job_id, "state": state, "inputs": inputs}
-    if kind == "restore-scene-workspace":
-        _only(body, ("kind", "scene_id", "bucket"))
-        scene_id, bucket = body.get("scene_id"), body.get("bucket")
-        if not isinstance(scene_id, str) or not _SCENE_ID.fullmatch(scene_id) or scene_id in {".", ".."}:
-            raise RequestRefused("scene_id_invalid")
-        if not isinstance(bucket, str) or not _BUCKET.fullmatch(bucket) or ".." in bucket:
-            raise RequestRefused("bucket_invalid")
-        return {"kind": kind, "scene_id": scene_id, "bucket": bucket}
     # Anything else, however it is shaped, is not a request the door knows.
     raise RequestRefused("kind_unknown")
 

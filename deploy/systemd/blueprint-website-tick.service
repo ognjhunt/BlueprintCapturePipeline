@@ -1,5 +1,5 @@
 [Unit]
-Description=Advance consented website Atlas previews beside preparation
+Description=Run the website jobs that wait on the host (company clips, then the simulation companies asked for)
 # A failed or killed run is recorded and reported (blueprint-unit-failure@.service).
 OnFailure=blueprint-unit-failure@%n.service
 After=network-online.target
@@ -7,26 +7,18 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-# One tick advances each preview job one bounded step (CPU depth fusion is the longest),
-# then steps the jobs that advanced again at once for up to
-# BLUEPRINT_WEBSITE_ATLAS_PREVIEW_CONTINUE_SECONDS (default 480, at most 3600; 0 turns
-# it off). A job waiting on a provider, an admission or a budget is left to the timer;
-# a hold, a deploy's quiesce (both stop the timer) or a new release ends the tick.
+# One tick takes each approved capture's silent company clip (local ffmpeg). The simulation pass
+# for a site a deployment company asked for is added to this tick (website_tick). A hold or a
+# deploy's quiesce (both stop the timer) or a new release ends the tick between captures.
 TimeoutStartSec=2h
 User=blueprint
 Group=blueprint
 UMask=0077
-# Intake reads BLUEPRINT_WEBSITE_ATLAS_ROUTING from the shared file; with it unset
-# (routing off) no job exists and every tick is a no-op. Only this worker reads
-# the Atlas key and provider settings, from its own optional file.
 EnvironmentFile=/etc/blueprint/pipeline-control-plane.env
-EnvironmentFile=-/etc/blueprint/website-atlas-preview.env
 Environment=BLUEPRINT_TASK_EVALUATION_CONTROL_PLANE_REPO=/opt/blueprint/task-evaluation-control-plane
 Environment=BLUEPRINT_TASK_EVALUATION_CONTROL_PLANE_PYTHON=/opt/blueprint/BlueprintCapturePipeline/.venv/bin/python
-Environment=BLUEPRINT_WEBSITE_ATLAS_PREVIEW_STORAGE_ROOT=/var/lib/blueprint/pubsub-handoffs
-# Match numeric work to the worker's CPU quota; RGBD projections use small matrices.
-Environment=OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
-ExecStart=/bin/bash -lc 'cd -P "$${BLUEPRINT_TASK_EVALUATION_CONTROL_PLANE_REPO}" || exit; export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$${PWD}"; exec env PYTHONPATH=src "$${BLUEPRINT_TASK_EVALUATION_CONTROL_PLANE_PYTHON}" -m blueprint_pipeline.website_atlas_preview tick --storage-root "$${BLUEPRINT_WEBSITE_ATLAS_PREVIEW_STORAGE_ROOT}"'
+Environment=BLUEPRINT_PUBSUB_HANDOFF_STORAGE_ROOT=/var/lib/blueprint/pubsub-handoffs
+ExecStart=/bin/bash -lc 'cd -P "$${BLUEPRINT_TASK_EVALUATION_CONTROL_PLANE_REPO}" || exit; exec env PYTHONPATH=src "$${BLUEPRINT_TASK_EVALUATION_CONTROL_PLANE_PYTHON}" -m blueprint_pipeline.website_tick --storage-root "$${BLUEPRINT_PUBSUB_HANDOFF_STORAGE_ROOT}"'
 NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
@@ -43,15 +35,10 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 SystemCallFilter=@system-service
 ReadWritePaths=/var/lib/blueprint
 TasksMax=512
-# Host memory (8.3 GB, no swap): a full Atlas run at a real room is not
-# measured on the host (mesh registration alone: 1.5 GB at capture-447 scale,
-# 3.0 GB at twice it).
-# It runs in system-blueprintbatch.slice, which bounds the batch units
-# together, and its own cap is the slice's (8G was above the host and never
-# acted).
-# It holds paid work: -200, after batch jobs, before the money-safety units.
+# It runs in system-blueprintbatch.slice, which bounds the batch units together. It is a batch job:
+# it goes before the always-on services and the money-safety units.
 Slice=system-blueprintbatch.slice
 MemoryMax=5.5G
-OOMScoreAdjust=-200
+OOMScoreAdjust=200
 CPUQuota=200%
 Nice=10

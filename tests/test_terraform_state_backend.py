@@ -4,7 +4,6 @@ from scripts.validate_terraform_state_backend import (
     MINIMUM_RETENTION_SECONDS,
     validate_bucket,
 )
-from pathlib import Path
 
 
 BUCKET = "blueprint-terraform-state"
@@ -70,7 +69,3 @@ def test_soft_delete_duration_must_be_present_and_parseable() -> None:
         )
 
 
-def test_deploy_requests_json_api_bucket_metadata_for_the_validator() -> None:
-    script = Path(__file__).resolve().parents[1] / "deploy/scripts/deploy.sh"
-    assert ('gcloud storage buckets describe "gs://${TERRAFORM_STATE_BUCKET}" '
-            '--raw --format=json') in script.read_text()

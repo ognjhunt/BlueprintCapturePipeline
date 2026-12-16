@@ -1153,8 +1153,7 @@ def test_main_refuses_an_untrusted_source_without_a_note(
     [blocker] = blocked["blockers"]
     assert blocker == f"deploy_source_repo_untrusted:{code}"
     assert "GPU admission will still refuse" in blocked["remedy"]
-    assert "deploy_control_plane_canary.sh" in blocked["remedy"]
-    assert "deploy_control_plane_iteration.sh" in blocked["remedy"]
+    assert "operator door" in blocked["remedy"]
     assert "/" not in blocker, "a refusal names no host path"
     # The question asked is the one admission asks of the receipt's source path.
     assert asked == [source.resolve()]
@@ -1220,7 +1219,7 @@ def test_untrusted_door_source_refusal_names_the_ownership_remedy(monkeypatch):
     assert "root:root 0755" in error.value.remedy
 
 
-def test_door_and_iteration_wrappers_use_trusted_sources() -> None:
+def test_door_deploy_uses_a_trusted_source() -> None:
     """Every supported deploy path passes a source GPU admission trusts."""
 
     sys.path.insert(0, str(REPO_ROOT / "deploy" / "operator-door"))
@@ -1230,11 +1229,6 @@ def test_door_and_iteration_wrappers_use_trusted_sources() -> None:
     assert door.count("--source-repo") == 1
     assert '--source-repo "$DOOR_SOURCE_CLONE" ' in door
     assert Path(DoorConfig().source_clone).parent == admission.CONFIG_TOOLS_ROOT
-    for wrapper in ("deploy_control_plane_iteration.sh", "deploy_control_plane_canary.sh"):
-        text = (REPO_ROOT / "scripts" / wrapper).read_text(encoding="utf-8")
-        assert f"\nCP={admission.SOURCE_CHECKOUT}\n" in text, wrapper
-        assert text.count("--source-repo") == 1, wrapper
-        assert "--source-repo $CP " in text, wrapper
 
 
 @pytest.mark.parametrize("failure", [None, "install", "readback", "timeout", "interrupt"])

@@ -7,7 +7,6 @@ SYSTEMD_DIR = REPO_ROOT / "deploy" / "systemd"
 TERRAFORM_MAIN = REPO_ROOT / "deploy" / "terraform" / "main.tf"
 TERRAFORM_TFVARS_EXAMPLE = REPO_ROOT / "deploy" / "terraform" / "terraform.tfvars.example"
 INSTALL_SCRIPT = REPO_ROOT / "scripts" / "install_live_pipeline_control_plane.sh"
-PIPELINE_DEPLOY_SCRIPT = REPO_ROOT / "deploy" / "scripts" / "deploy.sh"
 
 
 def _read(name: str) -> str:
@@ -647,49 +646,8 @@ def test_terraform_privacy_runners_are_private_and_invoked_by_named_principals()
     assert 'value = "true"' in text
 
 
-def test_privacy_runner_auth_tokens_fail_closed_before_deploy() -> None:
-    terraform = TERRAFORM_MAIN.read_text(encoding="utf-8")
-    deploy_script = PIPELINE_DEPLOY_SCRIPT.read_text(encoding="utf-8")
-    privacy_secret = _terraform_variable_body(terraform, "privacy_runner_token_secret_name")
-    video_secret = _terraform_variable_body(terraform, "video_to_world_runner_token_secret_name")
-
-    assert 'var.deployment_scope == "remote_cpu" && var.privacy_runner_token_secret_name == ""' in privacy_secret
-    assert "^[A-Za-z0-9_-]{1,255}$" in privacy_secret
-    assert "video_to_world_runner_token_secret_name" in video_secret
-    assert 'variable "privacy_runner_token"' not in terraform
-    assert 'variable "pipeline_sync_token"' not in terraform
-    assert "value = var.privacy_runner_token" not in terraform
-    assert "value = var.pipeline_sync_token" not in terraform
-    assert "value = local.video_to_world_runner_token" not in terraform
-    assert 'name = "WORLDLABS_API_KEY"' in terraform
-    assert "data.google_secret_manager_secret.worldlabs_api_key.secret_id" in terraform
-    assert "validate_runtime_secret_references" in deploy_script
-    assert "PRIVACY_RUNNER_TOKEN_SECRET_NAME" in deploy_script
-    assert "VIDEO_TO_WORLD_RUNNER_TOKEN_SECRET_NAME" in deploy_script
-    assert "PIPELINE_SYNC_TOKEN_SECRET_NAME" in deploy_script
-    assert "WORLDLABS_API_KEY_SECRET_NAME" in deploy_script
-    assert "TF_VAR_privacy_runner_token_secret_name" in deploy_script
-    assert "TF_VAR_pipeline_sync_token_secret_name" in deploy_script
-    assert "PRIVACY_RUNNER_TOKEN=" not in deploy_script
-    assert "PIPELINE_SYNC_TOKEN=" not in deploy_script
-    assert "WORLDLABS_API_KEY=" not in deploy_script
-    assert "Creating terraform.tfvars" not in deploy_script
 
 
-def test_us_only_beta_residency_is_enforced_as_code() -> None:
-    terraform = TERRAFORM_MAIN.read_text(encoding="utf-8")
-    tfvars_example = TERRAFORM_TFVARS_EXAMPLE.read_text(encoding="utf-8")
-    deploy_script = PIPELINE_DEPLOY_SCRIPT.read_text(encoding="utf-8")
-    primary = _terraform_variable_body(terraform, "primary_region")
-    secondary = _terraform_variable_body(terraform, "secondary_regions")
-
-    assert 'startswith(var.primary_region, "us-")' in primary
-    assert 'startswith(region, "us-")' in secondary
-    assert "europe-west1" not in secondary
-    assert "europe-west1" not in tfvars_example
-    assert "europe-west1" not in deploy_script
-    assert "validate_beta_data_residency" in deploy_script
-    assert '"$PRIMARY_REGION" != us-*' in deploy_script
 
 
 def test_terraform_privacy_runners_have_per_service_gpu_caps_and_spend_alert():

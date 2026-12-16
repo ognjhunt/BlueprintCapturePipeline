@@ -8,9 +8,6 @@
 /pyproject.toml @ognjhunt
 /uv.lock @ognjhunt
 /requirements.txt @ognjhunt
-/requirements-geometry.txt @ognjhunt
-/Dockerfile @ognjhunt
-/docker-compose.yml @ognjhunt
 /docs/bandit_triage.json @ognjhunt
 /docs/critical_capability_lanes.json @ognjhunt
 /docs/release_evidence_requirements.json @ognjhunt
@@ -26,8 +23,4 @@
 /scripts/verify_critical_capability_lanes.py @ognjhunt
 /scripts/gpu_spend_guard.py @ognjhunt
 /deploy/ @ognjhunt
-/src/blueprint_pipeline/security_controls.py @ognjhunt
-/src/blueprint_pipeline/ios_manifest.py @ognjhunt
-/src/blueprint_pipeline/materialization.py @ognjhunt
 /src/blueprint_pipeline/spend_admission_lock.py @ognjhunt
-/src/blueprint_pipeline/paid_lane_guard.py @ognjhunt
