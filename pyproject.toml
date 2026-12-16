@@ -42,6 +42,8 @@ dependencies = [
     "defusedxml>=0.7.1",
     # job_retry_policy classifies the OpenAI client's errors for the metered calls.
     "openai>=1.0.0",
+    # spaitial_client: the SpAItial Proxima-1 API and its signed downloads.
+    "requests>=2.31.0",
 ]
 
 [project.optional-dependencies]
