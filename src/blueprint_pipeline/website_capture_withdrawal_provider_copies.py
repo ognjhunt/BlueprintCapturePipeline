@@ -10,7 +10,12 @@ Beta journey step: site withdrawal. What a website job leaves at each provider, 
   (the Meta video upload of older jobs). Its ``file_id`` is recorded in ``uploaded-video.json``, and
   the job's cleanup in ``video-cleanup.json``. ``DELETE /v1/files/<id>`` exists: called here.
   An upload with an intent but no recorded id (``video-upload-intent.json`` alone) is unknown.
-- World Labs (Atlas previews): the job's assets, named by ``atlas_asset_ids``
+- SpAItial (Proxima-1, the simulation of a site a company asked for): every world (``req_...``) and uploaded
+  bundle (``file_...``) the capture's ``pipeline/simulation/state.json`` names in ``provider_ids``. A world
+  is cancelled, then ``DELETE /v1/worlds/requests/<id>``; a bundle ``DELETE /v1/files/<id>``. A 404 is
+  "gone"; a 409 ``RESOURCE_NOT_DELETABLE`` (the world still runs) is a failed delete, retried. A create call
+  started without a recorded world id (a crash between the call and the record) is unknown.
+- World Labs (older Atlas previews): the job's assets, named by ``atlas_asset_ids``
   in its retained records; the job deletes them itself (``provider_cleanup``) and
   ``DELETE /assets/<id>`` is called here for any it did not. Operation records stay at
   World Labs 30 days with no delete endpoint.
@@ -49,7 +54,7 @@ SETTLED = DONE | {OWNER_RESOLVED}
 # Providers whose API offers a delete for the copies a website job leaves there.
 #: The World Labs preview job's own record, in the capture's ``pipeline/atlas/`` folder (older jobs only).
 ATLAS_JOB_FILE = "preview_job.json"
-DELETABLE_PROVIDERS = frozenset({"gemini", "meta", "world_labs"})
+DELETABLE_PROVIDERS = frozenset({"gemini", "meta", "spaitial", "world_labs"})
 NOT_DELETED_AT_PROVIDER = (
     {"provider": "openai", "reason": "requests are sent with store=False and image edits return bytes; OpenAI "
      "offers no endpoint to delete request data it retains under its own terms"},
@@ -166,6 +171,18 @@ def _discover(site: Path) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any
             copies[f"world_labs:{asset}"] = {"provider": "world_labs", "kind": "asset", "id": asset,
                                              "source": str(job_path),
                                              "status": "deleted_by_job" if asset in deleted else "pending"}
+    for state_path in sorted(site.glob("captures/*/pipeline/simulation/state.json")):
+        state = _read(state_path) or {}
+        deleted = set(state.get("deleted_ids") or [])
+        for provider_id in state.get("provider_ids") or []:
+            if isinstance(provider_id, str) and provider_id:
+                copies[f"spaitial:{provider_id}"] = {
+                    "provider": "spaitial", "kind": "world" if provider_id.startswith("req_") else "file",
+                    "id": provider_id, "source": str(state_path),
+                    "status": "deleted_by_job" if provider_id in deleted else "pending"}
+        if state.get("create_intent") and not state.get("world_request_id"):
+            unknown.append({"provider": "spaitial", "kind": "world", "source": str(state_path),
+                            "reason": "a world was requested but its id was never recorded, so it cannot be deleted"})
     return copies, unknown
 
 

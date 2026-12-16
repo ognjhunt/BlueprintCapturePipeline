@@ -25,6 +25,12 @@ PACKAGE_FILE = "simulation.zip"
 LOCK_FILE = "company_simulation.lock"
 ARTIFACT_KIND = "website-company-simulation"
 CONTENT_TYPE = "application/zip"
+#: The 3D view's file (``scene.glb``) is its own object, under its own kind and name, so withdrawal finds it by name too.
+VIEWER_ARTIFACT_KIND = "website-company-simulation-viewer"
+VIEWER_FILE = "scene.glb"
+VIEWER_CONTENT_TYPE = "model/gltf-binary"
+#: The most the 3D view may be (the whole file is read by the viewer); the WebApp checks the same number.
+MAX_VIEWER_BYTES = 256 * 1024 * 1024
 #: The most a package may be (the zip the company downloads); the WebApp checks the same number.
 MAX_PACKAGE_BYTES = 512 * 1024 * 1024
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
@@ -39,6 +45,11 @@ def package_filename(capture_id: str, request_id: str) -> str:
     if not capture_name_matches_request(request_id, capture_id):
         raise CompanySimulationUnavailable("website_company_simulation_unavailable")
     return f"{capture_id}.zip" if capture_id.startswith("walkthrough-") else f"{request_id}-{capture_id}.zip"
+
+
+def viewer_filename(capture_id: str, request_id: str) -> str:
+    """The viewer's archive name, beside the package's: ``package_filename`` with ``.glb``."""
+    return package_filename(capture_id, request_id).removesuffix(".zip") + ".glb"
 
 
 def _read(path: Path) -> dict[str, Any]:
@@ -93,3 +104,43 @@ def open_company_simulation(*, request_id: str, capture_id: str, digest: str, st
     served = clip.parse_range(range_header, size)
     extra = {"Range": f"bytes={served[0]}-{served[1]}"} if served else {}
     return client.get_object(Bucket=bucket, Key=key, **extra)["Body"], size, served
+
+
+def open_company_simulation_viewer(*, request_id: str, capture_id: str, digest: str, storage_root: Path | None,
+                                   client: Any = None, bucket: str | None = None,
+                                   now: float | None = None) -> tuple[Any, int]:
+    """The archived 3D view (``scene.glb``) body and its size, for a read the WebApp authorized.
+
+    The same refusals as ``open_company_simulation``, for the viewer's own digest as the manifest names it
+    (``viewer_archive``); it is read whole, never by range. A package with no viewer serves nothing.
+    """
+    if (storage_root is None or not capture_name_matches_request(request_id, capture_id)
+            or not _DIGEST.fullmatch(str(digest)) or permission.site_withdrawn(storage_root, request_id)):
+        raise CompanySimulationUnavailable("website_company_simulation_unavailable")
+    roots = [root for root in Path(storage_root).glob(f"*/scenes/site-{request_id}/captures/{capture_id}")
+             if root.is_dir() and not root.is_symlink()]
+    if len(roots) != 1:
+        raise CompanySimulationUnavailable("website_company_simulation_unavailable")
+    manifest = _read(roots[0].joinpath(*DIRECTORY) / MANIFEST_FILE)
+    stored = manifest.get("viewer_archive") if isinstance(manifest.get("viewer_archive"), Mapping) else {}
+    moment = _wall_clock() if now is None else now
+    if (not permission.delivery_gate_allows(roots[0], surface="website_company_simulation")
+            or manifest.get("schema_version") != MANIFEST_SCHEMA or stored.get("digest") != digest
+            or permission.hidden(stored)
+            or not permission.basis_still_holds(roots[0], capture_id, manifest, moment)):
+        raise CompanySimulationUnavailable("website_company_simulation_unavailable")
+    from .artifact_object_store import LARGE_ARTIFACT_KEY_PREFIX, _artifact_object_store_client, _object_missing
+    if client is None or bucket is None:
+        client, bucket = _artifact_object_store_client()
+    key = (f"{LARGE_ARTIFACT_KEY_PREFIX}/{VIEWER_ARTIFACT_KIND}/sha256/{digest[7:]}/"
+           f"{viewer_filename(capture_id, request_id)}")
+    try:
+        head = client.head_object(Bucket=bucket, Key=key)
+    except Exception as error:  # noqa: BLE001 - provider exception shapes vary
+        if _object_missing(error):
+            raise CompanySimulationUnavailable("website_company_simulation_unavailable") from None
+        raise
+    size = int(head["ContentLength"])
+    if (head.get("Metadata") or {}).get("sha256") != digest[7:] or not 0 < size <= MAX_VIEWER_BYTES:
+        raise CompanySimulationUnavailable("website_company_simulation_unavailable")
+    return client.get_object(Bucket=bucket, Key=key)["Body"], size

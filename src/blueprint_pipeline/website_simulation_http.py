@@ -27,7 +27,11 @@ def register_website_simulation_routes(app: FastAPI, *, require_admission: Calla
         from fastapi.responses import JSONResponse
 
         from .website_simulation_request import (
-            ALREADY_RECORDED, CAPTURE_UNKNOWN, CAPTURE_WITHDRAWN, RECORDED, record_request,
+            ALREADY_RECORDED,
+            CAPTURE_UNKNOWN,
+            CAPTURE_WITHDRAWN,
+            RECORDED,
+            record_request,
         )
         if (not request.headers.get("x-blueprint-pipeline-signature")
                 or getattr(request.state, "intake_client_id", "") != "blueprint-webapp"):
@@ -54,7 +58,10 @@ def register_website_simulation_routes(app: FastAPI, *, require_admission: Calla
         from fastapi.responses import JSONResponse
 
         from .website_company_clip import RangeNotSatisfiable
-        from .website_company_simulation_store import CompanySimulationUnavailable, open_company_simulation
+        from .website_company_simulation_store import (
+            CompanySimulationUnavailable,
+            open_company_simulation,
+        )
         if (not request.headers.get("x-blueprint-pipeline-signature")
                 or getattr(request.state, "intake_client_id", "") != "blueprint-webapp"):
             raise HTTPException(status_code=403, detail="website company simulation issuer not authorized")
@@ -85,3 +92,37 @@ def register_website_simulation_routes(app: FastAPI, *, require_admission: Calla
         first, last = served
         return StreamingResponse(chunks(), status_code=206, media_type="application/zip", headers={
             **headers, "Content-Length": str(last - first + 1), "Content-Range": f"bytes {first}-{last}/{size}"})
+
+
+    @app.get("/api/live-pipeline/website-company-simulations/{capture_id}/scene.glb",
+             dependencies=[Depends(require_admission)])
+    async def read_company_simulation_viewer(request: Request, capture_id: str, request_id: str = "",
+                                             digest: str = "") -> StreamingResponse:
+        """The simulation's 3D view as one GLB, whole (the WebApp pulls it and checks its digest and size)."""
+        from .website_company_simulation_store import (
+            VIEWER_CONTENT_TYPE,
+            CompanySimulationUnavailable,
+            open_company_simulation_viewer,
+        )
+        if (not request.headers.get("x-blueprint-pipeline-signature")
+                or getattr(request.state, "intake_client_id", "") != "blueprint-webapp"):
+            raise HTTPException(status_code=403, detail="website company simulation issuer not authorized")
+        try:
+            body, size = await run_in_threadpool(
+                open_company_simulation_viewer, request_id=request_id, capture_id=capture_id, digest=digest,
+                storage_root=handoff_storage_root())
+        except CompanySimulationUnavailable:
+            raise HTTPException(status_code=404, detail="website_company_simulation_unavailable") from None
+        except Exception as exc:  # noqa: BLE001 - storage errors can carry signed URLs; name only the class
+            logger.warning("website_company_simulation_viewer_unavailable type=%s", type(exc).__name__)
+            raise HTTPException(status_code=503, detail="website_company_simulation_storage_unavailable") from None
+
+        def chunks():
+            try:
+                yield from body.iter_chunks(CHUNK_BYTES)
+            finally:
+                body.close()
+        return StreamingResponse(chunks(), media_type=VIEWER_CONTENT_TYPE, headers={
+            "X-Blueprint-Artifact-SHA256": digest, "Content-Length": str(size),
+            "Content-Disposition": 'inline; filename="scene.glb"', "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff"})

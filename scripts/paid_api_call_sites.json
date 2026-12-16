@@ -1,6 +1,6 @@
 {
   "schema_version": "paid_api_call_sites.v1",
-  "description": "Inventory of the API-priced call sites that remain after the 2026-12-16 reduction to the SpAItial Proxima-1 provider. Keys are path::enclosing scope::signal. Today every entry is not_paid: the withdrawal's provider-copy deleters (Gemini, Meta SAM, World Labs) only delete a withdrawn site's copies. The SpAItial adapter adds its own entry when it is written, and its call must pass paid_resource_admission before the request. No script reads this file yet.",
+  "description": "Inventory of the API-priced call sites that remain after the 2026-12-16 reduction to the SpAItial Proxima-1 provider. Keys are path::enclosing scope::signal. The one paid call is SpAItial's create_world, made only by website_simulation after the job's reservation (preparation-spend) and paid_resource_admission; the withdrawal's provider-copy deleters (Gemini, Meta SAM, World Labs, SpAItial) only delete a withdrawn site's copies. No script reads this file yet.",
   "sites": {
     "src/blueprint_pipeline/website_capture_withdrawal_provider_copies.py::production_deleters.gemini::gemini_client_construction": {
       "provider": "gemini",
@@ -21,6 +21,21 @@
       "provider": "world_labs",
       "class": "not_paid",
       "reason": "DELETE /assets/<id> only; deletes provider assets, not billed"
+    },
+    "src/blueprint_pipeline/website_simulation.py::_start_attempt::spaitial_create_world": {
+      "provider": "spaitial",
+      "class": "paid_admitted",
+      "reason": "create_world is the only billed SpAItial call (5,000 credits plus 1 per frame, 1 credit = $0.01); it follows reserve_website_preparation_spend and require_paid_resource_admission, carries a deterministic Idempotency-Key, and is settled once through preparation-settlement"
+    },
+    "src/blueprint_pipeline/website_simulation.py::_start_attempt::spaitial_upload_and_quote": {
+      "provider": "spaitial",
+      "class": "not_paid",
+      "reason": "the process-quote read and the file upload are not billed; the upload only needs the account's credit balance"
+    },
+    "src/blueprint_pipeline/provider_copy_deleters.py::delete_spaitial::spaitial_api_key": {
+      "provider": "spaitial",
+      "class": "not_paid",
+      "reason": "cancels a world and deletes a world or an uploaded file only; cancelling and deleting are not billed"
     }
   }
 }

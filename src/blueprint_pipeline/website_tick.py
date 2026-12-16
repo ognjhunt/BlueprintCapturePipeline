@@ -2,13 +2,13 @@
 
     python -m blueprint_pipeline.website_tick --storage-root /var/lib/blueprint/pubsub-handoffs
 
-Each pass re-reads its own rights per capture, takes no paid step of its own
-and never raises into the tick; a failure is counted and the next tick retries.
+Each pass re-reads its own rights per capture and never raises into the tick; a failure is counted and the next tick retries.
 
 1. The silent company clip (``website_company_clip``): local ffmpeg on the
    retained video of every approved capture.
 2. The simulation of a site that a deployment company asked for (SpAItial
-   Proxima-1). That pass is the next change's (``website_simulation.tick``).
+   Proxima-1, ``website_simulation.tick``): the only pass that spends, and
+   only after its gates and the job's reservation hold.
 
 A hold, a deploy's quiesce (both stop the timer) or a new release ends the tick
 between captures (``trigger_stop_reason``). The clip pass runs first, so a job
@@ -81,15 +81,27 @@ def company_clip_tick(storage_root: Path, stop_reason: Callable[[], str | None] 
         return {"tick_failed": 1}
 
 
+def simulation_tick(storage_root: Path, stop_reason: Callable[[], str | None] | None = None) -> dict[str, int]:
+    """The Proxima simulation of each capture a company asked for (``website_simulation``).
+
+    One step per capture per tick; it spends only after its gates hold and the job's reservation is made. A
+    failure is counted, never raised into the tick, and retried by the next one.
+    """
+
+    try:
+        from .website_simulation import tick as advance_simulations
+        return advance_simulations(storage_root, stop_reason=stop_reason)
+    except Exception as error:  # noqa: BLE001 - never stops the unit's other passes
+        logger.warning("website_simulation_tick_failed type=%s", type(error).__name__)
+        return {"tick_failed": 1}
+
+
 def run_tick(storage_root: Path, stop_reason: Callable[[], str | None] | None = None) -> dict[str, int]:
     """Every pass, with each pass's counts under its own prefix."""
 
     counts: dict[str, int] = {}
     counts.update({"company_clip_" + key: value for key, value in company_clip_tick(storage_root, stop_reason).items()})
-    # NEXT AGENT: the Proxima simulation pass goes here, as
-    #   counts.update({"simulation_" + key: value
-    #                  for key, value in simulation_tick(storage_root, stop_reason).items()})
-    # where ``simulation_tick`` wraps ``website_simulation.tick`` the way ``company_clip_tick`` wraps the clip pass.
+    counts.update({"simulation_" + key: value for key, value in simulation_tick(storage_root, stop_reason).items()})
     return counts
 
 

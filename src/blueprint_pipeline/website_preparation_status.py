@@ -119,8 +119,10 @@ def preparation_state(root: Path, ledger: Mapping[str, Any]) -> tuple[str, str |
     status = ledger.get("status")
     if status == "completed":
         _require(awaiting(root), "completed_stage_unrecognized")
-        if read_request(root) is not None:
-            return "preparing", None, None
+        requested = read_request(root)
+        if requested is not None:
+            from .website_simulation import status_for
+            return status_for(root, requested)
         handoff = _read(root / "pipeline" / "website_scene_preparation" / "handoff.json")
         _require(type(handoff.get("digest")) is str)
         return "awaiting_inputs", None, {"category": "held", "reason": WAITING_STATUS,
@@ -204,10 +206,11 @@ def read_preparation_status(*, capture_root: Path, selectors: Mapping[str, Any],
         raise PreparationStatusUnavailable(_UNAVAILABLE) from exc
 
 
-def _delivery_key(ledger: Mapping[str, Any], root: Path) -> tuple[int, bool]:
+def _delivery_key(ledger: Mapping[str, Any], root: Path) -> tuple[int, bool, str | None]:
     """What a delivered wake-up covers: the ledger revision, and whether the simulation was requested."""
+    from .website_simulation import progress_key
     from .website_simulation_request import read_request
-    return ledger["revision"], read_request(root) is not None
+    return ledger["revision"], read_request(root) is not None, progress_key(root)
 
 
 def retain_preparation_wakeup(capture_root: Path) -> None:
@@ -237,14 +240,16 @@ def retain_preparation_wakeup(capture_root: Path) -> None:
             "task_context_digest": context.get("context_digest")})
         _require(birth["delivery_key"] == selected["producer_delivery_key"])
         _require(type(ledger.get("revision")) is int and ledger["revision"] > 0)
-        revision, requested = _delivery_key(ledger, root)
+        revision, requested, progress = _delivery_key(ledger, root)
         path = root / DELIVERY_FILE
         old = _read(path) if path.is_file() else {}
         if (old.get("selectors") == selected and old.get("revision") == revision
-                and old.get("simulation_requested") is requested):
+                and old.get("simulation_requested") is requested
+                and old.get("simulation_progress") == progress):
             return
         write_json(path, {"schema_version": DELIVERY_SCHEMA, "state": "pending", "selectors": selected,
                           "revision": revision, "simulation_requested": requested,
+                          "simulation_progress": progress,
                           "delivery_attempt_count": 0, "delivery_failure_count": 0,
                           "pending_since_epoch": time.time(), "next_attempt_at_epoch": 0.0})
 

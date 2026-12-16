@@ -43,6 +43,26 @@
         "delete_object",
         "get_object"
       ]
+    },
+    {
+      "path": "src/blueprint_pipeline/website_simulation.py",
+      "classification": "admitted_provider_call",
+      "required_markers": [
+        "reserve_website_preparation_spend",
+        "preparation-settlement",
+        "create_world",
+        "idempotency_key",
+        "require_paid_resource_admission"
+      ]
+    },
+    {
+      "path": "src/blueprint_pipeline/spaitial_client.py",
+      "classification": "provider_client_behind_admission",
+      "required_markers": [
+        "paid_call_without_admission",
+        "Idempotency-Key",
+        "create_world"
+      ]
     }
   ]
 }

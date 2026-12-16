@@ -679,4 +679,5 @@ def test_the_service_serves_only_the_routes_the_website_pipeline_needs():
         ("GET", "/api/live-pipeline/website-company-clips/{capture_id}/clip.mp4"),
         ("POST", "/api/live-pipeline/website-company-clips/{capture_id}/recheck"),
         ("GET", "/api/live-pipeline/website-company-simulations/{capture_id}/simulation.zip"),
+        ("GET", "/api/live-pipeline/website-company-simulations/{capture_id}/scene.glb"),
     }

@@ -680,12 +680,15 @@ def _artifact_uris(object_store: Any, identity: Mapping[str, str], unresolved: l
     """
     from .artifact_object_store import LARGE_ARTIFACT_KEY_PREFIX
     from .website_company_clip import ARTIFACT_KIND as CLIP_KIND, clip_filename
-    from .website_company_simulation_store import ARTIFACT_KIND as SIMULATION_KIND, package_filename
+    from .website_company_simulation_store import (
+        ARTIFACT_KIND as SIMULATION_KIND, VIEWER_ARTIFACT_KIND, package_filename, viewer_filename,
+    )
     capture, request = identity["capture_id"], identity["request_id"]
     scoped = capture if capture.startswith("walkthrough-") else f"{request}-{capture}"
     kinds = (  # (kind, file name, suffix)
         (CLIP_KIND, clip_filename(capture, request), ".mp4"),
         (SIMULATION_KIND, package_filename(capture, request), ".zip"),
+        (VIEWER_ARTIFACT_KIND, viewer_filename(capture, request), ".glb"),
         ("atlas-scene-bundle", f"{scoped}.zip", None),  # World Labs preview bundles
         ("website-scene-preview", f"{scoped}.ply", ".ply"),
         ("website-scene-workspace-slim", f"{scoped}.tar", ".tar"),

@@ -360,7 +360,7 @@ def test_an_unresolved_plan_refuses_is_recorded_and_alerts_after_the_bound(harne
     assert state["status"] == "unresolved" and harness.applies == []
     # One per object plus one per by-name listing (Atlas previews, scene previews, company clips, the
     # simulation packages deployment companies download and the archives of slimmed Atlas files).
-    assert state["unresolved_reasons"] == {"website_withdrawal_deletion_object_store_unconfigured": 7}
+    assert state["unresolved_reasons"] == {"website_withdrawal_deletion_object_store_unconfigured": 8}
     assert harness.site_files() > 0 and harness.posts == []
     # Re-planned within the bound: still recorded, still quiet.
     harness.run(offset=7 * HOUR)

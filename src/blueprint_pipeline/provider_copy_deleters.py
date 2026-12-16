@@ -8,6 +8,7 @@ Nothing here uploads anything. The keys are read from the same places the delete
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -140,5 +141,34 @@ def delete_world_labs_asset(asset_id: str) -> dict[str, Any]:
     return {"deleted": True}
 
 
+_SPAITIAL_ID = re.compile(r"(req|file)_[A-Za-z0-9_-]{1,128}")
+
+
+def delete_spaitial(copy_id: str) -> dict[str, Any]:
+    """A SpAItial world (``req_...``, cancelled first if it still runs) or uploaded file (``file_...``).
+
+    A 404 is the provider saying it is gone (the ledger records ``absent_at_provider``). A world that still runs
+    answers 409 ``RESOURCE_NOT_DELETABLE``: that is a failed delete, retried by the next run, never a done one.
+    """
+    from .spaitial_client import DEFAULT_BASE_URL, SpaitialClient, SpaitialError, load_api_key
+    match = _SPAITIAL_ID.fullmatch(copy_id)
+    if match is None:
+        raise ProviderAnswer(None, "spaitial_id_invalid")
+    try:
+        key = load_api_key()
+    except SpaitialError:
+        raise ProviderAnswer(None, "spaitial_api_key_missing") from None
+    if match.group(1) == "req":
+        with contextlib.suppress(Exception):  # best effort: a finished or unknown world answers no; the delete decides
+            SpaitialClient(key).cancel(copy_id)
+        path = f"/worlds/requests/{copy_id}"
+    else:
+        path = f"/files/{copy_id}"
+    _delete(DEFAULT_BASE_URL + path, {"Authorization": "Bearer " + key}, "spaitial_delete_refused")
+    return {"deleted": True}
+
+
+
 def production_deleters() -> dict[str, Callable[[str], Any]]:
-    return {"gemini": delete_gemini_file, "meta": delete_meta_file, "world_labs": delete_world_labs_asset}
+    return {"gemini": delete_gemini_file, "meta": delete_meta_file, "world_labs": delete_world_labs_asset,
+            "spaitial": delete_spaitial}
