@@ -496,6 +496,7 @@ jobs:
             --show-error-codes \
             --no-error-summary \
             src/blueprint_pipeline/spend_admission_lock.py \
+            src/blueprint_pipeline/live_pipeline_manifest_alert.py \
             scripts/archive_release_evidence.py \
             scripts/build_cpu_full_lane_evidence.py \
             scripts/build_release_evidence_bundle.py \
