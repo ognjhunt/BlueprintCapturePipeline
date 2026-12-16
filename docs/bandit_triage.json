@@ -131,6 +131,18 @@
       "reviewed_on": "2026-11-06",
       "severity": "MEDIUM",
       "test_id": "B103"
+    },
+    {
+      "disposition": "mitigated_by_control",
+      "expires_on": "2027-02-04",
+      "filename": "src/blueprint_pipeline/task_evaluation_scene_retirement_supervisor.py",
+      "fingerprint": "827f8a9783a421a7d9324702b705a15ae798050590e57608caa6305be0c0afe5",
+      "line_number": 942,
+      "owner": "@ognjhunt",
+      "reason": "A fixed catalogue is recovered using AST literals from protected engine source; exact consumer cohort and SHA256 policy rows are bounded in count, per-file and total bytes and read from held protected roots. _BoundSourceFinder binds protected dependency source/extensions/namespaces, refuses stale bytecode and preloaded-core substitution, and retains source under startup fencing and credential drop. Re-confirmed 2026-11-06 by the owner (session approval) at this unchanged code fingerprint; see docs/audits/2026-11-06-bandit-triage-review-packet.md.",
+      "reviewed_on": "2026-11-06",
+      "severity": "MEDIUM",
+      "test_id": "B102"
     }
   ],
   "fingerprint_policy": "filename_test_id_ast_scope_column_issue_text_canonical_code_and_source_anchor",
