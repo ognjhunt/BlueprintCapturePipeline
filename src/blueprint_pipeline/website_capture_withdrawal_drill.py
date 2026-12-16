@@ -455,14 +455,19 @@ def _run_automatic_drill(work: Path, *, vector_path: Path) -> dict[str, Any]:
     command = json.loads(Path(vector_path).read_text())["command"]
     world = build_world(Path(work), command["request_id"])
     capture, site, store, gcs = world["capture"], world["site"], world["store"], world["gcs"]
+    # The simulation provider's world and uploaded bundle, named in the capture's own state as the tick keeps it.
+    _write(capture / "pipeline/simulation/state.json", {
+        "schema_version": "website_simulation_state.v1", "provider_ids": ["file_drill", "req_drill"], "deleted_ids": []})
     index_root = Path(work) / "report/site-index"
     uncovered = world["resolution"]["uncovered_roots"][0]
     # The entry no record attributes (``drill-entry``) is left for the owner; the automatic drill shows the
     # complete path, so it starts without it.
     import shutil
     shutil.rmtree(uncovered / "drill-entry")
+    spaitial_deleted: list[str] = []
     resolution = {**world["resolution"], "object_store": deletion.B2ObjectVersions(store, BUCKET), "cloud_storage": gcs,
-                  "site_index_root": index_root, "provider_copies": True, "provider_deleters": {}}
+                  "site_index_root": index_root, "provider_copies": True,
+                  "provider_deleters": {"spaitial": spaitial_deleted.append}}
     outside = [world["other_capture"], world["other_run"], uncovered / "other-entry"]
     outside_before = _snapshot(outside)
     older = world["unrelated_older_pointer"]
@@ -506,6 +511,7 @@ def _run_automatic_drill(work: Path, *, vector_path: Path) -> dict[str, Any]:
            and {row["provider"] for row in receipt["provider_retention_remains"]} >= {"openai", "vast"}
            and not (uncovered / "site-entry").exists(),
            "drill_automatic_copies_remaining: " + json.dumps(receipt.get("incomplete_reasons"))[:500])
+    _check(sorted(spaitial_deleted) == ["file_drill", "req_drill"], "drill_automatic_spaitial_copies_not_deleted")
     _check(_snapshot(outside) == outside_before and store.versions_of(world["other_uri"]) == 1,
            "drill_automatic_touched_another_site")
     # The unrelated run offloaded before the site came: kept, and the receipt says why, with both times.
