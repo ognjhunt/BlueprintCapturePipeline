@@ -547,3 +547,55 @@ def test_run_tick_counts_the_simulation_pass(tmp_path, monkeypatch):
     monkeypatch.setattr(website_tick, "company_clip_tick", lambda *a, **k: {})
     monkeypatch.setattr("blueprint_pipeline.website_simulation.tick", lambda *a, **k: {"held": 2})
     assert website_tick.run_tick(tmp_path) == {"simulation_held": 2}
+
+
+def _refuse_rights(env, root):
+    env.rights = {"derived_scene_generation_allowed": False, "consent_status": "revoked", "consent_revoked": True,
+                  "statement_version": SHARED}
+    (root / "raw/manifest.json").unlink()
+    _write(root / "raw/manifest.json", {"site_submission_id": "req1", "scene_id": "site-req1", "capture_id": CAPTURE})
+
+
+def _clear_rights(env, root):
+    env.rights = {"derived_scene_generation_allowed": True, "consent_status": "granted",
+                  "consent_revoked": False, "statement_version": SHARED}
+    _write(root / "raw/manifest.json", {
+        "site_submission_id": "req1", "scene_id": "site-req1", "capture_id": CAPTURE, "capture_rights": dict(env.rights)})
+
+
+def _unconfirm_commercial_use(env, root):
+    _write(env.config, {**json.loads(env.config.read_text()), "commercial_use_confirmed": False})
+
+
+def _reconfirm_commercial_use(env, root):
+    _write(env.config, {**json.loads(env.config.read_text()), "commercial_use_confirmed": True})
+
+
+@pytest.mark.parametrize("close,reopen", [
+    (_refuse_rights, _clear_rights),
+    (_unconfirm_commercial_use, _reconfirm_commercial_use),
+])
+def test_a_gate_that_starts_holding_after_the_upload_stops_create_world(tmp_path, env, close, reopen):
+    root = _capture(tmp_path)
+    env.provider.crash_after_create = True  # the upload happened, then create_world hit an outage
+    env.step(root)
+    state = sim.read_state(root)
+    assert state["file_id"] == "file_abc" and "world_request_id" not in state
+    key = state["idempotency_key"]
+    creates = [call for call in env.provider.calls if call[0] == "create"]
+    assert len(creates) == 1
+    close(env, root)
+    request = __import__("blueprint_pipeline.website_simulation_request", fromlist=["x"]).read_request(root)
+    for _ in range(3):
+        assert env.step(root, advance_seconds=3600) == "held"
+        assert [call for call in env.provider.calls if call[0] == "create"] == creates
+        status, terminal, outcome = sim.status_for(root, request)
+        assert (status, terminal) == ("awaiting_inputs", None)
+        assert outcome["reason"] == "simulation_provider_not_cleared"
+    assert sim.read_state(root)["file_id"] == "file_abc"
+    # the gate clears: the same Idempotency-Key is sent
+    reopen(env, root)
+    assert env.step(root, advance_seconds=3600) == "created"
+    assert [call[1] for call in env.provider.calls if call[0] == "create"] == [key, key]
+    assert env.provider.created == 1
+    assert "held" not in sim.read_state(root)

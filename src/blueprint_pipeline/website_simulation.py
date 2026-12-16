@@ -815,13 +815,17 @@ def _step(root: Path, state: dict[str, Any], h: Hooks, now: float) -> str:
         reason, basis = rights_hold(root, h, now)
         held = reason
     if held is not None:
-        if state.get("world_request_id") is None and not state.get("file_id"):
+        # No world yet: a held gate always holds, whatever the upload or the create intent say. The upload is free;
+        # only create_world spends, and it must not run while a gate holds. A file left behind stays in
+        # provider_ids; withdrawal and _end delete it.
+        if state.get("world_request_id") is None:
             state["held"] = held
             _save(root, state)
             return "held"
         if held == "withdrawn":
             return _wind_down(root, state, h, now)
-        # Something already exists at the provider: it carries on; only the gates before spending apply.
+        # A world exists at the provider: it carries on (processing, polling, exports); the run holds only at
+        # packaging and publishing.
         if phase in ("publishing", "packaging"):
             state["held"] = held
             _save(root, state)
