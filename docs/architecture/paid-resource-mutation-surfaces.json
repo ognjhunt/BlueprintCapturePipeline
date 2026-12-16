@@ -63,6 +63,14 @@
         "Idempotency-Key",
         "create_world"
       ]
+    },
+    {
+      "path": "src/blueprint_pipeline/artifact_object_store.py",
+      "classification": "metered_object_storage_data_plane",
+      "required_markers": [
+        "publish_configured_scene_artifact",
+        "upload_file"
+      ]
     }
   ]
 }

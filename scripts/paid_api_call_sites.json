@@ -1,41 +1,43 @@
 {
   "schema_version": "paid_api_call_sites.v1",
-  "description": "Inventory of the API-priced call sites that remain after the 2026-12-16 reduction to the SpAItial Proxima-1 provider. Keys are path::enclosing scope::signal. The one paid call is SpAItial's create_world, made only by website_simulation after the job's reservation (preparation-spend) and paid_resource_admission; the withdrawal's provider-copy deleters (Gemini, Meta SAM, World Labs, SpAItial) only delete a withdrawn site's copies. No script reads this file yet.",
+  "description": "Inventory of the API-priced call sites that remain after the 2026-12-16 reduction to the SpAItial Proxima-1 provider. Keys are path::enclosing scope::signal. scripts/verify_paid_resource_allocator.py finds every site and fails on an unclassified one or a stale row. The one paid call is SpAItial's create_world (POST /worlds), made only by website_simulation after the job's reservation (preparation-spend) and paid_resource_admission; a paid_admitted row's via function must take or check an admission. The withdrawal's provider-copy deleters (Gemini, Meta SAM, World Labs, SpAItial) only delete a withdrawn site's copies.",
   "sites": {
-    "src/blueprint_pipeline/website_capture_withdrawal_provider_copies.py::production_deleters.gemini::gemini_client_construction": {
+    "src/blueprint_pipeline/provider_copy_deleters.py::<module>::gemini_api_url": {
       "provider": "gemini",
       "class": "not_paid",
-      "reason": "deletes an uploaded file with files.delete only; deletion is not billed"
+      "reason": "the withdrawal deleter's base URL; it only deletes an uploaded file (files.delete), and deleting is not billed"
     },
-    "src/blueprint_pipeline/website_capture_withdrawal_provider_copies.py::production_deleters.meta::meta_sam_api_url": {
+    "src/blueprint_pipeline/provider_copy_deleters.py::<module>::meta_sam_api_url": {
       "provider": "meta_sam",
       "class": "not_paid",
-      "reason": "DELETE /v1/files/<id> only; deleting an uploaded file is not billed"
+      "reason": "the withdrawal deleter's base URL; DELETE /v1/files/<id> only, not billed"
     },
-    "src/blueprint_pipeline/website_capture_withdrawal_provider_copies.py::production_deleters.meta::meta_sam_credentials": {
-      "provider": "meta_sam",
+    "src/blueprint_pipeline/provider_copy_deleters.py::delete_spaitial::spaitial_client_construction": {
+      "provider": "spaitial",
       "class": "not_paid",
-      "reason": "the key authorizes DELETE /v1/files/<id> only; not billed"
+      "reason": "opens a client that only cancels a world and deletes a world or an uploaded file; cancelling and deleting are not billed, and this function never calls create_world"
     },
-    "src/blueprint_pipeline/website_capture_withdrawal_provider_copies.py::production_deleters.world_labs::world_labs_atlas_credentials": {
-      "provider": "world_labs",
+    "src/blueprint_pipeline/spaitial_client.py::<module>::spaitial_api_url": {
+      "provider": "spaitial",
       "class": "not_paid",
-      "reason": "DELETE /assets/<id> only; deletes provider assets, not billed"
+      "reason": "the base-URL constant only; the one billed call is the spaitial_worlds_post row"
+    },
+    "src/blueprint_pipeline/spaitial_client.py::SpaitialClient.create_world::spaitial_worlds_post": {
+      "provider": "spaitial",
+      "class": "paid_admitted",
+      "via": "src/blueprint_pipeline/spaitial_client.py::create_world",
+      "reason": "POST /worlds is the only billed SpAItial call (5,000 credits plus 1 per frame, 1 credit = $0.01); create_world takes an admission and raises spaitial_paid_call_without_admission without one"
+    },
+    "src/blueprint_pipeline/website_simulation.py::Hooks.make_client::spaitial_client_construction": {
+      "provider": "spaitial",
+      "class": "not_paid",
+      "reason": "opens the client; spending needs create_world, which is its own row"
     },
     "src/blueprint_pipeline/website_simulation.py::_start_attempt::spaitial_create_world": {
       "provider": "spaitial",
       "class": "paid_admitted",
-      "reason": "create_world is the only billed SpAItial call (5,000 credits plus 1 per frame, 1 credit = $0.01); it follows reserve_website_preparation_spend and require_paid_resource_admission, carries a deterministic Idempotency-Key, and is settled once through preparation-settlement"
-    },
-    "src/blueprint_pipeline/website_simulation.py::_start_attempt::spaitial_upload_and_quote": {
-      "provider": "spaitial",
-      "class": "not_paid",
-      "reason": "the process-quote read and the file upload are not billed; the upload only needs the account's credit balance"
-    },
-    "src/blueprint_pipeline/provider_copy_deleters.py::delete_spaitial::spaitial_api_key": {
-      "provider": "spaitial",
-      "class": "not_paid",
-      "reason": "cancels a world and deletes a world or an uploaded file only; cancelling and deleting are not billed"
+      "via": "src/blueprint_pipeline/website_simulation.py::_start_attempt",
+      "reason": "the world is created only after reserve_website_preparation_spend and _admit (require_paid_resource_admission), with a deterministic Idempotency-Key, and is settled once through preparation-settlement"
     }
   }
 }
