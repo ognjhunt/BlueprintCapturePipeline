@@ -140,7 +140,7 @@ class World:
 
 
 def _prefix() -> str:
-    from blueprint_pipeline.task_evaluation_configured_scene_object_keys import LARGE_ARTIFACT_KEY_PREFIX
+    from blueprint_pipeline.artifact_object_store import LARGE_ARTIFACT_KEY_PREFIX
     return LARGE_ARTIFACT_KEY_PREFIX
 
 
@@ -529,46 +529,27 @@ def test_the_tick_covers_every_capture_and_one_failure_stops_none(tmp_path, monk
     assert counts == {"published": 1, "no_source": 1} and good.joinpath(*clip.DIRECTORY).is_dir()
 
 
-def test_the_atlas_preview_timer_pass_runs_the_clip_pass_and_swallows_its_failure(monkeypatch, tmp_path):
-    from blueprint_pipeline import website_atlas_preview
+def test_the_website_tick_pass_runs_the_clip_pass_and_swallows_its_failure(monkeypatch, tmp_path):
+    from blueprint_pipeline import website_tick
     monkeypatch.setattr(clip, "tick", lambda root, **kw: (_ for _ in ()).throw(RuntimeError("boom")))
-    assert website_atlas_preview.company_clip_tick(tmp_path) == {"tick_failed": 1}
+    assert website_tick.company_clip_tick(tmp_path) == {"tick_failed": 1}
 
 
-@pytest.mark.parametrize("atlas", ["long", "raises"])
-def test_a_new_jobs_clip_is_delivered_before_the_atlas_steps_start(monkeypatch, tmp_path, atlas):
-    # 2026-11-23: a new job's clip was built only after every job's paid Atlas steps (more than six minutes after
-    # its hand-off). The unit now runs the clip pass first, whatever the Atlas steps then do.
-    from blueprint_pipeline import owned_capture_atlas_worker
-    from blueprint_pipeline import website_atlas_preview as preview
-    from blueprint_pipeline import website_company_simulation
+def test_the_website_tick_delivers_a_new_jobs_clip_and_a_second_tick_finds_it_current(monkeypatch, tmp_path):
+    from blueprint_pipeline import website_tick
     capture = _handed_off_only(tmp_path)
     world, real = World(), clip.publish_company_clip
     monkeypatch.setattr(clip, "publish_company_clip", lambda root, **_: real(
         root, now=lambda: NOW, check_rights=world.check_rights, archive=world.archive, retract=world.retract,
         deliver=world.deliver))
-    monkeypatch.setattr(website_company_simulation, "tick", lambda root, **_: {})
-    monkeypatch.setattr(preview, "trigger_stop_reason", lambda: lambda: None)
-    monkeypatch.setattr(preview, "scene_preview_tick", lambda root: {})
-    monkeypatch.setattr(owned_capture_atlas_worker, "tick_from_environment", lambda: {})
-    seen = []
-
-    def atlas_tick(root, **options):
-        seen.append(len(world.delivered))
-        if atlas == "raises":
-            raise RuntimeError("atlas step failed")
-        return {"processing": 1}
-    monkeypatch.setattr(preview, "tick", atlas_tick)
-    if atlas == "raises":
-        with pytest.raises(RuntimeError, match="atlas step failed"):
-            preview.main(["tick", "--storage-root", str(tmp_path / "storage")])
-    else:
-        assert preview.main(["tick", "--storage-root", str(tmp_path / "storage")]) == 0
-    assert seen == [1] and len(world.delivered) == 1 and len(world.archived) == 1
+    monkeypatch.setattr(website_tick, "trigger_stop_reason", lambda: lambda: None)
+    assert website_tick.main(["--storage-root", str(tmp_path / "storage")]) == 0
+    assert len(world.delivered) == 1 and len(world.archived) == 1
     assert world.delivered[0]["clip_digest"] == _manifest(capture)["clip_digest"]
-    # The pass after the Atlas steps finds the clip current: no second build, upload or delivery, and the
-    # rights read the first pass made still stands for this window (the clip is never shown without one).
-    assert world.rights_reads == 1
+    # The next tick finds the clip current: no second build, upload or delivery, and the rights read the
+    # first pass made still stands for this window (the clip is never shown without one).
+    assert website_tick.main(["--storage-root", str(tmp_path / "storage")]) == 0
+    assert len(world.delivered) == 1 and world.rights_reads == 1
 
 
 def test_delivery_uses_the_signed_company_clip_operation_and_checks_the_acceptance(monkeypatch):
@@ -640,7 +621,8 @@ def served(capture, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from blueprint_pipeline import website_atlas_preview_http as http
+    from blueprint_pipeline import website_capture_store as store
+    from blueprint_pipeline import website_company_clip_http as http
     world = World()
     assert world.publish(capture)["status"] == "published"
     bucket = _Bucket(world.objects)
@@ -649,8 +631,8 @@ def served(capture, monkeypatch):
     def admission(request: Request):
         request.state.intake_client_id = request.headers.get("x-test-client", "")
     app = FastAPI()
-    http.register_website_atlas_preview_routes(app, require_admission=admission)
-    monkeypatch.setenv(http.HANDOFF_STORAGE_ROOT_ENV, str(capture.parents[4]))
+    http.register_website_company_clip_routes(app, require_admission=admission)
+    monkeypatch.setenv(store.HANDOFF_STORAGE_ROOT_ENV, str(capture.parents[4]))
     real = clip.open_company_clip
     monkeypatch.setattr(clip, "open_company_clip", lambda **kw: real(**kw, client=bucket, bucket="b"))
     url = f"/api/live-pipeline/website-company-clips/walkthrough-req1/clip.mp4?request_id=req1&digest={digest}"

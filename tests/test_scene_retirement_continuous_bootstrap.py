@@ -101,14 +101,6 @@ def test_root_action_refuses_unknown_or_mutable_entrypoint(tmp_path, monkeypatch
         module._action_sources(action)
 
 
-def test_gc_and_door_actions_use_the_same_fixed_isolated_root_entrypoint():
-    root = SCRIPT.parents[1]
-    unit = (root / 'deploy/systemd/blueprint-control-plane-storage-gc.service').read_text()
-    door = (root / 'deploy/operator-door/door-scene-lifecycle.sh').read_text()
-    assert 'exec /usr/bin/python3 -I -S /usr/lib/blueprint/scene-retirement-runtime/continuous_bootstrap.py --action-module blueprint_pipeline.control_plane_storage_gc run' in unit
-    assert '/usr/bin/python3 -I -S /usr/lib/blueprint/scene-retirement-runtime/continuous_bootstrap.py' in door
-    assert '--action-module blueprint_pipeline.task_evaluation_scene_retirement_cli' in door
-    assert 'PYTHONPATH=src' not in door
 
 
 @pytest.mark.parametrize('change', ['linked-source', 'writable-source', 'linked-parent', 'writable-parent'])

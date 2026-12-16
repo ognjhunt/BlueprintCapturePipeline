@@ -28,9 +28,8 @@ RELEASE_ARTIFACT_PATTERN = re.compile(r"^.+(?:\.whl|\.tar\.gz)$")
 LOCK_REQUIREMENT_PATTERN = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)==([^\s\\;]+)")
 # Exact-pin locks for runtime images that are deliberately outside the uv.lock
 # SBOM (reviewed in docs/runtime_dependency_license_policy.json all the same).
-REVIEWED_REQUIREMENTS_LOCKS = (
-    Path("deploy/docker/reconstruction_worker/requirements.lock"),
-)
+# No runtime image is built from this repository any more, so none is listed.
+REVIEWED_REQUIREMENTS_LOCKS: tuple[Path, ...] = ()
 
 
 def _mapping(value: object) -> dict[str, Any]:
@@ -222,7 +221,6 @@ def build_evidence(
     for relative in (
         "uv.lock",
         "requirements.txt",
-        "requirements-geometry.txt",
         "pyproject.toml",
     ):
         path = root / relative

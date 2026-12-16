@@ -14,7 +14,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 EXPORTS = {
     "requirements.txt": (),
-    "requirements-geometry.txt": ("--extra", "geometry"),
 }
 BASE_COMMAND = (
     "uv",

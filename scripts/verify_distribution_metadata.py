@@ -53,7 +53,6 @@ def verify(dist_dir: Path) -> list[str]:
             "SECURITY.md",
             "uv.lock",
             "requirements.txt",
-            "requirements-geometry.txt",
         ):
             if not any(name.endswith(f"/{required}") for name in names):
                 errors.append(f"sdist_file_missing:{required}")

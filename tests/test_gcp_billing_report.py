@@ -7,7 +7,6 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from blueprint_pipeline.gcp_billing_report import GCPBillingReportError, SCHEMA, read_report
-from blueprint_pipeline.provider_billing_reconciler import reconcile_provider_billing
 
 NOW = datetime(2026, 10, 24, 2, tzinfo=timezone.utc)
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -123,46 +122,3 @@ def test_symlink_and_writable_report_refuse(tmp_path):
         _read(path)
 
 
-def test_reconciler_retains_original_source_age_and_blocks_after_expiry(tmp_path):
-    from scripts import gpu_spend_guard as guard
-
-    path = _receipt(tmp_path)
-    args = dict(
-        secrets_dir=tmp_path / "missing-secrets",
-        billing_export_path=tmp_path / "export.json",
-        audit_root=tmp_path / "audit",
-        start_at=START.isoformat(),
-        gcp_report_receipt=path,
-        gcp_billing_account_id=ACCOUNT,
-        gcp_project_ids=["test-project"],
-    )
-    result = reconcile_provider_billing(**args, now=NOW)
-    assert result["provider_totals_usd"] == {"gcp": 8.123456}
-    assert result["daily_spend_snapshot"]["status"] == "written"
-    export = json.loads((tmp_path / "export.json").read_text())
-    assert export["generated_at"] == (NOW - timedelta(hours=1)).isoformat()
-    live = guard.GpuInstance(
-        provider="gcp", id="stopped", name="stopped", state="terminated", booted=False, live=True
-    )
-    accepted = guard.reconcile_billing_export(
-        billing_export_path=tmp_path / "export.json",
-        instances=[live],
-        now=NOW.timestamp(),
-        required=True,
-    )
-    assert accepted["status"] == "reconciled"
-    receipt = json.loads(open(result["source_receipt_path"]).read())
-    assert receipt["sources"][0]["source_captured_at"] == export["generated_at"]
-    assert receipt["billing_export_generated_at"] == export["generated_at"]
-    assert receipt["generated_at"] == NOW.isoformat()
-    before = (tmp_path / "export.json").read_bytes()
-    with pytest.raises(RuntimeError, match="no_provider_covered"):
-        reconcile_provider_billing(**args, now=NOW + timedelta(days=1))
-    assert (tmp_path / "export.json").read_bytes() == before
-    expired = guard.reconcile_billing_export(
-        billing_export_path=tmp_path / "export.json",
-        instances=[live],
-        now=(NOW + timedelta(days=1)).timestamp(),
-        required=True,
-    )
-    assert "provider_billing_export_stale_or_invalid_time" in expired["blockers"]

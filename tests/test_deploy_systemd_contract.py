@@ -1,5 +1,4 @@
 import re
-import subprocess
 from pathlib import Path
 
 
@@ -8,7 +7,6 @@ SYSTEMD_DIR = REPO_ROOT / "deploy" / "systemd"
 TERRAFORM_MAIN = REPO_ROOT / "deploy" / "terraform" / "main.tf"
 TERRAFORM_TFVARS_EXAMPLE = REPO_ROOT / "deploy" / "terraform" / "terraform.tfvars.example"
 INSTALL_SCRIPT = REPO_ROOT / "scripts" / "install_live_pipeline_control_plane.sh"
-PIPELINE_DEPLOY_SCRIPT = REPO_ROOT / "deploy" / "scripts" / "deploy.sh"
 
 
 def _read(name: str) -> str:
@@ -74,9 +72,6 @@ def test_production_systemd_units_set_fail_closed_runtime_posture():
                 in text
             )
         if unit == "blueprint-pubsub-handoff-listener.service":
-            # Website handoffs register prepared sources in the same namespace
-            # consumed by scene progression before enqueueing the signed intake.
-            assert "EnvironmentFile=-/etc/blueprint/task-evaluation-scene-progression.env" in text
             assert text.count('exec env PYTHONPATH=src "$${BLUEPRINT_PIPELINE_PYTHON}" -m') == 2
             assert ".venv/bin/blueprint-pubsub-handoff-listener" not in text
             assert text.count('cd -P "$${BLUEPRINT_PUBSUB_HANDOFF_REPO}"') == 2
@@ -211,19 +206,6 @@ def test_production_systemd_units_run_nonroot_with_strict_resource_isolation() -
                             "TimeoutStartSec=45min", "OnFailure=" + NOTIFIER_ON_FAILURE):
                 assert control in text, (unit.name, control)
             assert "-m blueprint_pipeline.website_capture_withdrawal_automatic'" in text
-            continue
-        if unit.name == REAPER_HEARTBEAT_UNIT:
-            # The off-host reaper's heartbeat: the service account, the full sandbox, one writable directory
-            # for its status record; it publishes to Cloud Storage and pages on the webhook.
-            text = unit.read_text(encoding="utf-8")
-            for control in required_controls:
-                if not control.startswith(("ReadWritePaths=", "CPUQuota=")):
-                    assert control in text, (unit.name, control)
-            assert "ReadWritePaths=/var/lib/blueprint/pipeline-control-plane/off-host-gpu-reaper\n" in text
-            for control in ("TasksMax=32", "MemoryMax=256M", "CPUQuota=100%", "TimeoutStartSec=2min",
-                            "OnFailure=" + NOTIFIER_ON_FAILURE):
-                assert control in text, (unit.name, control)
-            assert "-m blueprint_pipeline.off_host_gpu_reaper_heartbeat'" in text
             continue
         if unit.name == "blueprint-operator-door.service":
             # Cloud agents' HTTPS window onto this host (deploy/operator-door). It
@@ -371,8 +353,6 @@ def test_production_systemd_units_run_nonroot_with_strict_resource_isolation() -
 HOST_SAFETY_GUARD_UNITS = (
     "blueprint-gpu-spend-guard.service",
     "blueprint-operator-door.service",
-    "blueprint-task-evaluation-launch-reconciler.service",
-    "blueprint-task-evaluation-terminal-resource-release.service",
 )
 #: Host memory (8.3 GB, no swap). Units with a new cap that binds below the host, so a runaway is killed in
 #: its own unit, never host-wide (the kernel's OOM killer took the whole host's view five times on
@@ -382,18 +362,12 @@ HOST_SAFETY_GUARD_UNITS = (
 #: reclaims a unit's page cache before the host has to. +200: batch jobs, retried; -200: money ledgers and
 #: the WebApp's intake, which go after them.
 HOST_MEMORY = {
-    "blueprint-team-scene-packet.service": ("200", "4G", "5G", "1.9G"),
-    "blueprint-task-evaluation-scene-progression.service": ("200", "4G", "5G", "3.2G"),
     "blueprint-control-plane-storage-gc.service": ("200", "2G", "3G", "722M"),
-    "blueprint-task-evaluation-launch-preparation.service": ("200", "1G", "2G", "32M"),
-    "blueprint-website-atlas-provider-poll.service": ("200", "1G", "2G", "62M"),
     # Unshipped but kept: the scene retirement supervisor proves this installed service idle against its source.
-    "blueprint-task-evaluation-episode-compilation.service": ("200", "3G", "4G", "60M"),
     "blueprint-provider-billing-reconciler.service": ("-200", "3G", "4G", "1.7G"),
     "blueprint-pipeline-intake.service": ("-200", "2G", "3G", "1.5G"),
     # Not yet run on the host: the episode remote unit's host peak, on the same allocator, promotion and landing
     # code; landing a capture-447-scale half (1.07 GB) in 1 MiB blocks peaked at 69M locally.
-    "blueprint-team-scene-packet-remote.service": ("-200", "1G", "2G", "424M"),
 }
 #: Units with no throttle of their own and an OOM order. For the batch units among them the heavy step at a
 #: full room is not measured on the host (a website capture's preparation in the handoff listener, which
@@ -403,10 +377,9 @@ HOST_MEMORY = {
 #: slice's 5.5G. The rest have a cap that is already small. -500 for the door's own units, as the door.
 HOST_MEMORY_KEPT = {
     "blueprint-pubsub-handoff-listener.service": ("200", "5.5G"),
-    "blueprint-task-evaluation-launch-activation.service": ("200", "5.5G"),
+    "blueprint-website-tick.service": ("200", "5.5G"),
     "blueprint-control-plane-preflight.service": ("200", "1G"),
     "blueprint-control-plane-capacity.service": ("200", "512M"),
-    "blueprint-completed-replay-cache-gc.service": ("200", "512M"),
     "blueprint-control-plane-release-lifecycle.service": ("200", "512M"),
     "blueprint-owner-approved-deletion-plan.service": ("200", "1G"),
     "blueprint-owner-approved-deletion.service": ("200", "1G"),
@@ -415,13 +388,7 @@ HOST_MEMORY_KEPT = {
     # Not measured on the host yet: one file of at most 16 MiB and one 8 MiB part held at a time.
     "blueprint-control-plane-state-backup.service": ("200", "512M"),
     # The off-host reaper's heartbeat (money safety); a run peaked at 122 MB locally.
-    "blueprint-off-host-reaper-heartbeat.service": ("-200", "256M"),
-    "blueprint-task-evaluation-launch-dispatcher.service": ("-200", "5.5G"),
-    "blueprint-website-atlas-preview.service": ("-200", "5.5G"),
     # Not measured on the host yet: the duties it took from the trial's tick, which ran them under 5.5G.
-    "blueprint-scene-stage-maintenance.service": ("200", "5.5G"),
-    "blueprint-rigid-robot-free-probe-runner.service": ("-200", "5.5G"),
-    "blueprint-scene-project-spend-refresh.service": ("-200", "512M"),
     # The failure notifier carries a page; a run peaked at 27 MB locally.
     "blueprint-unit-failure@.service": ("-200", "256M"),
     "blueprint-operator-door-runner.service": ("-500", "256M"),
@@ -490,22 +457,11 @@ NOTIFIER_UNIT = "blueprint-unit-failure@.service"
 NOTIFIER_ON_FAILURE = "blueprint-unit-failure@%n.service"
 WITHDRAWAL_DELETION_UNIT = "blueprint-website-withdrawal-deletion.service"
 STATE_BACKUP_UNIT = "blueprint-control-plane-state-backup.service"
-REAPER_HEARTBEAT_UNIT = "blueprint-off-host-reaper-heartbeat.service"
 #: Every worker that moves a job's payload: it decodes video, fuses or loads scenes, compiles episodes or
 #: stages GPU bundles. BATCH_SLICE bounds them together.
 BATCH_SLICE_UNITS = (
     "blueprint-pubsub-handoff-listener.service",
-    "blueprint-website-atlas-preview.service",
-    "blueprint-website-atlas-provider-poll.service",
-    "blueprint-task-evaluation-scene-progression.service",
-    "blueprint-task-evaluation-launch-preparation.service",
-    "blueprint-task-evaluation-launch-activation.service",
-    "blueprint-task-evaluation-launch-dispatcher.service",
-    "blueprint-team-scene-packet.service",
-    "blueprint-team-scene-packet-remote.service",
-    "blueprint-rigid-robot-free-probe-runner.service",
-    "blueprint-scene-stage-maintenance.service",
-    "blueprint-task-evaluation-episode-compilation.service",
+    "blueprint-website-tick.service",
     # Not a job mover, but bulk reads and uploads every hour: bounded with them so it never starves the host.
     "blueprint-control-plane-state-backup.service",
 )
@@ -518,19 +474,14 @@ OUTSIDE_BATCH_SLICE = {
     "blueprint-operator-door-hold-sweep.service": "the door's hold sweep",
     "blueprint-gpu-spend-guard.service": "money safety: the spend guard and orphan reaper",
     "blueprint-provider-billing-reconciler.service": "money safety: the billing feed the guard reads",
-    "blueprint-scene-project-spend-refresh.service": "money safety: the scene spend ledger's refresh",
-    "blueprint-task-evaluation-launch-reconciler.service": "money safety: the provider-zero proof",
-    "blueprint-task-evaluation-terminal-resource-release.service": "money safety: releases paid resources",
     "blueprint-control-plane-capacity.service": "the pager: capacity, stall and spend alerts",
     NOTIFIER_UNIT: "the failure notifier: it must run while the batch units are at their bound",
     "blueprint-control-plane-storage-gc.service": "housekeeping that frees the disk batch units wait for",
-    "blueprint-completed-replay-cache-gc.service": "housekeeping, capped at 512M",
     "blueprint-control-plane-release-lifecycle.service": "housekeeping, capped at 512M",
     "blueprint-control-plane-preflight.service": "a diagnostic, capped at 1G",
     "blueprint-owner-approved-deletion-plan.service": "started by hand, capped at 1G",
     "blueprint-owner-approved-deletion.service": "started by hand, capped at 1G",
     "blueprint-website-withdrawal-deletion.service": "privacy housekeeping at low priority, capped at 1G",
-    REAPER_HEARTBEAT_UNIT: "money safety: the off-host GPU reaper's heartbeat",
 }
 #: Units whose failure is abnormal and matters: the money guard, the intake, the pager and the units that
 #: move a website job. Each starts the notifier when it fails.
@@ -539,37 +490,21 @@ UNIT_FAILURE_NOTIFIED_UNITS = (
     "blueprint-pipeline-intake.service",
     "blueprint-control-plane-capacity.service",
     "blueprint-pubsub-handoff-listener.service",
-    "blueprint-website-atlas-preview.service",
-    "blueprint-website-atlas-provider-poll.service",
-    "blueprint-task-evaluation-scene-progression.service",
-    "blueprint-task-evaluation-launch-preparation.service",
-    "blueprint-task-evaluation-launch-activation.service",
-    "blueprint-task-evaluation-launch-dispatcher.service",
-    "blueprint-team-scene-packet.service",
-    "blueprint-rigid-robot-free-probe-runner.service",
+    "blueprint-website-tick.service",
     # The site's held notices and success-rule exchange must not stop silently.
-    "blueprint-scene-stage-maintenance.service",
     # A privacy promise: a withdrawn site's deletion must not stop silently.
     "blueprint-website-withdrawal-deletion.service",
     # An incomplete backup, or a withdrawal purge that could not be proven, must not stop silently.
     "blueprint-control-plane-state-backup.service",
-    # Money safety: without it the off-host reaper reads the host as gone.
-    "blueprint-off-host-reaper-heartbeat.service",
 )
 #: Units on the website job's path that are left without the notifier on purpose: there a non-zero exit is an
 #: ordinary result, so the notifier would report routine work every hour.
 UNIT_FAILURE_ROUTINE_EXIT_UNITS = {
-    "blueprint-task-evaluation-launch-reconciler.service":
-        "exits 2 while any teardown is still being proven (provider_zero_pending, recovery_pending)",
     "blueprint-provider-billing-reconciler.service":
         "exits 2 when a provider read is blocked; the spend guard then closes admission and reports it",
 }
 #: Units that keep an independent GPU watchdog child alive past their own stop or timeout.
-KILL_MODE_PROCESS_UNITS = (
-    "blueprint-pubsub-handoff-listener.service",
-    "blueprint-rigid-robot-free-probe-runner.service",
-    "blueprint-task-evaluation-launch-dispatcher.service",
-)
+KILL_MODE_PROCESS_UNITS: tuple[str, ...] = ()
 
 
 def _timeout_seconds(value: str) -> int | None:
@@ -590,13 +525,11 @@ def test_a_hung_spend_guard_or_handoff_listener_run_ends_without_ending_real_wor
     assert guard_bound <= 30 * 60
     assert "KillMode" not in guard, "the guard starts no child that must outlive it"
 
-    from blueprint_pipeline.website_source_video import _ENCODE_TIMEOUT_SECONDS
-
     listener = _directives("blueprint-pubsub-handoff-listener.service")
     listener_bound = _timeout_seconds(listener["TimeoutStartSec"][0])
-    # Its longest capped step is the one-hour normalization encode; a tick may hold several hand-offs.
-    assert 5 * _ENCODE_TIMEOUT_SECONDS < listener_bound <= 24 * 3600
-    assert listener["KillMode"] == ["process"], "a timeout stops the worker, never its geometry watchdog"
+    # It stages raw video and a task context; a tick may hold several hand-offs, and nothing it starts outlives it.
+    assert 0 < listener_bound <= 24 * 3600
+    assert "KillMode" not in listener, "the listener starts no child that must outlive it"
 
 
 def test_units_that_keep_a_watchdog_child_alive_still_do() -> None:
@@ -628,13 +561,7 @@ def test_batch_units_are_in_the_slice_and_always_on_and_money_units_are_not() ->
                  "blueprint-provider-billing-reconciler.service", "blueprint-control-plane-capacity.service",
                  *HOST_SAFETY_GUARD_UNITS):
         assert unit in OUTSIDE_BATCH_SLICE, unit
-    for unit in ("blueprint-pubsub-handoff-listener.service", "blueprint-website-atlas-preview.service",
-                 "blueprint-website-atlas-provider-poll.service",
-                 "blueprint-task-evaluation-scene-progression.service",
-                 "blueprint-task-evaluation-launch-dispatcher.service",
-                 "blueprint-task-evaluation-launch-activation.service",
-                 "blueprint-task-evaluation-launch-preparation.service",
-                 "blueprint-team-scene-packet.service", "blueprint-rigid-robot-free-probe-runner.service"):
+    for unit in ("blueprint-pubsub-handoff-listener.service", "blueprint-website-tick.service"):
         assert unit in BATCH_SLICE_UNITS, unit
     # The five money-safety units that keep 8G say that it never acts.
     capped_above_the_host = sorted(
@@ -719,49 +646,8 @@ def test_terraform_privacy_runners_are_private_and_invoked_by_named_principals()
     assert 'value = "true"' in text
 
 
-def test_privacy_runner_auth_tokens_fail_closed_before_deploy() -> None:
-    terraform = TERRAFORM_MAIN.read_text(encoding="utf-8")
-    deploy_script = PIPELINE_DEPLOY_SCRIPT.read_text(encoding="utf-8")
-    privacy_secret = _terraform_variable_body(terraform, "privacy_runner_token_secret_name")
-    video_secret = _terraform_variable_body(terraform, "video_to_world_runner_token_secret_name")
-
-    assert 'var.deployment_scope == "remote_cpu" && var.privacy_runner_token_secret_name == ""' in privacy_secret
-    assert "^[A-Za-z0-9_-]{1,255}$" in privacy_secret
-    assert "video_to_world_runner_token_secret_name" in video_secret
-    assert 'variable "privacy_runner_token"' not in terraform
-    assert 'variable "pipeline_sync_token"' not in terraform
-    assert "value = var.privacy_runner_token" not in terraform
-    assert "value = var.pipeline_sync_token" not in terraform
-    assert "value = local.video_to_world_runner_token" not in terraform
-    assert 'name = "WORLDLABS_API_KEY"' in terraform
-    assert "data.google_secret_manager_secret.worldlabs_api_key.secret_id" in terraform
-    assert "validate_runtime_secret_references" in deploy_script
-    assert "PRIVACY_RUNNER_TOKEN_SECRET_NAME" in deploy_script
-    assert "VIDEO_TO_WORLD_RUNNER_TOKEN_SECRET_NAME" in deploy_script
-    assert "PIPELINE_SYNC_TOKEN_SECRET_NAME" in deploy_script
-    assert "WORLDLABS_API_KEY_SECRET_NAME" in deploy_script
-    assert "TF_VAR_privacy_runner_token_secret_name" in deploy_script
-    assert "TF_VAR_pipeline_sync_token_secret_name" in deploy_script
-    assert "PRIVACY_RUNNER_TOKEN=" not in deploy_script
-    assert "PIPELINE_SYNC_TOKEN=" not in deploy_script
-    assert "WORLDLABS_API_KEY=" not in deploy_script
-    assert "Creating terraform.tfvars" not in deploy_script
 
 
-def test_us_only_beta_residency_is_enforced_as_code() -> None:
-    terraform = TERRAFORM_MAIN.read_text(encoding="utf-8")
-    tfvars_example = TERRAFORM_TFVARS_EXAMPLE.read_text(encoding="utf-8")
-    deploy_script = PIPELINE_DEPLOY_SCRIPT.read_text(encoding="utf-8")
-    primary = _terraform_variable_body(terraform, "primary_region")
-    secondary = _terraform_variable_body(terraform, "secondary_regions")
-
-    assert 'startswith(var.primary_region, "us-")' in primary
-    assert 'startswith(region, "us-")' in secondary
-    assert "europe-west1" not in secondary
-    assert "europe-west1" not in tfvars_example
-    assert "europe-west1" not in deploy_script
-    assert "validate_beta_data_residency" in deploy_script
-    assert '"$PRIMARY_REGION" != us-*' in deploy_script
 
 
 def test_terraform_privacy_runners_have_per_service_gpu_caps_and_spend_alert():
@@ -892,77 +778,14 @@ def test_spend_guard_refresh_leaves_a_bounded_idle_window_after_slow_runs():
     assert seconds(settings["OnActiveSec"]) <= 60
 
 
-def test_website_capture_worker_loads_deployed_geometry_runtime(monkeypatch):
-    service = _read("blueprint-pubsub-handoff-listener.service")
-    assert service.index("EnvironmentFile=-/etc/blueprint/pipeline-control-plane.env") < service.index(
-        "EnvironmentFile=-/etc/blueprint/task-evaluation-scene-configuration-release.env"
-    )
-    from blueprint_pipeline import vast_independent_watchdog_control as watchdog
-    assert "KillMode=process" in service
-    declaration = next(line.split("=", 2)[2] for line in service.splitlines()
-                       if line.startswith(f"Environment={watchdog.CALLER_EXIT_SURVIVAL_ENV}="))
-    monkeypatch.setenv("INVOCATION_ID", "website-service")
-    monkeypatch.setenv(watchdog.CALLER_EXIT_SURVIVAL_ENV, declaration)
-    assert watchdog._caller_exit_survival_proven(watchdog._caller_exit_survival_contract())
-
-
-def test_paid_units_enable_the_provider_credit_guard_and_the_controller_can_read_credit():
-    """The per-attempt credit guard and the hourly credit alert are on by default in code
-    (BLUEPRINT_VAST_CREDIT_GUARD_ENABLED; only false/0 opts out). The unit files that
-    reach the Vast adapter still set it explicitly, and the chain preflight refuses a
-    paid unit without it, so an opt-out is always visible."""
-
-    from blueprint_pipeline.task_evaluation_production_chain_preflight import PAID_ALLOCATION_UNITS
-
-    flag = "Environment=BLUEPRINT_VAST_CREDIT_GUARD_ENABLED=true"
-    # The paid lane website jobs use, which once ran with the guard off.
-    assert "blueprint-rigid-robot-free-probe-runner.service" in PAID_ALLOCATION_UNITS
-    for name in PAID_ALLOCATION_UNITS:
-        text = (SYSTEMD_DIR / name).read_text(encoding="utf-8")
-        assert flag in text, name
-        assert "BLUEPRINT_VAST_CREDIT_GUARD_ENABLED=false" not in text, name
-    # A unit that can launch a Vast instance (it arms the caller-exit watchdog or holds
-    # the instance SSH key) is a paid allocation unit, so the preflight checks its guard.
-    launching = sorted(
-        unit.name for unit in SYSTEMD_DIR.glob("blueprint-*.service")
-        if re.search(r"^Environment=BLUEPRINT_VAST_(WATCHDOG_CALLER_EXIT_SURVIVAL|SSH_IDENTITY_FILE)=",
-                     unit.read_text(encoding="utf-8"), re.M)
-    )
-    assert launching and sorted(set(launching) - set(PAID_ALLOCATION_UNITS)) == []
-    capacity = (SYSTEMD_DIR / "blueprint-control-plane-capacity.service").read_text(encoding="utf-8")
-    assert flag in capacity
-    assert "Environment=VAST_API_KEY_FILE=/etc/blueprint/provider-secrets/vast_api_key" in capacity
-    assert "ReadOnlyPaths=/etc/blueprint/provider-secrets" in capacity
-    assert "EnvironmentFile=-/etc/blueprint/task-evaluation-scene-progression.env" in capacity
-
-
-def test_probe_and_screening_attempts_stage_on_the_work_volume_and_stay_watched() -> None:
-    """The root disk sits at its floor, so the probe's and screening's attempt bulk (bundles, the
-    allocator job directory and its policy_canary_output hold) goes to the work volume. The queues
-    stay on the root disk; the spend guard still finds the attempts' owner records; the deploy
-    provisions both roots; the storage table classifies them."""
+def test_retired_screening_attempts_stay_watched_and_reachable_by_withdrawal() -> None:
+    """The early trial's unit is gone (2026-11-14); its retained attempts stay watched by the spend guard,
+    provisioned, classified and reachable by withdrawal deletion until the owner's purge."""
 
     from blueprint_pipeline.control_plane_storage_roots import classify_path
-    from blueprint_pipeline.rigid_robot_free_probe_runner import WORK_ENV as PROBE_WORK_ENV
     from tests.test_deploy_control_plane_commit import deploy
 
     guard = _read("blueprint-gpu-spend-guard.service")
-    for unit, env, root, queue, storage_class in (
-        ("blueprint-rigid-robot-free-probe-runner.service", PROBE_WORK_ENV,
-         "/mnt/blueprint-work/rigid-robot-free-probe-work",
-         "BLUEPRINT_RIGID_ROBOT_FREE_PROBE_QUEUE=/var/lib/blueprint/pipeline-control-plane/rigid-robot-free-probes",
-         "work"),
-    ):
-        text = _read(unit)
-        assert f"Environment={env}={root}\n" in text, unit
-        assert f"Environment={queue}\n" in text, unit
-        rw = [token for line in text.splitlines() if line.startswith("ReadWritePaths=")
-              for token in line.removeprefix("ReadWritePaths=").split()]
-        assert root in rw, unit
-        assert f"--output-root {root} " in guard and f"ReadOnlyPaths=-{root}\n" in guard
-        assert root in deploy._WORK_VOLUME_PROVISIONABLE
-        classified = classify_path(root + "/attempts/x")
-        assert classified is not None and classified.path == root and classified.storage_class == storage_class
     # The early trial's unit is gone (2026-11-14); its retained attempts stay watched by the spend guard,
     # provisioned, classified and reachable by withdrawal deletion until the owner's purge.
     root = "/mnt/blueprint-work/beta-policy-screening-work"
@@ -971,28 +794,6 @@ def test_probe_and_screening_attempts_stage_on_the_work_volume_and_stay_watched(
     classified = classify_path(root + "/attempts/x")
     assert classified is not None and classified.path == root and classified.storage_class == "evidence_hot"
     assert root in _read("blueprint-website-withdrawal-deletion.service")
-
-
-def test_launch_activation_unit_outlasts_its_preparation_command(tmp_path, monkeypatch):
-    """2026-10-31: a scene-configuration bundle was still being written when the 1h unit timeout fired."""
-    import json
-    from blueprint_pipeline import task_evaluation_launch_activation_worker as worker
-
-    seen = {}
-    receipt = tmp_path / "receipt.json"
-
-    def fake_run(command, **kwargs):
-        seen.update(kwargs)
-        receipt.write_text(json.dumps({"status": "prepared"}), encoding="utf-8")
-        return subprocess.CompletedProcess(command, 0, "", "")
-
-    monkeypatch.setattr(worker.subprocess, "run", fake_run)
-    worker.default_activation_preparer(
-        lane="lane", context_path=tmp_path / "context.json", receipt_path=receipt, repository_root=tmp_path)
-    text = _read("blueprint-task-evaluation-launch-activation.service")
-    timeouts = [line.split("=", 1)[1] for line in text.splitlines() if line.startswith("TimeoutStartSec=")]
-    assert seen["timeout"] == 4 * 3600
-    assert timeouts == ["255min"] and seen["timeout"] < 255 * 60
 
 
 def test_the_withdrawal_unit_names_the_capture_bucket_and_a_key_of_its_own():

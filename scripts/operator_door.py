@@ -81,8 +81,6 @@ DEPLOY_RECEIPTS = "/var/lib/blueprint/pipeline-control-plane/deploy-receipts"
 ATTESTED_SEARCH_RUNS = 30
 # Unauthenticated, the API allows 60 requests an hour for everyone on this address.
 ATTESTED_JOB_READS = 8
-# selected-handoff modes that only read; every other mode acts.
-SELECTED_HANDOFF_READ_MODES = frozenset({"inspect", "atlas-status", "discover-selector"})
 
 
 #: Paths no code that runs on the host reads: a deploy that changes only these changes
@@ -458,15 +456,6 @@ def _wait(request_id: str, *, timeout: float, poll: float,
 HANDOFF_ROOT = "/var/lib/blueprint/pubsub-handoffs"
 
 
-def handoff_bucket() -> str:
-    """The host's one handoff bucket, as the door lists its handoff root: a test-job retry-now names it, so the door
-    makes only that job's scene writable. Several (or none) cannot be chosen between here: name one with --bucket."""
-    names = [row.get("name") for row in _json("GET", "/fs/list", {"path": HANDOFF_ROOT}).get("entries") or []
-             if row.get("type") == "dir" and isinstance(row.get("name"), str)
-             and not row["name"].startswith((".", "_"))]
-    if len(names) != 1:
-        raise SystemExit(f"test-job-retry-now: {len(names)} handoff buckets under {HANDOFF_ROOT}; name one with --bucket")
-    return names[0]
 
 
 def _submit(body: dict[str, Any], args: argparse.Namespace,
@@ -483,19 +472,6 @@ def _submit(body: dict[str, Any], args: argparse.Namespace,
     return _wait(accepted["id"], timeout=args.timeout, poll=args.poll, annotate=annotate)
 
 
-def _with_test_company_answer(state: dict[str, Any]) -> None:
-    """A finished ``test-company`` request's own answer (the release module's report, with the website's answer under
-    ``website``), read back through the door's file read, which refuses credential-shaped content, and put beside the
-    request's state as ``test_company_result``, so one JSON document is printed."""
-    path = (state.get("outcome") or {}).get("result")
-    if not isinstance(path, str) or not path.endswith(".test-company.json"):
-        return
-    try:
-        with _request("GET", "/fs/read", {"path": path}) as response:
-            state["test_company_result"] = json.loads(response.read())
-    except (DoorError, ValueError) as error:
-        state["test_company_result"] = None
-        print(f"the result {path} could not be read: {error}", file=sys.stderr)
 
 
 def _github_json(route: str) -> dict[str, Any]:
@@ -747,14 +723,6 @@ def _hold_duration(value: str) -> int:
     return seconds
 
 
-def _scratch_duration(value: str) -> int:
-    match = re.fullmatch(r"([0-9]+)([dhms])", value)
-    if match is None:
-        raise argparse.ArgumentTypeError("lease duration must be 2d, 12h, 90m, or 3600s")
-    seconds = int(match.group(1)) * {"d": 86400, "h": 3600, "m": 60, "s": 1}[match.group(2)]
-    if not 0 < seconds <= 14 * 86400:
-        raise argparse.ArgumentTypeError("lease duration must be at most 14 days")
-    return seconds
 
 
 def build_parser(*, checked_mode: bool = False) -> argparse.ArgumentParser:
@@ -827,14 +795,6 @@ def build_parser(*, checked_mode: bool = False) -> argparse.ArgumentParser:
     upgrade = commands.add_parser("upgrade-door")
     upgrade.add_argument("commit")
     _add_wait(upgrade, 1800)
-    retire = commands.add_parser(
-        "retire-scene-workspace",
-        help="plan a finished website scene workspace's retirement; --apply retires it behind a receipt",
-    )
-    retire.add_argument("scene_id")
-    retire.add_argument("--bucket")
-    retire.add_argument("--apply", action="store_true")
-    _add_wait(retire, 2 * 3600 + 600)
     purge = commands.add_parser(
         "purge-experiment-folder",
         help="plan deleting one owner-approved old experiment folder; --apply deletes its contents for good",
@@ -845,88 +805,6 @@ def build_parser(*, checked_mode: bool = False) -> argparse.ArgumentParser:
                                           "native-g1-site-registrations", "native-g1-team-campaigns"))
     purge.add_argument("--apply", action="store_true")
     _add_wait(purge, 2 * 3600 + 600)
-    restore = commands.add_parser("restore-scene-workspace", help="restore a retired scene at its canonical path")
-    restore.add_argument("scene_id")
-    restore.add_argument("--bucket", required=True)
-    _add_wait(restore, 2 * 3600 + 600)
-    for action in ("retire-scene", "restore-scene"):
-        lifecycle = commands.add_parser(action, help="use one protected consent for the complete scene lifecycle")
-        lifecycle.add_argument("intent_id")
-        lifecycle.add_argument("--consent-id", required=True)
-        lifecycle.add_argument("--expected-sha256", required=True)
-        lifecycle.add_argument("--expected-size-bytes", required=True, type=int)
-        if action == "retire-scene":
-            lifecycle.add_argument("--apply", action="store_true")
-        _add_wait(lifecycle, 2 * 3600 + 600)
-    legacy_census = commands.add_parser("legacy-owner-census", help="read current historical owner labels and kept folders")
-    _add_wait(legacy_census, 360)
-    parked = commands.add_parser(
-        "retire-parked-delivery",
-        help="plan an owner-approved retirement of one parked website preparation delivery; --apply retires it",
-    )
-    parked.add_argument("capture", help="<bucket>/scenes/site-*/captures/<capture>, as the delivery index names it")
-    parked.add_argument("--approval-evidence", required=True, help="names the owner's approval (<= 500 chars)")
-    parked.add_argument("--apply", action="store_true", help="retire it; without this only a plan is made")
-    _add_wait(parked, 600)
-    resume = commands.add_parser(
-        "provider-output-resume",
-        help="resume one streamed policy-canary attempt's promotion, cleanup and (--ingest) ingestion",
-    )
-    resume.add_argument("run", help="the canary dispatch directory (activation id)")
-    resume.add_argument("attempt", type=int)
-    resume.add_argument("--ingest", action="store_true")
-    _add_wait(resume, 2 * 3600 + 600)
-    scratch = commands.add_parser("lane-scratch", help="inspect or end an owned lane scratch lease")
-    scratch_actions = scratch.add_subparsers(dest="scratch_action", required=True)
-    for action in ("ls", "renew", "release"):
-        sub = scratch_actions.add_parser(action)
-        sub.add_argument("lane")
-        if action != "ls":
-            sub.add_argument("name")
-            sub.add_argument("--owner", required=True)
-            sub.add_argument("--digest", required=True)
-        sub.add_argument("--root", choices=("work", "inputs"), required=True)
-        if action == "ls":
-            sub.add_argument("--limit", type=int, default=50)
-            sub.add_argument("--offset", type=int, default=0)
-        elif action == "renew":
-            sub.add_argument("--for", dest="ttl_seconds", type=_scratch_duration, required=True)
-        _add_wait(sub, 120)
-    test_job = commands.add_parser("test-job", help="start one internal test job from the website's test footage")
-    for flag in ("--idempotency-key", "--label", "--footage-id", "--description"):
-        test_job.add_argument(flag, required=True)
-    test_job.add_argument("--simulation", choices=("now", "on_request"),
-                          help="on_request: the job waits for its simulation to be asked for, as a site's job "
-                               "does (default: the website asks for it when it makes the job)")
-    _add_wait(test_job, 600)
-    company = commands.add_parser("test-company", help="act for Blueprint's internal test company on a test job")
-    company.add_argument("action", choices=("ensure", "send", "site-link", "answer", "accept", "page", "outcome-questions"))
-    company.add_argument("job_id", nargs="?", help="the test job's id, itest-<40 hex> (all but ensure)")
-    company.add_argument("--job", dest="job_option", help="the test job's id, as the positional names it")
-    company.add_argument("--state", choices=("interested", "declined", "needs_something", "tested_can_do",
-                                             "tested_cannot_yet"), help="the answer (answer only)")
-    company.add_argument("--inputs", default="", help="the answer's words (answer only; some answers need a few)")
-    company.add_argument("--day", type=int, choices=(14, 45, 90), default=14,
-                         help="which date's outcome questions to ask now (outcome-questions only)")
-    _add_wait(company, 300)
-    retry_now = commands.add_parser("test-job-retry-now",
-                                    help="bring one internal test job's scheduled retries forward to now; timing only")
-    retry_now.add_argument("job_id", help="the test job's id, itest-<40 hex>")
-    retry_now.add_argument("--reason", required=True, help="why; recorded with who asked (<= 500 chars)")
-    retry_now.add_argument("--bucket", help="the handoff bucket holding the job's scene (default: the host's only one)")
-    _add_wait(retry_now, 600)
-    selected = commands.add_parser("selected-handoff", help="inspect one immutable original handoff; dispatch uses existing admission")
-    selected.add_argument("--selector-file", required=True, help="private JSON with exact generation/hash/size selectors")
-    selected_modes = selected.add_mutually_exclusive_group()
-    selected_modes.add_argument("--discover-selector", action="store_true", help="read original GCS envelope identities from bucket/scene/capture/marker only")
-    selected_modes.add_argument("--dispatch", action="store_true", help="invoke only the existing admission-fenced native handler")
-    selected_modes.add_argument("--atlas-status", action="store_true", help="read this original capture's existing Atlas job and allowance")
-    selected_modes.add_argument("--atlas-retry", action="store_true", help="requeue exactly this failed Atlas job after budget review; its timer can spend")
-    selected_modes.add_argument("--resume-preparation", action="store_true", help="resume this failed native job, or one whose process died past its lease expiry, after Atlas is ready, using the reviewed status and existing admission; or replay once a completed one held on a fact that has since arrived, or whose Atlas result was published again after it")
-    selected_modes.add_argument("--reissue-preparation", action="store_true", help="re-issue this completed preparation as a new job under its sponsor-renewed grant, after reviewing the status; buys nothing")
-    selected.add_argument("--atlas-status-digest", help="exact snapshot digest reviewed before --atlas-retry, --resume-preparation or --reissue-preparation")
-    selected.add_argument("--resume-request", help="recover one matching retained failure before native lease creation")
-    _add_wait(selected, 2 * 3600 + 600)
     request = commands.add_parser("request")
     request.add_argument("id")
     _add_wait(request, _LONGEST_DEPLOY_WAIT_SECONDS)
@@ -994,91 +872,8 @@ def run(args: argparse.Namespace) -> int:
                         **_deploy_provenance(args)}, args)
     elif command == "upgrade-door":
         return _submit({"kind": "door-upgrade", "commit": args.commit}, args)
-    elif command == "retire-scene-workspace":
-        body = {"kind": "retire-scene-workspace", "scene_id": args.scene_id, "apply": args.apply}
-        if args.bucket:
-            body["bucket"] = args.bucket
-        return _submit(body, args)
     elif command == "purge-experiment-folder":
         return _submit({"kind": "purge-experiment-folder", "folder": args.folder, "apply": args.apply}, args)
-    elif command == "restore-scene-workspace":
-        return _submit({"kind": "restore-scene-workspace", "scene_id": args.scene_id,
-                        "bucket": args.bucket}, args)
-    elif command in ("retire-scene", "restore-scene"):
-        body = {"kind": command, "intent_id": args.intent_id, "consent_id": args.consent_id,
-                "expected_sha256": args.expected_sha256, "expected_size_bytes": args.expected_size_bytes}
-        if command == "retire-scene":
-            body["apply"] = args.apply
-        return _submit(body, args)
-    elif command == "legacy-owner-census":
-        return _submit({"kind": "legacy-owner-census"}, args)
-    elif command == "retire-parked-delivery":
-        return _submit({"kind": "retire-parked-delivery", "capture": args.capture,
-                        "approval_evidence": args.approval_evidence, "apply": args.apply}, args)
-    elif command == "test-job":
-        body = {"kind": "test-job", "idempotency_key": args.idempotency_key, "label": args.label,
-                "footage_id": args.footage_id, "description": args.description}
-        if args.simulation:  # sent only when chosen, so a door installed before the option takes the request
-            body["simulation"] = args.simulation
-        return _submit(body, args)
-    elif command == "test-company":
-        body: dict[str, Any] = {"kind": "test-company", "action": args.action}
-        if args.job_id and args.job_option and args.job_id != args.job_option:
-            raise SystemExit(f"test-company {args.action}: two different test jobs named")
-        job_id = args.job_id or args.job_option
-        if args.action != "ensure":
-            if not job_id:
-                raise SystemExit(f"test-company {args.action}: name the test job (itest-<40 hex>)")
-            body["job_id"] = job_id
-        if args.action == "answer":
-            if not args.state:
-                raise SystemExit("test-company answer: --state is required")
-            body.update(state=args.state, inputs=args.inputs)
-        if args.action == "outcome-questions":
-            body["day"] = args.day
-        return _submit(body, args, annotate=_with_test_company_answer)
-    elif command == "test-job-retry-now":
-        return _submit({"kind": "test-job-retry-now", "job_id": args.job_id, "reason": args.reason,
-                        "bucket": args.bucket or handoff_bucket()}, args)
-    elif command == "selected-handoff":
-        with Path(args.selector_file).open("rb") as stream:
-            raw = stream.read(4097)
-        if not 0 < len(raw) <= 4096:
-            raise DoorError(2, "selected_handoff_selector_file_invalid")
-        body = json.loads(raw)
-        if not isinstance(body, dict) or any(key in body for key in ("kind", "mode", "operation_key", "resume_request_id")):
-            raise DoorError(2, "selected_handoff_selector_file_invalid")
-        mode = ("discover-selector" if args.discover_selector else "preparation-resume" if args.resume_preparation
-                else "preparation-reissue" if args.reissue_preparation else "atlas-retry" if args.atlas_retry
-                else "atlas-status" if args.atlas_status else "dispatch" if args.dispatch else "inspect")
-        body.update(kind="selected-handoff", mode=mode)
-        reviewed_retry = args.atlas_retry or args.resume_preparation or args.reissue_preparation
-        if reviewed_retry != bool(args.atlas_status_digest):
-            raise DoorError(2, "selected_handoff_atlas_status_digest_required_for_retry_only")
-        if reviewed_retry:
-            body["atlas_status_digest"] = args.atlas_status_digest
-        if args.resume_request:
-            if not args.dispatch:
-                raise DoorError(2, "selected_handoff_resume_requires_dispatch")
-            body["resume_request_id"] = args.resume_request
-        # A request that acts keeps a key derived from what it asks, so a resend after a lost response
-        # cannot act twice. A reading gets a fresh key: a derived one would hand back the first reading
-        # ever taken, e.g. a refusal from before the deploy that fixed it.
-        if not args.operation_key and mode not in SELECTED_HANDOFF_READ_MODES:
-            args.operation_key = "selected-handoff-" + hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
-        return _submit(body, args)
-    elif command == "provider-output-resume":
-        return _submit({"kind": "provider-output-resume", "run": args.run, "attempt": args.attempt,
-                        "ingest": args.ingest}, args)
-    elif command == "lane-scratch":
-        body = {"kind": "lane-scratch", "action": args.scratch_action, "root": args.root, "lane": args.lane}
-        if args.scratch_action == "ls":
-            body.update(limit=args.limit, offset=args.offset)
-        else:
-            body.update(name=args.name, owner=args.owner, expected_digest=args.digest)
-            if args.scratch_action == "renew":
-                body["ttl_seconds"] = args.ttl_seconds
-        return _submit(body, args)
     elif command == "request":
         if args.wait:
             return _wait(args.id, timeout=args.timeout, poll=args.poll)

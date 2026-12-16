@@ -1,0 +1,16 @@
+{
+  "schema_version": "blueprint.spaitial_provider.v1",
+  "api_base_url": "https://api.spaitial.ai/v1",
+  "model": "proxima-1",
+  "max_frames": 1500,
+  "frames_per_second": 4,
+  "fixed_credits": 5000,
+  "credits_per_frame": 1,
+  "usd_per_credit": "0.01",
+  "exports": ["mujoco", "isaac-usd", "urdf", "segmented-glb"],
+  "simulation_artifacts": ["scene", "properties", "curation"],
+  "commercial_use_confirmed": false,
+  "training_opt_out_confirmed": false,
+  "covered_privacy_versions": [],
+  "decision": {"by": "owner", "on": "2026-12-16", "note": "SpAItial Proxima-1 is the only reconstruction and simulation provider. The three gates stay false/empty until the owner has the Pro plan's commercial use for Proxima-1 in writing, has opted out of training, and has published a Privacy Policy version that names SpAItial."}
+}

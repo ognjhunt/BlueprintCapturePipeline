@@ -1,11 +1,8 @@
 """Authenticated HTTP facade for Blueprint WebApp-to-Pipeline control traffic.
 
-It accepts signed WebApp requests for website scene preparation, launch
-preparation/activation/launch queues, short-lived grants for immutable capture
-intake and capture lifecycle evidence, and optionally runs configured
-asynchronous trigger units. Paid launch requests are only durably queued here; the separate
-dispatcher is the sole bridge to the canonical allocator. This service never
-executes a paid provider in the HTTP request or promotes proof claims.
+It accepts the WebApp's signed requests about a website job: the withdrawal of a capture, the
+company's request for the job's simulation, the clip and simulation downloads, and the
+preparation status. Every route is signed and WebApp-only; nothing here runs a paid provider.
 """
 
 from __future__ import annotations
@@ -18,35 +15,15 @@ import os
 import re
 import stat
 
-# Subprocess use is limited to fixed systemctl argv plus a strict unit allowlist.
-import subprocess as subprocess  # nosec B404 - compatibility re-export for tests
 import time
 from datetime import datetime, timezone
-from hashlib import sha256
 from pathlib import Path
 from typing import Any, Dict, Mapping, Sequence
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
-from fastapi.responses import FileResponse, JSONResponse, Response
-from starlette.concurrency import run_in_threadpool
+from fastapi import FastAPI, Header, HTTPException, Request, status
+from fastapi.responses import JSONResponse
 
-from .common import ensure_dir, read_json_any, utc_now_iso, write_json
-from .capture_upload_intake import (
-    CAPTURE_MALWARE_SCANNER_ARGV_ENV,
-    CAPTURE_UPLOAD_ALLOWED_HOSTS_ENV,
-    CAPTURE_UPLOAD_STORE_ROOT_ENV,
-    CaptureUploadTransferError,
-    process_capture_upload_submission,
-)
-from .capture_audio_minimization import media_tool_blockers
-from .capture_qa_webapp_sync import build_capture_qa_webapp_publication
-from .capture_lifecycle import (
-    CaptureLifecycleError,
-    apply_capture_lifecycle_action,
-    inspect_capture_lifecycle,
-    record_external_revocation_evidence,
-    record_provider_deletion_evidence,
-)
+from .common import ensure_dir, read_json_any
 from .live_pipeline_intake_runtime_controls import (
     CONTROL_PLANE_OUTPUT_PATH_ENV,
     DEFAULT_INTAKE_MAX_BODY_BYTES as DEFAULT_INTAKE_MAX_BODY_BYTES,
@@ -64,79 +41,20 @@ from .live_pipeline_intake_runtime_controls import (
     INTAKE_MAX_QUEUE_FILES_ENV as INTAKE_MAX_QUEUE_FILES_ENV,
     INTAKE_MAX_STORAGE_BYTES_ENV as INTAKE_MAX_STORAGE_BYTES_ENV,
     INTAKE_RATE_LIMIT_PER_MINUTE_ENV as INTAKE_RATE_LIMIT_PER_MINUTE_ENV,
-    INTAKE_WORK_DIR_ENV,
-    TASK_EVALUATION_LAUNCH_ALLOW_TRIGGER_ENV as TASK_EVALUATION_LAUNCH_ALLOW_TRIGGER_ENV,
-    TASK_EVALUATION_LAUNCH_PATH_UNIT as TASK_EVALUATION_LAUNCH_PATH_UNIT,
-    TASK_EVALUATION_LAUNCH_PROFILE_DIR_ENV,
-    TASK_EVALUATION_LAUNCH_TRIGGER_MODE_ENV as TASK_EVALUATION_LAUNCH_TRIGGER_MODE_ENV,
-    TASK_EVALUATION_LAUNCH_TRIGGER_SYSTEMD_UNIT_ENV as TASK_EVALUATION_LAUNCH_TRIGGER_SYSTEMD_UNIT_ENV,
-    TASK_EVALUATION_TERMINAL_RESOURCE_RELEASE_ALLOW_TRIGGER_ENV as TASK_EVALUATION_TERMINAL_RESOURCE_RELEASE_ALLOW_TRIGGER_ENV,
-    TASK_EVALUATION_TERMINAL_RESOURCE_RELEASE_TRIGGER_SYSTEMD_UNIT_ENV as TASK_EVALUATION_TERMINAL_RESOURCE_RELEASE_TRIGGER_SYSTEMD_UNIT_ENV,
     _admission_state_paths as _admission_state_paths,
     _claim_intake_admission as _claim_intake_admission,
     _release_intake_admission as _release_intake_admission,
     _string as _string,
-    _trigger_task_evaluation_launch_dispatcher,
-    _trigger_task_evaluation_terminal_resource_release_dispatcher,
     build_require_admission,
 )
-from .public_scene_artifixer3d_bundle import (
-    DEFAULT_REMOVAL_PIPELINE_POLICY,
-    DUAL_TARGET_PIPELINE_MODE,
-)
+from .capture_audio_minimization import media_tool_blockers
 from .core.security_controls import strict_identifier
-from .decision_evidence_contracts import canonical_digest
 from .control_plane_disk_budget import (
     ControlPlaneDiskBudgetError,
     disk_headroom,
     parse_role_targets,
 )
 from .control_plane_capacity_evidence import CHAIN_ROLES
-from .live_pipeline_reconstruction_testbed_routes import (
-    register_reconstruction_testbed_routes,
-)
-from .live_pipeline_result_artifact_response import result_artifact_response
-from .live_pipeline_result_artifact_resolution import (
-    TASK_EVALUATION_POLICY_CANARY_RESULT_ROOT_ENV,
-)
-from .task_evaluation_configured_scene_object_store import (
-    TaskEvaluationConfiguredSceneObjectStoreError,
-    read_configured_scene_object,
-)
-from .task_evaluation_supervisor import (
-    capture_supervisor_execution_options_from_env,
-    capture_supervisor_health_status,
-    run_capture_build_supervisor,
-)
-from .task_evaluation_launch_dispatcher import (
-    TaskEvaluationLaunchError,
-    load_public_launch_profile_catalog,
-    stage_launch_request,
-    validate_launch_request,
-    validate_launch_request_against_public_catalog,
-)
-from .task_evaluation_launch_webapp_sync import sync_launch_progress_to_webapp
-from .task_evaluation_launch_preparation_contract import (
-    TaskEvaluationLaunchPreparationContractError,
-)
-from .task_evaluation_launch_preparation_queue import (
-    TaskEvaluationLaunchPreparationQueueError,
-    launch_preparation_status,
-    stage_launch_preparation_request,
-)
-from .task_evaluation_launch_activation_contract import (
-    TaskEvaluationLaunchActivationContractError,
-)
-from .task_evaluation_launch_activation_queue import (
-    TaskEvaluationLaunchActivationQueueError,
-    launch_activation_status,
-    stage_launch_activation_request,
-)
-from .task_evaluation_terminal_resource_release_contract import (
-    TerminalResourceReleaseError,
-    stage_terminal_resource_release_request,
-    validate_terminal_resource_release_request,
-)
 
 
 # This constant names an environment variable; it is not a credential value.
@@ -147,26 +65,10 @@ INTAKE_CAPTURE_ROOT_BY_SITE_ENV = "BLUEPRINT_LIVE_PIPELINE_CAPTURE_ROOT_BY_SITE_
 INTAKE_CLIENT_SECRETS_ENV = "BLUEPRINT_LIVE_PIPELINE_CLIENT_SECRETS_JSON"
 INTAKE_CLIENT_ROOTS_ENV = "BLUEPRINT_LIVE_PIPELINE_CLIENT_ROOTS_JSON"
 INTAKE_NONCE_STORE_DIR_ENV = "BLUEPRINT_LIVE_PIPELINE_NONCE_STORE_DIR"
-TASK_EVALUATION_LAUNCH_QUEUE_ROOT_ENV = "BLUEPRINT_TASK_EVALUATION_LAUNCH_QUEUE_ROOT"
-TASK_EVALUATION_LAUNCH_PUBLIC_CATALOG_PATH_ENV = (
-    "BLUEPRINT_TASK_EVALUATION_LAUNCH_PUBLIC_CATALOG_PATH"
-)
-TASK_EVALUATION_LAUNCH_PREPARATION_QUEUE_ROOT_ENV = (
-    "BLUEPRINT_TASK_EVALUATION_LAUNCH_PREPARATION_QUEUE_ROOT"
-)
-TASK_EVALUATION_LAUNCH_ACTIVATION_QUEUE_ROOT_ENV = (
-    "BLUEPRINT_TASK_EVALUATION_LAUNCH_ACTIVATION_QUEUE_ROOT"
-)
 CONTROL_PLANE_DISK_RESERVATION_ROOT_ENV = (
     "BLUEPRINT_CONTROL_PLANE_DISK_RESERVATION_ROOT"
 )
 CONTROL_PLANE_DISK_TARGET_ROOT_ENV = "BLUEPRINT_CONTROL_PLANE_DISK_TARGET_ROOT"
-TASK_EVALUATION_TERMINAL_RESOURCE_RELEASE_QUEUE_ROOT_ENV = (
-    "BLUEPRINT_TASK_EVALUATION_TERMINAL_RESOURCE_RELEASE_QUEUE_ROOT"
-)
-TASK_EVALUATION_TERMINAL_RESOURCE_RELEASE_STATE_ROOT_ENV = (
-    "BLUEPRINT_TASK_EVALUATION_TERMINAL_RESOURCE_RELEASE_STATE_ROOT"
-)
 INTAKE_SCHEMA_VERSION = "blueprint_live_pipeline_intake_service.v1"
 PIPELINE_SOURCE_COMMIT_ENV = "BLUEPRINT_SOURCE_COMMIT"
 DEPLOYMENT_IDENTITY_SCHEMA_VERSION = "blueprint_pipeline_deployment_identity.v1"
@@ -188,101 +90,11 @@ def _manifest_path() -> Path:
     return Path(os.getenv(CONTROL_PLANE_OUTPUT_PATH_ENV) or DEFAULT_MANIFEST_PATH).expanduser()
 
 
-def _work_dir(manifest_path: Path) -> Path:
-    configured = _string(os.getenv(INTAKE_WORK_DIR_ENV))
-    if configured:
-        return Path(configured).expanduser()
-    return manifest_path.parent / "incoming_webapp_job_requests"
-
-
-def _task_evaluation_run_root(manifest_path: Path) -> Path:
-    return _work_dir(manifest_path).expanduser().resolve() / "task_evaluation_runs"
-
-
-def _task_evaluation_launch_queue_root(manifest_path: Path) -> Path:
-    configured = _string(os.getenv(TASK_EVALUATION_LAUNCH_QUEUE_ROOT_ENV))
-    if configured:
-        return Path(configured).expanduser().resolve()
-    return _work_dir(manifest_path).expanduser().resolve() / "task_evaluation_launches"
-
-
-def _task_evaluation_terminal_resource_release_queue_root(manifest_path: Path) -> Path:
-    configured = _string(os.getenv(TASK_EVALUATION_TERMINAL_RESOURCE_RELEASE_QUEUE_ROOT_ENV))
-    if configured:
-        return Path(configured).expanduser().resolve()
-    return (
-        _work_dir(manifest_path).expanduser().resolve()
-        / "task_evaluation_terminal_resource_releases"
-    )
-
-
-def _task_evaluation_terminal_resource_release_state_root(manifest_path: Path) -> Path:
-    """Where the release worker retains each outcome receipt.
-
-    Supplying this to the staging contract is what lets an explicit operator
-    re-submit re-arm a release that blocked before the provider was contacted.
-    Without it the contract stays strictly idempotent and such a release can
-    never be retried, stranding the resource it names.
-    """
-    configured = _string(os.getenv(TASK_EVALUATION_TERMINAL_RESOURCE_RELEASE_STATE_ROOT_ENV))
-    if configured:
-        return Path(configured).expanduser().resolve()
-    queue_root = _task_evaluation_terminal_resource_release_queue_root(manifest_path)
-    return queue_root.parent / f"{queue_root.name}-state"
-
-
-def _safe_stem(value: str) -> str:
-    stem = re.sub(r"[^A-Za-z0-9_.-]+", "-", value).strip(".-")
-    return stem[:120] or "webapp-job-request"
-
-
-def _capture_handoff_candidate_path(payload: Mapping[str, Any], work_dir: Path) -> Path:
-    scene_id = _string(payload.get("scene_id") or payload.get("sceneId"))
-    capture_id = _string(payload.get("capture_id") or payload.get("captureId"))
-    digest = sha256(json.dumps(payload, sort_keys=True, default=str).encode("utf-8")).hexdigest()[
-        :12
-    ]
-    stem = "-".join(part for part in (scene_id, capture_id, digest) if part)
-    return work_dir / "capture_handoffs" / f"{_safe_stem(stem or digest)}.json"
-
-
 def _read_mapping_file(path: Path) -> Dict[str, Any]:
     if not path.is_file():
         return {}
     payload = read_json_any(path)
     return dict(payload) if isinstance(payload, Mapping) else {}
-
-
-def _first_string(*values: Any) -> str:
-    for value in values:
-        text = _string(value)
-        if text:
-            return text
-    return ""
-
-
-def _list_from_payload(value: Any) -> list[Any]:
-    if isinstance(value, list):
-        return value
-    if isinstance(value, tuple):
-        return list(value)
-    return []
-
-
-def _cards_from_file(path: Path) -> list[Mapping[str, Any]]:
-    payload = read_json_any(path)
-    if isinstance(payload, Mapping):
-        cards = payload.get("cards")
-        return [card for card in _list_from_payload(cards) if isinstance(card, Mapping)]
-    return [card for card in _list_from_payload(payload) if isinstance(card, Mapping)]
-
-
-def _file_sha256(path: Path) -> str:
-    digest = sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _parse_timestamp(value: Any) -> float | None:
@@ -457,73 +269,6 @@ def _verify_intake_signature(
         )
 
 
-def _capture_upload_complete_freshness(capture_root: Path) -> Dict[str, Any]:
-    path = capture_root / "raw" / "capture_upload_complete.json"
-    if not path.is_file():
-        return {"present": False}
-    payload = _read_mapping_file(path)
-    timestamp = None
-    timestamp_source = None
-    for key in (
-        "capture_upload_completed_at",
-        "captureUploadCompletedAt",
-        "upload_completed_at",
-        "uploadCompletedAt",
-        "completed_at",
-        "completedAt",
-        "uploaded_at",
-        "uploadedAt",
-        "generated_at",
-        "generatedAt",
-        "timestamp",
-    ):
-        timestamp = _parse_timestamp(payload.get(key))
-        if timestamp is not None:
-            timestamp_source = key
-            break
-    if timestamp is None:
-        timestamp = path.stat().st_mtime
-        timestamp_source = "file_mtime"
-    return {
-        "present": True,
-        "path": str(path),
-        "sha256": _file_sha256(path),
-        "timestamp": timestamp,
-        "timestamp_source": timestamp_source,
-    }
-
-
-def _capture_root_ids(capture_root: Path) -> Dict[str, str]:
-    descriptor = _read_mapping_file(capture_root / "capture_descriptor.json")
-    upload_complete = _read_mapping_file(capture_root / "raw" / "capture_upload_complete.json")
-    parts = list(capture_root.parts)
-    scene_from_path = ""
-    capture_from_path = capture_root.name
-    if "scenes" in parts and "captures" in parts:
-        scene_index = parts.index("scenes")
-        capture_index = parts.index("captures")
-        if scene_index + 1 < len(parts):
-            scene_from_path = parts[scene_index + 1]
-        if capture_index + 1 < len(parts):
-            capture_from_path = parts[capture_index + 1]
-    return {
-        "scene_id": _first_string(
-            descriptor.get("scene_id"),
-            descriptor.get("sceneId"),
-            upload_complete.get("scene_id"),
-            upload_complete.get("sceneId"),
-            scene_from_path,
-        ),
-        "capture_id": _first_string(
-            descriptor.get("capture_id"),
-            descriptor.get("captureId"),
-            upload_complete.get("capture_id"),
-            upload_complete.get("captureId"),
-            capture_from_path,
-        ),
-    }
-
-
 def _capture_root_map() -> Dict[str, Path]:
     raw = _string(os.getenv(INTAKE_CAPTURE_ROOT_BY_SITE_ENV))
     if not raw:
@@ -622,84 +367,6 @@ def _server_capture_root_for_client(
             detail="request site is outside authenticated client scope",
         )
     return manifest_capture_root
-
-
-def _capture_handoff_preparation_audit(
-    *, payload: Mapping[str, Any], capture_root: Path,
-) -> Dict[str, Any]:
-    """Validate capture identity without selecting a robot, policy, or evaluation job."""
-    capture_ids = _capture_root_ids(capture_root)
-    blockers: list[str] = []
-    identity = {}
-    for field in ("scene_id", "capture_id"):
-        camel = "sceneId" if field == "scene_id" else "captureId"
-        supplied = _first_string(payload.get(field), payload.get(camel))
-        if supplied and capture_ids[field] and supplied != capture_ids[field]:
-            blockers.append(f"capture_handoff_{field}_mismatch")
-        identity[field] = supplied or capture_ids[field]
-    for field, camel in (("site_submission_id", "siteSubmissionId"),
-                         ("buyer_request_id", "buyerRequestId"),
-                         ("capture_job_id", "captureJobId")):
-        if not _first_string(payload.get(field), payload.get(camel)):
-            blockers.append(f"capture_handoff_missing_{field}")
-    return {
-        "status": "blocked" if blockers else "preparation_recorded",
-        **identity,
-        "capture_root": str(capture_root),
-        "converted_to_job_request": False,
-        "blockers": blockers,
-    }
-
-
-def stage_capture_handoff_for_control_plane(
-    *,
-    payload: Mapping[str, Any],
-    capture_root: str | Path,
-    manifest_path: str | Path,
-    work_dir: str | Path | None = None,
-    overwrite: bool = False,
-    staged_inputs_path: str | Path | None = None,
-) -> Dict[str, Any]:
-    """Record preparation input; capture handoffs never enter the evaluation inbox.
-
-    The historical function name and parameters remain compatible with Pub/Sub.
-    Teams submit policies through the separate explicit job-request endpoint.
-    """
-    resolved_manifest_path = Path(manifest_path).expanduser().resolve()
-    resolved_capture_root = Path(capture_root).expanduser().resolve()
-    resolved_work_dir = (
-        Path(work_dir).expanduser().resolve()
-        if work_dir else _work_dir(resolved_manifest_path).resolve()
-    )
-    ensure_dir(resolved_work_dir)
-    handoff_path = _capture_handoff_candidate_path(payload, resolved_work_dir)
-    write_json(handoff_path, dict(payload))
-    audit = _capture_handoff_preparation_audit(
-        payload=payload, capture_root=resolved_capture_root,
-    )
-    return {
-        "schema_version": INTAKE_SCHEMA_VERSION,
-        "status": audit["status"],
-        "accepted": not audit["blockers"],
-        "artifact_purpose": "evaluation_preparation",
-        "robot_evaluation_performed": False,
-        "generated_at": utc_now_iso(),
-        "candidate": {"path": str(handoff_path)},
-        "capture_handoff": {**audit, "candidate_path": str(handoff_path)},
-        "input_blockers": [f"capture_handoff:{b}" for b in audit["blockers"]],
-        "trigger": {
-            "status": "not_run", "performed": False,
-            "reason": "separate_team_evaluation_request_required",
-        },
-        "proof_boundary": {
-            "capture_handoff_converted_to_job_request": False,
-            "intake_performs_robot_execution": False,
-            "intake_sets_proof_booleans": False,
-            "simulator_execution_proven": False,
-            "rank_fidelity_result_proven": False,
-            "public_claim_upgrade_allowed": False,
-        },
-    }
 
 
 async def _require_token(
@@ -849,13 +516,6 @@ def _configured_disk_headroom() -> Dict[str, Any]:
         }
 
 
-def _disk_role_refused(deployment: Mapping[str, Any], role: str) -> bool:
-    headroom = deployment.get("disk_headroom")
-    return isinstance(headroom, Mapping) and role in (
-        headroom.get("refused_roles") or []
-    )
-
-
 def deployment_identity_payload(module_path: str | Path | None = None) -> Dict[str, Any]:
     """Report which commit is running, and refuse to report a contradicted one.
 
@@ -871,12 +531,6 @@ def deployment_identity_payload(module_path: str | Path | None = None) -> Dict[s
     """
 
     declared = _string(os.getenv(PIPELINE_SOURCE_COMMIT_ENV)).lower()
-    removal_default = {
-        "policy": DEFAULT_REMOVAL_PIPELINE_POLICY,
-        "paired_target_pipeline_mode": DUAL_TARGET_PIPELINE_MODE,
-        "maximum_replacement_objects": 5,
-        "generated_appearance_is_physical_evidence": False,
-    }
     declared_valid = re.fullmatch(r"[0-9a-f]{40}", declared) is not None
     observed = running_source_commit(module_path)
     headroom = _configured_disk_headroom()
@@ -891,7 +545,6 @@ def deployment_identity_payload(module_path: str | Path | None = None) -> Dict[s
             "source_commit_source": "conflicting",
             "blockers": ["deployment_identity_declared_commit_conflicts_with_running_checkout", *media_blockers],
             "claim_ceiling": "deployed_service_identity_only",
-            "default_object_removal": removal_default,
             "disk_headroom": headroom,
         }
     if observed:
@@ -908,7 +561,6 @@ def deployment_identity_payload(module_path: str | Path | None = None) -> Dict[s
         "source_commit_source": source,
         "blockers": ([] if proven else ["deployment_identity_source_commit_unavailable"]) + media_blockers,
         "claim_ceiling": "deployed_service_identity_only",
-        "default_object_removal": removal_default,
         "disk_headroom": headroom,
     }
 
@@ -918,16 +570,6 @@ DEPLOYMENT_DIAGNOSTIC_TIMEOUT_SECONDS = 2.0
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Blueprint Live Pipeline Intake", version=INTAKE_SCHEMA_VERSION)
-    from .atlas_webhook import register_atlas_webhook_route
-    from .job_evidence_routes import register_job_evidence_routes
-
-    # Signed by World Labs, not the WebApp: it only asks the provider poll to run now.
-    register_atlas_webhook_route(app)
-    register_job_evidence_routes(
-        app, require_admission=_require_admission,
-        state_root=lambda: _work_dir(_manifest_path()).resolve() / "job_evidence",
-        run_state_root=lambda: _task_evaluation_run_root(_manifest_path()),
-    )
 
     # Sync intake handlers share AnyIO's finite worker pool. A busy handler
     # must not queue release identity behind that work (including shutdown
@@ -951,12 +593,6 @@ def create_app() -> FastAPI:
                 "source_commit_source": "unavailable",
                 "blockers": ["deployment_identity_probe_timeout"],
                 "claim_ceiling": "deployed_service_identity_only",
-                "default_object_removal": {
-                    "policy": DEFAULT_REMOVAL_PIPELINE_POLICY,
-                    "paired_target_pipeline_mode": DUAL_TARGET_PIPELINE_MODE,
-                    "maximum_replacement_objects": 5,
-                    "generated_appearance_is_physical_evidence": False,
-                },
                 "disk_headroom": {"schema_version": "control_plane_disk_headroom.v1",
                                   "status": "unknown_fail_closed", "refused_roles": list(CHAIN_ROLES),
                                   "error_code": "deployment_identity_probe_timeout"},
@@ -968,14 +604,6 @@ def create_app() -> FastAPI:
     def health() -> Dict[str, Any]:
         manifest_path = _manifest_path()
         authentication_configured = bool(_string(os.getenv(INTAKE_TOKEN_ENV)) or _client_secrets())
-        public_catalog_value = _string(os.getenv(TASK_EVALUATION_LAUNCH_PUBLIC_CATALOG_PATH_ENV))
-        public_catalog_ready = False
-        if public_catalog_value:
-            try:
-                load_public_launch_profile_catalog(public_catalog_value)
-                public_catalog_ready = True
-            except (OSError, json.JSONDecodeError, TaskEvaluationLaunchError):
-                pass
         return {
             "ok": True,
             "schema_version": INTAKE_SCHEMA_VERSION,
@@ -988,853 +616,17 @@ def create_app() -> FastAPI:
             "nonce_retention": _nonce_retention_health(),
             "server_capture_root_mapping_enforced": True,
             "bounded_admission_enabled": True,
-            "capture_upload_transfer_configured": bool(
-                _string(os.getenv(CAPTURE_UPLOAD_STORE_ROOT_ENV))
-                and _string(os.getenv(CAPTURE_MALWARE_SCANNER_ARGV_ENV))
-            ),
-            "capture_upload_backblaze_hosts_configured": bool(
-                _string(os.getenv(CAPTURE_UPLOAD_ALLOWED_HOSTS_ENV))
-            ),
-            "task_evaluation_supervisor": capture_supervisor_health_status(),
-            "task_evaluation_launch_queue": {
-                "supported": True,
-                "profile_registry_configured": bool(
-                    _string(os.getenv(TASK_EVALUATION_LAUNCH_PROFILE_DIR_ENV))
-                ),
-                "public_catalog_configured": bool(public_catalog_value),
-                "public_catalog_ready": public_catalog_ready,
-                "asynchronous_dispatch_only": True,
-                "canonical_allocator_required": True,
-            },
-            "task_evaluation_launch_preparation_queue": {
-                "supported": True,
-                "configured": bool(
-                    _string(os.getenv(TASK_EVALUATION_LAUNCH_PREPARATION_QUEUE_ROOT_ENV))
-                ),
-                "asynchronous_no_spend_preparation_only": True,
-                "accepts_host_paths_or_commands": False,
-            },
-            "task_evaluation_launch_activation_queue": {
-                "supported": True,
-                "configured": bool(
-                    _string(os.getenv(TASK_EVALUATION_LAUNCH_ACTIVATION_QUEUE_ROOT_ENV))
-                ),
-                "requires_exact_release_window": True,
-                "paid_execution_inside_http_request": False,
-                "accepts_host_paths_or_commands": False,
-            },
-            "proof_boundary": {
-                "authorized_hermetic_local_reconstruction_supported": True,
-                "paid_or_live_provider_execution_inside_http_request_supported": False,
-                "paid_launch_queue_supported": True,
-                "simulator_execution_proven": False,
-                "rank_fidelity_result_proven": False,
-            },
         }
-
-    @app.get("/api/live-pipeline/task-evaluation-launch-profiles")
-    def task_evaluation_launch_profiles() -> JSONResponse:
-        catalog_value = _string(os.getenv(TASK_EVALUATION_LAUNCH_PUBLIC_CATALOG_PATH_ENV))
-        if not catalog_value:
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "schema_version": "task_evaluation_launch_profile_catalog.v1",
-                    "status": "blocked",
-                    "profiles": [],
-                    "blockers": ["task_evaluation_launch_public_catalog_not_configured"],
-                },
-            )
-        try:
-            catalog = load_public_launch_profile_catalog(catalog_value)
-        except (OSError, json.JSONDecodeError, TaskEvaluationLaunchError):
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "schema_version": "task_evaluation_launch_profile_catalog.v1",
-                    "status": "blocked",
-                    "profiles": [],
-                    "blockers": ["task_evaluation_launch_public_catalog_invalid"],
-                },
-            )
-        return JSONResponse(
-            status_code=200,
-            content={
-                **catalog,
-                "status": "published",
-                "allocator_arguments_exposed": False,
-                "secret_values_exposed": False,
-            },
-        )
-
-    from .task_evaluation_scene_intake_http import register_scene_intake_routes
-    register_scene_intake_routes(app, _require_admission, deployment_identity_payload)
-    @app.post(
-        "/api/live-pipeline/task-evaluation-launch-preparations",
-        dependencies=[Depends(_require_admission)],
-    )
-    async def intake_task_evaluation_launch_preparation(
-        request: Request,
-    ) -> JSONResponse:
-        try:
-            payload = await request.json()
-        except json.JSONDecodeError as exc:
-            raise HTTPException(status_code=400, detail="invalid JSON body") from exc
-        if not isinstance(payload, Mapping):
-            raise HTTPException(status_code=400, detail="expected JSON object")
-        deployment = deployment_identity_payload()
-        if deployment.get("commit_proven") is not True:
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "schema_version": ("task_evaluation_launch_preparation_intake_receipt.v1"),
-                    "status": "blocked",
-                    "accepted": False,
-                    "blockers": ["launch_preparation_production_commit_not_proven"],
-                    "provider_mutation_performed_inside_http_request": False,
-                    "catalog_mutation_performed_inside_http_request": False,
-                    "paid_execution_requested": False,
-                },
-            )
-        if _disk_role_refused(deployment, "launch_preparation"):
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "schema_version": (
-                        "task_evaluation_launch_preparation_intake_receipt.v1"
-                    ),
-                    "status": "blocked",
-                    "accepted": False,
-                    "blockers": ["launch_preparation_disk_headroom_exhausted"],
-                    "disk_headroom": deployment.get("disk_headroom"),
-                    "provider_mutation_performed_inside_http_request": False,
-                    "catalog_mutation_performed_inside_http_request": False,
-                    "paid_execution_requested": False,
-                },
-            )
-        expected_commit = str(payload.get("expected_production_commit") or "")
-        if expected_commit and expected_commit != deployment.get("source_commit"):
-            return JSONResponse(
-                status_code=409,
-                content={
-                    "schema_version": ("task_evaluation_launch_preparation_intake_receipt.v1"),
-                    "status": "rejected",
-                    "accepted": False,
-                    "blockers": ["launch_preparation_production_commit_mismatch"],
-                    "expected_production_commit": expected_commit,
-                    "observed_production_commit": deployment.get("source_commit"),
-                    "provider_mutation_performed_inside_http_request": False,
-                    "catalog_mutation_performed_inside_http_request": False,
-                    "paid_execution_requested": False,
-                },
-            )
-        queue_root = _string(os.getenv(TASK_EVALUATION_LAUNCH_PREPARATION_QUEUE_ROOT_ENV))
-        if not queue_root:
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "schema_version": ("task_evaluation_launch_preparation_intake_receipt.v1"),
-                    "status": "blocked",
-                    "accepted": False,
-                    "blockers": ["task_evaluation_launch_preparation_queue_not_configured"],
-                    "provider_mutation_performed_inside_http_request": False,
-                    "catalog_mutation_performed_inside_http_request": False,
-                    "paid_execution_requested": False,
-                },
-            )
-        try:
-            receipt = await run_in_threadpool(
-                stage_launch_preparation_request,
-                value=payload,
-                queue_root=queue_root,
-                submitted_by=_string(getattr(request.state, "intake_client_id", "")),
-            )
-        except TaskEvaluationLaunchPreparationContractError as exc:
-            return JSONResponse(
-                status_code=400,
-                content={
-                    "schema_version": ("task_evaluation_launch_preparation_intake_receipt.v1"),
-                    "status": "rejected",
-                    "accepted": False,
-                    "blockers": [str(exc)],
-                    "provider_mutation_performed_inside_http_request": False,
-                    "catalog_mutation_performed_inside_http_request": False,
-                    "paid_execution_requested": False,
-                },
-            )
-        except TaskEvaluationLaunchPreparationQueueError as exc:
-            blocker = str(exc)
-            return JSONResponse(
-                status_code=(409 if blocker == "launch_preparation_id_immutable_conflict" else 503),
-                content={
-                    "schema_version": ("task_evaluation_launch_preparation_intake_receipt.v1"),
-                    "status": "blocked",
-                    "accepted": False,
-                    "blockers": [blocker],
-                    "provider_mutation_performed_inside_http_request": False,
-                    "catalog_mutation_performed_inside_http_request": False,
-                    "paid_execution_requested": False,
-                },
-            )
-        # The queue path is an internal worker capability, not part of the
-        # customer-facing intake contract.  Seal a public receipt after
-        # removing it so the WebApp never learns production filesystem layout.
-        public_receipt = {key: value for key, value in receipt.items() if key != "queue_path"}
-        public_receipt["receipt_digest"] = canonical_digest(
-            public_receipt, digest_field="receipt_digest"
-        )
-        return JSONResponse(status_code=202, content=public_receipt)
-
-    @app.get(
-        "/api/live-pipeline/task-evaluation-launch-preparations/{preparation_id}",
-        dependencies=[Depends(_require_admission)],
-    )
-    async def get_task_evaluation_launch_preparation_status(
-        preparation_id: str,
-    ) -> JSONResponse:
-        try:
-            normalized_id = strict_identifier(
-                preparation_id, field="preparation_id", max_length=192
-            )
-        except ValueError:
-            return JSONResponse(
-                status_code=400,
-                content={
-                    "schema_version": ("task_evaluation_launch_preparation_status.v1"),
-                    "status": "rejected",
-                    "blockers": ["launch_preparation_id_invalid"],
-                    "provider_mutation_performed_by_status_read": False,
-                },
-            )
-        queue_root = _string(os.getenv(TASK_EVALUATION_LAUNCH_PREPARATION_QUEUE_ROOT_ENV))
-        if not queue_root:
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "schema_version": ("task_evaluation_launch_preparation_status.v1"),
-                    "status": "blocked",
-                    "blockers": ["task_evaluation_launch_preparation_queue_not_configured"],
-                    "provider_mutation_performed_by_status_read": False,
-                },
-            )
-        try:
-            result = await run_in_threadpool(
-                launch_preparation_status,
-                preparation_id=normalized_id,
-                queue_root=queue_root,
-            )
-        except TaskEvaluationLaunchPreparationQueueError as exc:
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "schema_version": ("task_evaluation_launch_preparation_status.v1"),
-                    "status": "blocked",
-                    "blockers": [str(exc)],
-                    "provider_mutation_performed_by_status_read": False,
-                },
-            )
-        return JSONResponse(
-            status_code=404 if result["status"] == "not_found" else 200,
-            content=result,
-        )
-
-    @app.post(
-        "/api/live-pipeline/task-evaluation-launch-activations",
-        dependencies=[Depends(_require_admission)],
-    )
-    async def intake_task_evaluation_launch_activation(
-        request: Request,
-    ) -> JSONResponse:
-        try:
-            payload = await request.json()
-        except json.JSONDecodeError as exc:
-            raise HTTPException(status_code=400, detail="invalid JSON body") from exc
-        if not isinstance(payload, Mapping):
-            raise HTTPException(status_code=400, detail="expected JSON object")
-        deployment = deployment_identity_payload()
-        if deployment.get("commit_proven") is not True:
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "schema_version": ("task_evaluation_launch_activation_intake_receipt.v1"),
-                    "status": "blocked",
-                    "accepted": False,
-                    "blockers": ["launch_activation_production_commit_not_proven"],
-                    "provider_mutation_performed_inside_http_request": False,
-                    "catalog_mutation_performed_inside_http_request": False,
-                    "standing_authorization_published_inside_http_request": False,
-                    "paid_execution_requested": False,
-                },
-            )
-        if _disk_role_refused(deployment, "launch_activation"):
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "schema_version": (
-                        "task_evaluation_launch_activation_intake_receipt.v1"
-                    ),
-                    "status": "blocked",
-                    "accepted": False,
-                    "blockers": ["launch_activation_disk_headroom_exhausted"],
-                    "disk_headroom": deployment.get("disk_headroom"),
-                    "provider_mutation_performed_inside_http_request": False,
-                    "catalog_mutation_performed_inside_http_request": False,
-                    "standing_authorization_published_inside_http_request": False,
-                    "paid_execution_requested": False,
-                },
-            )
-        expected_commit = str(payload.get("expected_production_commit") or "")
-        if expected_commit and expected_commit != deployment.get("source_commit"):
-            return JSONResponse(
-                status_code=409,
-                content={
-                    "schema_version": ("task_evaluation_launch_activation_intake_receipt.v1"),
-                    "status": "rejected",
-                    "accepted": False,
-                    "blockers": ["launch_activation_production_commit_mismatch"],
-                    "expected_production_commit": expected_commit,
-                    "observed_production_commit": deployment.get("source_commit"),
-                    "provider_mutation_performed_inside_http_request": False,
-                    "catalog_mutation_performed_inside_http_request": False,
-                    "standing_authorization_published_inside_http_request": False,
-                    "paid_execution_requested": False,
-                },
-            )
-        queue_root = _string(os.getenv(TASK_EVALUATION_LAUNCH_ACTIVATION_QUEUE_ROOT_ENV))
-        if not queue_root:
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "schema_version": ("task_evaluation_launch_activation_intake_receipt.v1"),
-                    "status": "blocked",
-                    "accepted": False,
-                    "blockers": ["task_evaluation_launch_activation_queue_not_configured"],
-                    "provider_mutation_performed_inside_http_request": False,
-                    "catalog_mutation_performed_inside_http_request": False,
-                    "standing_authorization_published_inside_http_request": False,
-                    "paid_execution_requested": False,
-                },
-            )
-        try:
-            receipt = await run_in_threadpool(
-                stage_launch_activation_request,
-                value=payload,
-                queue_root=queue_root,
-                submitted_by=_string(getattr(request.state, "intake_client_id", "")),
-            )
-        except TaskEvaluationLaunchActivationContractError as exc:
-            return JSONResponse(
-                status_code=400,
-                content={
-                    "schema_version": ("task_evaluation_launch_activation_intake_receipt.v1"),
-                    "status": "rejected",
-                    "accepted": False,
-                    "blockers": [str(exc)],
-                    "provider_mutation_performed_inside_http_request": False,
-                    "catalog_mutation_performed_inside_http_request": False,
-                    "standing_authorization_published_inside_http_request": False,
-                    "paid_execution_requested": False,
-                },
-            )
-        except TaskEvaluationLaunchActivationQueueError as exc:
-            blocker = str(exc)
-            return JSONResponse(
-                status_code=(409 if blocker == "launch_activation_id_immutable_conflict" else 503),
-                content={
-                    "schema_version": ("task_evaluation_launch_activation_intake_receipt.v1"),
-                    "status": "blocked",
-                    "accepted": False,
-                    "blockers": [blocker],
-                    "provider_mutation_performed_inside_http_request": False,
-                    "catalog_mutation_performed_inside_http_request": False,
-                    "standing_authorization_published_inside_http_request": False,
-                    "paid_execution_requested": False,
-                },
-            )
-        return JSONResponse(status_code=202, content=receipt)
-
-    @app.get(
-        "/api/live-pipeline/task-evaluation-launch-activations/{activation_id}",
-        dependencies=[Depends(_require_admission)],
-    )
-    async def get_task_evaluation_launch_activation_status(
-        activation_id: str,
-    ) -> JSONResponse:
-        try:
-            normalized_id = strict_identifier(activation_id, field="activation_id", max_length=192)
-        except ValueError:
-            return JSONResponse(
-                status_code=400,
-                content={
-                    "schema_version": "task_evaluation_launch_activation_status.v1",
-                    "status": "rejected",
-                    "blockers": ["launch_activation_id_invalid"],
-                    "provider_mutation_performed_by_status_read": False,
-                },
-            )
-        queue_root = _string(os.getenv(TASK_EVALUATION_LAUNCH_ACTIVATION_QUEUE_ROOT_ENV))
-        if not queue_root:
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "schema_version": "task_evaluation_launch_activation_status.v1",
-                    "status": "blocked",
-                    "blockers": ["task_evaluation_launch_activation_queue_not_configured"],
-                    "provider_mutation_performed_by_status_read": False,
-                },
-            )
-        try:
-            result = await run_in_threadpool(
-                launch_activation_status,
-                activation_id=normalized_id,
-                queue_root=queue_root,
-            )
-        except TaskEvaluationLaunchActivationQueueError as exc:
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "schema_version": "task_evaluation_launch_activation_status.v1",
-                    "status": "blocked",
-                    "blockers": [str(exc)],
-                    "provider_mutation_performed_by_status_read": False,
-                },
-            )
-        return JSONResponse(
-            status_code=404 if result["status"] == "not_found" else 200,
-            content=result,
-        )
-
-    @app.post(
-        "/api/live-pipeline/capture-upload-intakes",
-        dependencies=[Depends(_require_admission)],
-    )
-    async def intake_capture_upload(request: Request) -> Dict[str, Any]:
-        try:
-            payload = await request.json()
-        except json.JSONDecodeError as exc:
-            raise HTTPException(status_code=400, detail="invalid JSON body") from exc
-        if not isinstance(payload, Mapping):
-            raise HTTPException(status_code=400, detail="expected JSON object")
-        try:
-            supervisor_options = capture_supervisor_execution_options_from_env()
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=503,
-                detail="capture supervisor execution configuration is invalid",
-            ) from exc
-        constraints = _mapping(_mapping(_mapping(payload.get('request')).get('governance')).get('provider_constraints'))
-        if (constraints.get('external_processing_allowed') is False
-                or constraints.get('automatic_model_inference_allowed') is False):
-            supervisor_options = {**supervisor_options, 'allow_live_agents_sdk': False,
-                                  'agent_inference_budget_usd': 0.0}
-        store_root_text = _string(os.getenv(CAPTURE_UPLOAD_STORE_ROOT_ENV))
-        if not store_root_text:
-            raise HTTPException(
-                status_code=503,
-                detail="capture intake store is not configured",
-            )
-        store_root = Path(store_root_text).expanduser().resolve()
-        try:
-            receipt = await run_in_threadpool(
-                process_capture_upload_submission,
-                payload,
-                store_root=store_root,
-            )
-        except CaptureUploadTransferError as exc:
-            blockers = list(exc.blockers)
-            if "capture_upload_idempotency_conflict" in blockers:
-                response_status = 409
-            elif any(
-                blocker.endswith("not_configured")
-                or blocker == "malware_scanner_configuration_invalid"
-                for blocker in blockers
-            ):
-                response_status = 503
-            elif "capture_transfer_download_failed" in blockers:
-                response_status = 502
-            else:
-                response_status = 422
-            return JSONResponse(
-                status_code=response_status,
-                content={
-                    "schema_version": "capture_upload_intake_rejection.v1",
-                    "status": "rejected",
-                    "blockers": blockers,
-                    "proof_boundary": {
-                        "capture_qa_completed": False,
-                        "task_success_established": False,
-                        "physical_task_success_established": False,
-                        "deployment_or_safety_approved": False,
-                        "comparative_policy_ranking_verdict": "thesis_not_supported",
-                    },
-                },
-            )
-        artifact_root = (
-            store_root / str(_mapping(receipt.get("artifact_reference")).get("uri") or "")
-        ).resolve()
-        if store_root != artifact_root and store_root not in artifact_root.parents:
-            raise HTTPException(
-                status_code=500,
-                detail="capture intake artifact reference escaped configured store",
-            )
-        supervisor = await run_in_threadpool(
-            run_capture_build_supervisor,
-            capture_root=artifact_root,
-            **supervisor_options,
-        )
-        return {
-            "schema_version": "capture_upload_processing_result.v1",
-            "receipt": receipt,
-            "capture_qa_publication": build_capture_qa_webapp_publication(
-                capture_session_id=str(receipt["capture_session_id"]),
-                report=_mapping(receipt.get("capture_qa_report")),
-            ),
-            "task_evaluation_supervisor": supervisor,
-        }
-
-    @app.post(
-        "/api/live-pipeline/capture-upload-intakes/{capture_session_id}/{intake_id}/lifecycle",
-        dependencies=[Depends(_require_admission)],
-    )
-    async def apply_capture_lifecycle(
-        capture_session_id: str, intake_id: str, request: Request
-    ) -> Dict[str, Any]:
-        try:
-            payload = await request.json()
-        except json.JSONDecodeError as exc:
-            raise HTTPException(status_code=400, detail="invalid JSON body") from exc
-        if not isinstance(payload, Mapping):
-            raise HTTPException(status_code=400, detail="expected JSON object")
-        if payload.get("schema_version") != "capture_lifecycle_submission.v1":
-            raise HTTPException(status_code=422, detail="capture lifecycle schema version mismatch")
-        store_root_text = _string(os.getenv(CAPTURE_UPLOAD_STORE_ROOT_ENV))
-        if not store_root_text:
-            raise HTTPException(status_code=503, detail="capture intake store is not configured")
-        manifest_path = _manifest_path().resolve()
-        actor_identity = _string(getattr(request.state, "intake_client_id", ""))
-        try:
-            return await run_in_threadpool(
-                apply_capture_lifecycle_action,
-                store_root=Path(store_root_text).expanduser().resolve(),
-                work_root=_work_dir(manifest_path).expanduser().resolve(),
-                capture_session_id=capture_session_id,
-                intake_id=intake_id,
-                capture_digest=str(payload.get("capture_digest") or ""),
-                envelope_digest=str(payload.get("envelope_digest") or ""),
-                action=str(payload.get("action") or ""),
-                actor={
-                    "role": "authenticated_pipeline_client",
-                    "identity": actor_identity,
-                },
-                idempotency_key=str(payload.get("idempotency_key") or ""),
-            )
-        except CaptureLifecycleError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
-
-    @app.post(
-        "/api/live-pipeline/capture-upload-intakes/{capture_session_id}/{intake_id}/provider-deletion-evidence",
-        dependencies=[Depends(_require_admission)],
-    )
-    async def submit_provider_deletion_evidence(
-        capture_session_id: str, intake_id: str, request: Request
-    ) -> Dict[str, Any]:
-        try:
-            payload = await request.json()
-        except json.JSONDecodeError as exc:
-            raise HTTPException(status_code=400, detail="invalid JSON body") from exc
-        if not isinstance(payload, Mapping):
-            raise HTTPException(status_code=400, detail="expected JSON object")
-        if payload.get("schema_version") != "capture_provider_deletion_evidence_submission.v1":
-            raise HTTPException(
-                status_code=422, detail="provider deletion evidence schema version mismatch"
-            )
-        store_root_text = _string(os.getenv(CAPTURE_UPLOAD_STORE_ROOT_ENV))
-        if not store_root_text:
-            raise HTTPException(status_code=503, detail="capture intake store is not configured")
-        try:
-            return record_provider_deletion_evidence(
-                store_root=Path(store_root_text).expanduser().resolve(),
-                capture_session_id=capture_session_id,
-                intake_id=intake_id,
-                obligation_digest=str(payload.get("obligation_digest") or ""),
-                deletion_receipt_digest=str(payload.get("deletion_receipt_digest") or ""),
-                provider_identity=str(payload.get("provider_identity") or ""),
-                deleted_at=str(payload.get("deleted_at") or ""),
-                verification_method=str(payload.get("verification_method") or ""),
-                idempotency_key=str(payload.get("idempotency_key") or ""),
-            )
-        except CaptureLifecycleError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
-
-    @app.get(
-        "/api/live-pipeline/capture-upload-intakes/{capture_session_id}/{intake_id}/lifecycle",
-        dependencies=[Depends(_require_admission)],
-    )
-    async def inspect_completed_capture_lifecycle(
-        capture_session_id: str, intake_id: str
-    ) -> Dict[str, Any]:
-        store_root_text = _string(os.getenv(CAPTURE_UPLOAD_STORE_ROOT_ENV))
-        if not store_root_text:
-            raise HTTPException(status_code=503, detail="capture intake store is not configured")
-        try:
-            return inspect_capture_lifecycle(
-                store_root=Path(store_root_text).expanduser().resolve(),
-                capture_session_id=capture_session_id,
-                intake_id=intake_id,
-            )
-        except CaptureLifecycleError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
-
-    @app.post(
-        "/api/live-pipeline/capture-upload-intakes/{capture_session_id}/{intake_id}/external-revocation-evidence",
-        dependencies=[Depends(_require_admission)],
-    )
-    async def submit_external_revocation_evidence(
-        capture_session_id: str, intake_id: str, request: Request
-    ) -> Dict[str, Any]:
-        try:
-            payload = await request.json()
-        except json.JSONDecodeError as exc:
-            raise HTTPException(status_code=400, detail="invalid JSON body") from exc
-        if not isinstance(payload, Mapping):
-            raise HTTPException(status_code=400, detail="expected JSON object")
-        if payload.get("schema_version") != "capture_external_revocation_evidence_submission.v1":
-            raise HTTPException(
-                status_code=422, detail="external revocation evidence schema version mismatch"
-            )
-        store_root_text = _string(os.getenv(CAPTURE_UPLOAD_STORE_ROOT_ENV))
-        if not store_root_text:
-            raise HTTPException(status_code=503, detail="capture intake store is not configured")
-        try:
-            return record_external_revocation_evidence(
-                store_root=Path(store_root_text).expanduser().resolve(),
-                capture_session_id=capture_session_id,
-                intake_id=intake_id,
-                action=str(payload.get("action") or ""),
-                target_system=str(payload.get("target_system") or ""),
-                receipt_digest=str(payload.get("receipt_digest") or ""),
-                completed_at=str(payload.get("completed_at") or ""),
-                verification_method=str(payload.get("verification_method") or ""),
-                idempotency_key=str(payload.get("idempotency_key") or ""),
-            )
-        except CaptureLifecycleError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
-
-    register_reconstruction_testbed_routes(
-        app,
-        require_admission=_require_admission,
-        manifest_path_provider=_manifest_path,
-        work_dir_provider=_work_dir,
-    )
 
     from .website_capture_withdrawal_http import register_server_website_withdrawal_routes
     register_server_website_withdrawal_routes(app, require_admission=_require_admission,
         manifest_path_provider=_manifest_path, resolve_client_root=_server_capture_root_for_client)
     from .website_preparation_status_http import register_website_preparation_status_routes
-    register_website_preparation_status_routes(app, require_admission=_require_admission,
-        manifest_path_provider=_manifest_path, resolve_client_root=_server_capture_root_for_client)
-    from .website_atlas_preview_http import register_website_atlas_preview_routes
-    register_website_atlas_preview_routes(app, require_admission=_require_admission)
-
-    @app.post(
-        "/api/live-pipeline/task-evaluation-launches",
-        dependencies=[Depends(_require_admission)],
-    )
-    async def intake_task_evaluation_launch(request: Request) -> JSONResponse:
-        try:
-            payload = await request.json()
-        except json.JSONDecodeError as exc:
-            raise HTTPException(status_code=400, detail="invalid JSON body") from exc
-        if not isinstance(payload, Mapping):
-            raise HTTPException(status_code=400, detail="expected JSON object")
-        deployment = deployment_identity_payload()
-        if _disk_role_refused(deployment, "launch_dispatch"):
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "schema_version": "task_evaluation_launch_intake_receipt.v1",
-                    "status": "blocked",
-                    "accepted": False,
-                    "blockers": ["task_evaluation_launch_disk_headroom_exhausted"],
-                    "disk_headroom": deployment.get("disk_headroom"),
-                    "provider_mutation_performed_inside_http_request": False,
-                    "canonical_allocator_required": True,
-                },
-            )
-        catalog_value = _string(os.getenv(TASK_EVALUATION_LAUNCH_PUBLIC_CATALOG_PATH_ENV))
-        if not catalog_value:
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "schema_version": "task_evaluation_launch_intake_receipt.v1",
-                    "status": "blocked",
-                    "accepted": False,
-                    "blockers": ["task_evaluation_launch_public_catalog_not_configured"],
-                    "provider_mutation_performed_inside_http_request": False,
-                    "canonical_allocator_required": True,
-                },
-            )
-        manifest_path = _manifest_path().resolve()
-        try:
-            request_blockers = validate_launch_request(payload)
-            if request_blockers:
-                raise TaskEvaluationLaunchError(",".join(request_blockers))
-            catalog_blockers = validate_launch_request_against_public_catalog(
-                payload,
-                catalog_path=catalog_value,
-            )
-            if "launch_profile_public_catalog_invalid" in catalog_blockers:
-                return JSONResponse(
-                    status_code=503,
-                    content={
-                        "schema_version": "task_evaluation_launch_intake_receipt.v1",
-                        "status": "blocked",
-                        "accepted": False,
-                        "blockers": ["task_evaluation_launch_public_catalog_invalid"],
-                        "provider_mutation_performed_inside_http_request": False,
-                        "canonical_allocator_required": True,
-                    },
-                )
-            if catalog_blockers:
-                raise TaskEvaluationLaunchError(",".join(catalog_blockers))
-            webapp_record_binding = await run_in_threadpool(
-                sync_launch_progress_to_webapp,
-                progress={
-                    "schema_version": "task_evaluation_launch_progress.v1",
-                    "launch_id": payload.get("launch_id"),
-                    "run_id": payload.get("run_id"),
-                    "request_digest": payload.get("request_digest"),
-                    "phase": "intake_webapp_record_binding",
-                    "phase_status": "verified",
-                    "observed_at_iso": datetime.now(timezone.utc).isoformat(),
-                    "elapsed_seconds": 0.0,
-                },
-            )
-            if webapp_record_binding.get("status") != "succeeded":
-                reason = str(webapp_record_binding.get("reason") or "unknown")
-                missing = reason == "http_error:404"
-                return JSONResponse(
-                    status_code=409 if missing else 503,
-                    content={
-                        "schema_version": "task_evaluation_launch_intake_receipt.v1",
-                        "status": "blocked",
-                        "accepted": False,
-                        "blockers": [
-                            "webapp_launch_record_missing"
-                            if missing
-                            else f"webapp_launch_record_binding_unavailable:{reason}"
-                        ],
-                        "webapp_record_bound": False,
-                        "website_trigger_proven": False,
-                        "provider_mutation_performed_inside_http_request": False,
-                        "canonical_allocator_required": True,
-                    },
-                )
-            queued = stage_launch_request(
-                value=payload,
-                queue_root=_task_evaluation_launch_queue_root(manifest_path),
-            )
-        except TaskEvaluationLaunchError as exc:
-            blockers = [item for item in str(exc).split(",") if item]
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "code": "task_evaluation_launch_request_invalid",
-                    "blockers": blockers,
-                },
-            ) from exc
-        trigger = _trigger_task_evaluation_launch_dispatcher()
-        response = {
-            "schema_version": "task_evaluation_launch_intake_receipt.v1",
-            "status": "accepted" if trigger.get("performed") else "queued_dispatch_blocked",
-            "accepted": True,
-            "queue": queued,
-            "webapp_record_binding": webapp_record_binding,
-            "webapp_record_bound": True,
-            "website_trigger_proven_at_intake": True,
-            "dispatcher_trigger": trigger,
-            "provider_mutation_performed_inside_http_request": False,
-            "canonical_allocator_required": True,
-        }
-        return JSONResponse(status_code=202, content=response)
-
-    @app.post(
-        "/api/live-pipeline/task-evaluation-terminal-resource-releases",
-        dependencies=[Depends(_require_admission)],
-    )
-    async def intake_task_evaluation_terminal_resource_release(request: Request) -> JSONResponse:
-        try:
-            payload = await request.json()
-        except json.JSONDecodeError as exc:
-            raise HTTPException(status_code=400, detail="invalid JSON body") from exc
-        if not isinstance(payload, Mapping):
-            raise HTTPException(status_code=400, detail="expected JSON object")
-        manifest_path = _manifest_path().resolve()
-        try:
-            blockers = validate_terminal_resource_release_request(payload)
-            if blockers:
-                raise TerminalResourceReleaseError(",".join(blockers))
-            queued = stage_terminal_resource_release_request(
-                value=payload,
-                queue_root=_task_evaluation_terminal_resource_release_queue_root(manifest_path),
-                state_root=_task_evaluation_terminal_resource_release_state_root(manifest_path),
-            )
-        except TerminalResourceReleaseError as exc:
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "code": "task_evaluation_terminal_resource_release_request_invalid",
-                    "blockers": [item for item in str(exc).split(",") if item],
-                },
-            ) from exc
-        trigger = _trigger_task_evaluation_terminal_resource_release_dispatcher()
-        response = {
-            "schema_version": "task_evaluation_terminal_resource_release_intake_receipt.v1",
-            "status": "accepted" if trigger.get("performed") else "queued_dispatch_blocked",
-            "accepted": True,
-            "queue": queued,
-            "dispatcher_trigger": trigger,
-            "provider_mutation_performed_inside_http_request": False,
-            "canonical_allocator_required": True,
-            "automatic_retry_performed": False,
-        }
-        return JSONResponse(status_code=202, content=response)
-
-    @app.get(
-        "/api/live-pipeline/task-evaluation-runs/{run_id}/artifacts/{artifact_id}",
-        dependencies=[Depends(_require_admission)],
-    )
-    async def read_task_evaluation_result_artifact(run_id: str, artifact_id: str) -> FileResponse:
-        return await result_artifact_response(
-            legacy_state_root=_task_evaluation_run_root(_manifest_path().resolve()),
-            policy_canary_result_root=os.getenv(TASK_EVALUATION_POLICY_CANARY_RESULT_ROOT_ENV),
-            run_id=run_id, artifact_id=artifact_id,
-        )
-
-    @app.post(
-        "/api/live-pipeline/task-evaluation-configured-scene-artifact-readback",
-        dependencies=[Depends(_require_admission)],
-    )
-    async def read_task_evaluation_configured_scene_artifact(
-        reference: Dict[str, Any],
-    ) -> Response:
-        try:
-            payload = await run_in_threadpool(
-                read_configured_scene_object,
-                reference=reference,
-                maximum_size_bytes=16 * 1024 * 1024,
-            )
-        except TaskEvaluationConfiguredSceneObjectStoreError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return Response(
-            content=payload,
-            media_type="image/png",
-            headers={
-                "Cache-Control": "private, no-store",
-                "X-Content-Type-Options": "nosniff",
-                "X-Blueprint-Artifact-SHA256": str(reference["digest"]),
-            },
-        )
+    register_website_preparation_status_routes(app, require_admission=_require_admission)
+    from .website_company_clip_http import register_website_company_clip_routes
+    register_website_company_clip_routes(app, require_admission=_require_admission)
+    from .website_simulation_http import register_website_simulation_routes
+    register_website_simulation_routes(app, require_admission=_require_admission)
 
     return app
 

@@ -187,92 +187,6 @@ jobs:
           sudo install -m 0755 "${RUNNER_TEMP}/ffprobe" /usr/local/bin/ffprobe
           ffmpeg -version | head -n1
 
-      - name: Setup Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: tools/splat_render/package-lock.json
-
-      - name: Install sealed-camera renderer packages
-        working-directory: tools/splat_render
-        timeout-minutes: 4
-        run: |
-          set -euo pipefail
-          for attempt in 1 2; do
-            if timeout --kill-after=10s 100s npm ci --foreground-scripts --no-audit --no-fund --loglevel=verbose; then
-              exit 0
-            fi
-            echo "renderer package install attempt ${attempt} did not complete"
-          done
-          echo "renderer package install failed after two bounded attempts"
-          exit 1
-
-      - name: Resolve installed Playwright version
-        id: playwright-version
-        working-directory: tools/splat_render
-        run: |
-          set -euo pipefail
-          version="$(node -p 'require("./node_modules/playwright/package.json").version')"
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          printf 'version=%s\n' "$version" >> "${GITHUB_OUTPUT}"
-
-      # The browser download only; system dependencies are still installed below,
-      # and `playwright install chromium` still runs and checks what it finds.
-      - name: Restore Playwright Chromium
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
-
-      - name: Install sealed-camera renderer dependencies
-        working-directory: tools/splat_render
-        # Root dependencies run in a bounded cgroup so an apt descendant cannot
-        # outlive its parent timeout and keep dpkg locked during the next attempt.
-        # Each later attempt retains apt's completed download cache.
-        timeout-minutes: 12
-        run: |
-          set -euo pipefail
-          task_node="$(command -v node)"
-          # The two attempts use different mirrors, so one mirror that is down or
-          # slow cannot fail the step alone. Attempt 1 uses Ubuntu's primary HTTPS
-          # mirror: the Azure archive drip-fed font/runtime packages until both
-          # bounded cgroups expired (run 39768835541). Attempt 2 restores the
-          # runner's own mirror file: archive.ubuntu.com did not resolve for the
-          # whole of both attempts in runs 43032464587 and 43058399390. Keep every
-          # dependency, installation check and cgroup deadline in place.
-          apt_mirrors_original="${RUNNER_TEMP}/apt-mirrors.original.txt"
-          if test -f /etc/apt/apt-mirrors.txt; then
-            cp /etc/apt/apt-mirrors.txt "$apt_mirrors_original"
-            sudo --non-interactive sed -i \
-              's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' \
-              /etc/apt/apt-mirrors.txt
-          fi
-          task_deps_ready=0
-          for attempt in 1 2; do
-            if test "$attempt" = 2 && test -f "$apt_mirrors_original"; then
-              sudo --non-interactive cp "$apt_mirrors_original" /etc/apt/apt-mirrors.txt
-            fi
-            task_unit="blueprint-ci-browser-deps-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${FULL_TEST_LANE_SHARD_INDEX}-${attempt}"
-            if sudo --non-interactive systemd-run --unit="$task_unit" --wait --collect --pipe \
-                --property=Type=exec --property=User=root --property=KillMode=control-group \
-                --property=RuntimeMaxSec=240s --property=TimeoutStopSec=10s \
-                --working-directory="$PWD" -- "$task_node" "$PWD/node_modules/playwright/cli.js" install-deps chromium; then
-              task_deps_ready=1
-              break
-            fi
-            echo "playwright system dependency attempt ${attempt} reached terminal failure"
-          done
-          test "$task_deps_ready" = 1
-          for attempt in 1 2; do
-            if timeout --kill-after=10s 80s "$task_node" node_modules/playwright/cli.js install chromium; then
-              exit 0
-            fi
-            echo "playwright chromium download attempt ${attempt} did not finish"
-          done
-          echo "playwright chromium download did not finish in 2 bounded attempts"
-          exit 1
-
       - name: Install and protect system-Python dependencies for full Linux proof
         # Three attempts of at most 360 s + 90 s each. A download that did not finish
         # in two cost a whole shard on 2026-11-10 with nothing wrong in the change.
@@ -291,8 +205,8 @@ jobs:
           # and every completed one stays in uv's cache for the next attempt.
           uv lock --check
           for attempt in 1 2 3; do
-            if timeout --kill-after=10s 360s uv sync --frozen --no-editable --extra dev --extra cloud --extra groot-libero-cpu --extra evaluation \
-                --extra exact-geometry-development --python /usr/bin/python3 --link-mode copy \
+            if timeout --kill-after=10s 360s uv sync --frozen --no-editable --extra dev \
+                --python /usr/bin/python3 --link-mode copy \
               && timeout --kill-after=10s 90s uv pip install --python /var/lib/blueprint-native-test-venv/bin/python --link-mode copy ./BlueprintContracts; then
               break
             fi
@@ -326,11 +240,6 @@ jobs:
       - name: Validate Python interpreter matrix
         run: uv run --no-sync python scripts/validate_python_interpreter_matrix.py --assert-current
 
-      - name: Verify shared robot-eval request contract
-        run: |
-          uv run --no-sync python scripts/verify_robot_eval_job_request_contract.py \
-            --contracts-repo BlueprintContracts
-
       - name: Verify production fail-closed posture
         env:
           BLUEPRINT_LAUNCH_PROOF_MODE: production
@@ -342,7 +251,7 @@ jobs:
           uv run --no-sync python -m pytest -q \
             tests/test_production_runtime_env_guard.py \
             tests/test_deploy_systemd_contract.py \
-            tests/test_webapp_sync.py::test_production_sync_is_required_and_disables_placeholder_fallback
+            tests/test_website_task_context.py::test_the_signed_webapp_request_is_refused_without_its_url_or_token
 
       - name: Collect full lane
         env:

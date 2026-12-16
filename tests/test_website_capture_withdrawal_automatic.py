@@ -126,7 +126,7 @@ def test_a_timer_pass_plans_a_withdrawal_with_no_operator_and_deletes_nothing_wi
     state = harness.state()
     assert harness.plans == ["walkthrough-req1"] and harness.applies == []
     assert state["status"] == "planned" and state["waiting_on"] == ["standing_approval_absent"]
-    assert state["unresolved_count"] == 0 and state["money"]["screening_incomplete"] is False
+    assert state["unresolved_count"] == 0
     assert state["uncovered_pipeline_roots"] == [str(harness.world["work"] / "inputs/sam31-preparations")]
     plan = json.loads((harness.site() / "website_withdrawal" / automatic.PLAN_FILENAME).read_text())
     assert plan["digest"] == state["plan_digest"]
@@ -360,7 +360,7 @@ def test_an_unresolved_plan_refuses_is_recorded_and_alerts_after_the_bound(harne
     assert state["status"] == "unresolved" and harness.applies == []
     # One per object plus one per by-name listing (Atlas previews, scene previews, company clips, the
     # simulation packages deployment companies download and the archives of slimmed Atlas files).
-    assert state["unresolved_reasons"] == {"website_withdrawal_deletion_object_store_unconfigured": 7}
+    assert state["unresolved_reasons"] == {"website_withdrawal_deletion_object_store_unconfigured": 8}
     assert harness.site_files() > 0 and harness.posts == []
     # Re-planned within the bound: still recorded, still quiet.
     harness.run(offset=7 * HOUR)
@@ -382,32 +382,25 @@ def test_a_live_paid_stage_makes_the_pass_do_nothing(harness):
     assert harness.state()["status"] == "applied"
 
 
-def test_a_held_paid_launch_slot_or_live_screening_candidates_count_as_busy(tmp_path):
+def test_a_held_paid_launch_slot_counts_as_busy_and_a_lock_table_that_cannot_be_read_is_not_quiet(tmp_path):
     locks = tmp_path / "provider-locks"
     locks.mkdir()
     slot = locks / "vast_paid_launch.slot1.lock"
     slot.write_text("")
     (locks / "vast_paid_launch.lock").write_text("")
-    status = tmp_path / "worker_status.json"
-    assert automatic.paid_stage_reasons(provider_lock_dir=locks, screening_status=status) == []
+    assert automatic.paid_stage_reasons(provider_lock_dir=locks) == []
     with slot.open("r") as handle:
         fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
         info = os.stat(slot)
         holders = {(os.major(info.st_dev), os.minor(info.st_dev), info.st_ino): [os.getpid()]}
-        assert automatic.paid_stage_reasons(provider_lock_dir=locks, screening_status=status,
-                                            lock_reader=lambda: holders) == [
+        assert automatic.paid_stage_reasons(provider_lock_dir=locks, lock_reader=lambda: holders) == [
             "paid_launch_lock_held:vast_paid_launch.slot1.lock"]
-    status.write_text(json.dumps({"candidate_counts": {"launching": 0, "running": 2}}))
-    assert automatic.paid_stage_reasons(provider_lock_dir=locks, screening_status=status,
-                                        lock_reader=lambda: {}) == ["screening_candidates_live"]
-    status.write_text("{not json")
 
     def unreadable():
         raise OSError("synthetic")
 
-    assert automatic.paid_stage_reasons(provider_lock_dir=locks, screening_status=status,
-                                        lock_reader=unreadable) == [
-        "paid_launch_locks_unknown", "screening_status_unknown"]
+    assert automatic.paid_stage_reasons(provider_lock_dir=locks, lock_reader=unreadable) == [
+        "paid_launch_locks_unknown"]
 
 
 def test_two_waiting_sites_are_handled_one_per_pass(tmp_path):
@@ -595,8 +588,6 @@ def test_capacity_summary_carries_the_counts_for_door_status(harness, tmp_path, 
 
     from blueprint_pipeline import control_plane_capacity_controller as cap
 
-    monkeypatch.setattr("blueprint_pipeline.task_evaluation_scene_spend.observe_configured_scene_project_spend",
-                        lambda **_kwargs: None)
     usage = namedtuple("Usage", "total used free")(100 * 2**30, 0, 100 * 2**30)
     harness.run()
     report = cap.run_controller(
@@ -872,8 +863,6 @@ def test_door_status_shows_the_middle_value_as_it_is(harness, tmp_path, monkeypa
 
     from blueprint_pipeline import control_plane_capacity_controller as cap
 
-    monkeypatch.setattr("blueprint_pipeline.task_evaluation_scene_spend.observe_configured_scene_project_spend",
-                        lambda **_kwargs: None)
     harness.approve()
     harness.run()
     usage = namedtuple("Usage", "total used free")(100 * 2**30, 0, 100 * 2**30)

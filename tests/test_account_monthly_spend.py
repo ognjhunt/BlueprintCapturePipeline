@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import os
@@ -27,7 +26,6 @@ from blueprint_pipeline.paid_resource_admission import (
 
 from tests.conftest import shipped_default
 from tests.test_gpu_spend_guard import patched_guard  # noqa: F401 - the guard's canned-provider fixture
-from tests.test_paid_spend_meter import write_screening_ledger
 
 REPO = Path(__file__).resolve().parents[1]
 NOW = datetime(2026, 11, 20, 16, 0, tzinfo=timezone.utc).timestamp()
@@ -68,12 +66,7 @@ def _observation(root: Path, *, openai: float, observed: float = NOW - 300, open
         "schema_version": account.OBSERVATION_SCHEMA, "observed_at_epoch": observed, "providers": {
             "openai": {"status": "observed", "blockers": [], "month": "2026-11", "month_to_date_usd": openai,
                        **jobs},
-            "world_labs": {"status": "observed", "blockers": [], "month": "2026-11", "month_to_date_usd": 7.2,
-                           "complete": True, "charges": [
-                               {"at_epoch": NOW - 1000, "usd": 5.5, "held": False, "job_id": "site-req-1",
-                                "attempt": "atlas:a"},
-                               {"at_epoch": NOW - 900, "usd": 1.7, "held": True, "job_id": "site-req-3",
-                                "attempt": "atlas:b"}]}}}))
+        }}))
 
 
 @pytest.fixture
@@ -87,13 +80,14 @@ def host(tmp_path, monkeypatch):
                      generated=NOW - 600)
     root = tmp_path / "account"
     _observation(root, openai=40.0)
-    write_screening_ledger(tmp_path / "queue")
     journal = tmp_path / "meter"
     meter.record_admission(job_id="req-5", meter_key="k1", resource_class="openai_api_candidate",
                            held_usd="2.00", root=journal, now=NOW - 400)
+    meter.record_admission(job_id="req-6", meter_key="k2", resource_class="provider_reconstruction_api",
+                           held_usd="15.20", root=journal, now=NOW - 390)
     env = {account.CONFIG_ENV: str(_policy(tmp_path)), account.ROOT_ENV: str(root),
            account.BILLING_EXPORT_ENV: str(export), account.BILLING_AUDIT_ROOT_ENV: str(audit),
-           meter.METER_ROOT_ENV: str(journal), meter.SCREENING_QUEUE_ROOT_ENV: str(tmp_path / "queue")}
+           meter.METER_ROOT_ENV: str(journal)}
     for name in (*env, "BLUEPRINT_GCP_BUDGET_GUARD_CONFIG", meter.JOB_ID_ENV):
         monkeypatch.delenv(name, raising=False)
     for name, value in env.items():
@@ -103,7 +97,7 @@ def host(tmp_path, monkeypatch):
     return {"env": env, "root": root, "tmp": tmp_path}
 
 
-def _admit(resource_class: str = "vast_provider_adapter"):
+def _admit(resource_class: str = "provider_reconstruction_api"):
     return require_paid_resource_admission(build_paid_lane_admission(resource_class=resource_class),
                                            resource_class=resource_class,
                                            expected_schema_version=PAID_LANE_ADMISSION_SCHEMA_VERSION)
@@ -147,8 +141,8 @@ def test_no_config_means_no_enforcement(tmp_path, monkeypatch):
     monkeypatch.setenv(account.CONFIG_ENV, str(tmp_path / "absent.json"))
     assert account.configured_policy() == (None, None, tmp_path / "absent.json")
     assert account.admission_blockers(now=NOW) == []
-    assert _admit().resource_class == "vast_provider_adapter"
-    require_paid_resource_budget(resource_class="vast_provider_adapter")
+    assert _admit().resource_class == "provider_reconstruction_api"
+    require_paid_resource_budget(resource_class="provider_reconstruction_api")
 
 
 def test_off_the_host_the_installed_config_is_absent_so_nothing_is_enforced(tmp_path, monkeypatch):
@@ -156,7 +150,7 @@ def test_off_the_host_the_installed_config_is_absent_so_nothing_is_enforced(tmp_
     monkeypatch.setattr(account, "INSTALLED_CONFIG_PATH", tmp_path / "opt" / account.CONFIG_FILENAME)
     assert account.config_path() == tmp_path / "opt" / account.CONFIG_FILENAME
     assert account.admission_blockers(now=NOW) == []
-    assert _admit().resource_class == "vast_provider_adapter"
+    assert _admit().resource_class == "provider_reconstruction_api"
 
 
 def test_unset_still_reports_and_the_alert_says_no_cap_is_set(host, monkeypatch):
@@ -175,73 +169,11 @@ def test_unset_still_reports_and_the_alert_says_no_cap_is_set(host, monkeypatch)
 # ----------------------------- the view -----------------------------
 
 
-def test_the_month_counts_reconciled_billing_plus_held_reservations(host):
-    report = report_module.refresh_report(now=NOW)
-    providers = report["providers"]
-    # Vast: export 1000 less the last receipt before November (950); the meter settled 1.25.
-    assert providers["vast"] == {**providers["vast"], "status": "observed", "reconciled_month_usd": 50.0,
-                                 "metered_settled_usd": 1.25, "counted_usd": 50.0}
-    assert providers["digitalocean"]["counted_usd"] == 20.0
-    assert providers["openai"]["counted_usd"] == 40.0
-    # World Labs' reading already includes its held attempt, so Atlas holds are not added again.
-    assert providers["world_labs"]["counted_usd"] == 7.2
-    assert providers["gcp"]["status"] == "unobserved" and providers["gcp"]["counted_usd"] == 0.0
-    assert report["spend_usd"] == 117.2
-    # Held: screening 8.00 (reserved 4 + committed without settlement 4) and the journal's 2.00.
-    assert report["held_usd"] == 10.0
-    assert report["counted_usd"] == 127.2
-    assert report["limit_usd"] == "200" and report["alert_lines_usd"] == {"50": 100.0, "80": 160.0, "100": 200.0}
-    assert report["alert_threshold_percent"] == 50 and report["limit_reached"] is False
-    assert report["admission_allowed"] is True and report["blockers"] == []
-    assert report["complete"] is False and "account_monthly_spend_provider_unobserved:gcp" in report["gaps"]
-    written = json.loads(Path(report["report_path"]).read_text())
-    assert written["counted_usd"] == 127.2 and written["policy_sha256"].startswith("sha256:")
-    assert os.stat(report["report_path"]).st_mode & 0o777 == 0o644
-    jobs = {row["job_id"]: row for row in report["meter"]["jobs"]}
-    assert jobs["req-1"]["metered_usd"] == round(1.25 + 8.0 + 5.5, 6)
-
-
-def test_jobs_openai_calls_show_per_job_while_the_bill_stays_the_count(host):
-    _observation(host["root"], openai=40.0, openai_jobs=[
-        {"at_epoch": NOW - 1000, "usd": 1.5, "calls": 16, "job_id": "site-req-1",
-         "attempt": "openai_settlements:site-req-1"},
-        {"at_epoch": NOW - 900, "usd": 0.25, "calls": 2, "job_id": "site-req-9",
-         "attempt": "openai_settlements:site-req-9"}])
-    report = report_module.refresh_report(now=NOW)
-    openai = report["providers"]["openai"]
-    assert (openai["reconciled_month_usd"], openai["metered_settled_usd"], openai["counted_usd"]) == (40.0, 1.75, 40.0)
-    assert report["spend_usd"] == 117.2 and report["counted_usd"] == 127.2
-    jobs = {row["job_id"]: row for row in report["meter"]["jobs"]}
-    assert jobs["req-9"]["by_provider_settled_usd"] == {"openai": 0.25}
-    assert jobs["req-1"]["by_provider_settled_usd"]["openai"] == 1.5
 
 
 
-def test_the_webapps_own_runs_count_toward_the_month_as_named_overhead_beside_the_jobs(host):
-    """Owner rule 2026-11-20: outside every job's cap, inside the account's month, and shown as overhead."""
-    path = host["root"] / account.OBSERVATION_FILENAME
-    observation = json.loads(path.read_text())
-    observation["providers"]["openai"].update(job_charges=[
-        {"at_epoch": NOW - 1000, "usd": 1.5, "calls": 16, "job_id": "site-req-1",
-         "attempt": "openai_settlements:site-req-1", "bindings": []}], job_charges_complete=True)
-    observation["providers"]["webapp_overhead"] = {
-        "status": "observed", "blockers": [], "month": "2026-11", "complete": True, "charges": [
-            {"name": "webapp.site_task_brief_reading", "provider": "openai", "usd": 6.0, "runs": 5,
-             "unpriced_runs": 0, "at_epoch": NOW - 500}]}
-    path.write_text(json.dumps(observation))
-    report = report_module.refresh_report(now=NOW)
-    openai = report["providers"]["openai"]
-    assert (openai["metered_settled_usd"], openai["metered_attributed_usd"], openai["metered_overhead_usd"]) == (
-        7.5, 1.5, 6.0)
-    # The bill stays the count; the overhead only says what part of it is not a job's.
-    assert openai["counted_usd"] == 40.0 and report["counted_usd"] == 127.2
-    row = report["reconciliation"]["providers"]["openai"]
-    assert (row["attributed_usd"], row["overhead_usd"], row["unattributed_usd"]) == (1.5, 6.0, 32.5)
-    jobs = {row["job_id"]: row for row in report["meter"]["jobs"]}
-    assert jobs["overhead:webapp.site_task_brief_reading"]["by_provider_settled_usd"] == {"openai": 6.0}
-    # It survives the capacity tick's own write.
-    assert account.persist_provider_observation(observation) is True
-    assert account.current_overhead(account.read_provider_observation(), now=NOW)["charges"][0]["usd"] == 6.0
+
+
 
 def test_without_a_receipt_before_the_month_the_first_one_of_the_month_stands_in(tmp_path):
     audit = tmp_path / "audit"
@@ -281,8 +213,8 @@ def test_under_the_limit_a_paid_admission_is_allowed(host):
     report = report_module.refresh_report()
     assert report["counted_usd"] < 200
     assert account.admission_blockers() == []
-    assert _admit().resource_class == "vast_provider_adapter"
-    require_paid_resource_budget(resource_class="vast_provider_adapter")
+    assert _admit().resource_class == "provider_reconstruction_api"
+    require_paid_resource_budget(resource_class="provider_reconstruction_api")
 
 
 def test_at_the_limit_a_paid_admission_is_refused_by_name(host):
@@ -327,7 +259,7 @@ def test_an_issued_grant_is_never_stopped_by_the_limit(host):
     _observation(host["root"], openai=500.0)
     report_module.refresh_report()
     assert account.admission_blockers() == [account.LIMIT_REACHED]
-    require_paid_resource_admission_grant(grant, resource_class="vast_provider_adapter")
+    require_paid_resource_admission_grant(grant, resource_class="provider_reconstruction_api")
 
 
 def test_a_dated_owner_override_sets_that_months_limit(host, monkeypatch):
@@ -453,25 +385,6 @@ def test_an_invalid_config_pages(tmp_path, monkeypatch):
     assert "account_spend_limit_config_invalid" in spend.PAGE_CODES
 
 
-def test_the_capacity_check_leaves_its_readings_for_the_guard(tmp_path, monkeypatch):
-    monkeypatch.setenv(account.ROOT_ENV, str(tmp_path / "account"))
-    charges = [{"at_epoch": NOW - 60, "usd": 0.5, "calls": 3, "job_id": "site-req-1",
-                "attempt": "openai_settlements:site-req-1"}]
-    observation = {"observed_at_epoch": NOW, "providers": {
-        "openai": {"status": "observed", "blockers": [], "month": "2026-11", "month_to_date_usd": 3.0,
-                   "day_usd": {"2026-11-20": 1.0}, "job_charges": charges, "job_charges_complete": True,
-                   "job_charges_blockers": []},
-        "world_labs": {"status": "observed", "blockers": [], "month": "2026-11", "month_to_date_usd": 1.0,
-                       "charges": [], "complete": True},
-        "gcp": {"observed_cost_usd": 5.0}}}
-    assert account.persist_provider_observation(observation) is True
-    written = json.loads((tmp_path / "account" / account.OBSERVATION_FILENAME).read_text())
-    assert set(written["providers"]) == {"openai", "world_labs"}
-    assert "day_usd" not in written["providers"]["openai"]
-    assert account.current_openai(written, now=NOW + 60)["job_charges"] == charges
-    assert os.stat(tmp_path / "account" / account.OBSERVATION_FILENAME).st_mode & 0o777 == 0o644
-    assert report_module.observation_readings(written, now=NOW + 60)["openai"] == {
-        "status": "observed", "month_usd": Decimal("3.0"), "observed_at": "2026-11-20T16:00:00+00:00"}
 
 
 def test_the_admission_path_stays_light():
@@ -483,32 +396,14 @@ def test_the_admission_path_stays_light():
                             "screening_retained_ledger", *HOT_LANE_MODULES}
 
 
-def test_the_spend_guard_rewrites_the_report_and_carries_its_summary(host):
-    from scripts import gpu_spend_guard as fleet
-
-    summary = fleet._refresh_account_monthly_spend(host["env"][account.BILLING_EXPORT_ENV], now=NOW + 60)
-    assert summary["cap_status"] == "set" and summary["counted_usd"] == 127.2 and summary["limit_usd"] == "200"
-    assert summary["jobs"][0]["job_id"] == "req-1"
-    assert account.admission_blockers() == []
 
 
-def test_a_guard_run_embeds_the_account_summary_in_its_report(patched_guard, monkeypatch, capsys):  # noqa: F811
-    from scripts import gpu_spend_guard as fleet
-
-    tmp_path, _terminated = patched_guard
-    monkeypatch.setenv(account.CONFIG_ENV, str(tmp_path / "absent.json"))
-    report_path = tmp_path / "ops" / "latest.json"
-    fleet.main(["--output-root", str(tmp_path), "--json-report", str(report_path)])
-    embedded = json.loads(report_path.read_text())["account_monthly_spend"]
-    assert embedded["cap_status"] == "not_set" and embedded["admission_allowed"] is True
-    assert "status" not in embedded  # not {"status": "refresh_failed"}
-    assert "Account monthly spend: $" in capsys.readouterr().err
 
 
 # ----------------------------- stops are never blocked (review finding 1) -----------------------------
 
 
-def _stop_admission(resource_class: str = "gpu_render", **extra) -> dict:
+def _stop_admission(resource_class: str = "provider_reconstruction_api", **extra) -> dict:
     return {**build_paid_lane_admission(resource_class=resource_class), **extra}
 
 
@@ -517,12 +412,12 @@ def test_a_clear_stop_is_admitted_when_the_limit_refuses_new_spend(host, state):
     _observation(host["root"], openai=500.0)
     report_module.refresh_report(now=NOW if state == "limit_reached" else NOW - 3600)
     assert account.admission_blockers() == [account.LIMIT_REACHED if state == "limit_reached" else account.REPORT_STALE]
-    grant = require_paid_resource_admission(_stop_admission(spend_effect="stop"), resource_class="gpu_render",
+    grant = require_paid_resource_admission(_stop_admission(spend_effect="stop"), resource_class="provider_reconstruction_api",
                                             expected_schema_version=PAID_LANE_ADMISSION_SCHEMA_VERSION,
                                             spend_effect="stop")
-    assert grant.resource_class == "gpu_render"
+    assert grant.resource_class == "provider_reconstruction_api"
     with pytest.raises(PaidResourceAdmissionBlocked):
-        _admit("gpu_render")
+        _admit("provider_reconstruction_api")
 
 
 @pytest.mark.parametrize("record, keyword, expected", [
@@ -535,7 +430,7 @@ def test_anything_but_a_stop_declared_twice_is_checked_as_new_spend(host, record
     _observation(host["root"], openai=500.0)
     report_module.refresh_report()
     with pytest.raises(PaidResourceAdmissionBlocked) as refused:
-        require_paid_resource_admission(_stop_admission(**record), resource_class="gpu_render",
+        require_paid_resource_admission(_stop_admission(**record), resource_class="provider_reconstruction_api",
                                         expected_schema_version=PAID_LANE_ADMISSION_SCHEMA_VERSION,
                                         spend_effect=keyword)
     assert refused.value.blockers == expected
@@ -544,64 +439,21 @@ def test_anything_but_a_stop_declared_twice_is_checked_as_new_spend(host, record
 def test_a_stop_is_still_refused_for_its_own_admission_blockers(host):
     with pytest.raises(PaidResourceAdmissionBlocked) as refused:
         require_paid_resource_admission({**_stop_admission(spend_effect="stop"), "status": "blocked",
-                                         "blockers": ["x"]}, resource_class="gpu_render",
+                                         "blockers": ["x"]}, resource_class="provider_reconstruction_api",
                                         expected_schema_version=PAID_LANE_ADMISSION_SCHEMA_VERSION,
                                         spend_effect="stop")
     assert "paid_resource_admission_not_admitted" in refused.value.blockers
 
 
-def _qualification(tmp_path, action: str):
-    from blueprint_pipeline.qualification_control_admission import admit_qualification_control_mutation
-
-    manifest = {"continuing_spend": True, "watchdog_deadline_epoch": NOW + 86_400, "resource_name": "g1-session",
-                "launch_session_id": "session-1"}
-    inspected = {"status": "observed", "instance_id": "4242", "name": "g1-session"}
-    out = tmp_path / f"control-{action}.json"
-    grant = admit_qualification_control_mutation(out, manifest, inspected, "4242", action, "controller",
-                                                 clock=lambda: NOW)
-    return grant, json.loads(out.read_text())
 
 
-def test_an_operator_can_stop_a_qualification_component_at_the_limit(host):
-    _observation(host["root"], openai=500.0)
-    report_module.refresh_report()
-    assert account.admission_blockers() == [account.LIMIT_REACHED]
-    grant, admission = _qualification(host["tmp"], "stop")
-    assert grant.resource_class == "gpu_render" and admission["spend_effect"] == "stop"
-    for action in ("run", "restart", "refresh", "install-checkpoint"):
-        with pytest.raises(PaidResourceAdmissionBlocked) as refused:
-            _qualification(host["tmp"], action)
-        assert refused.value.blockers == [account.LIMIT_REACHED]
 
 
-def test_a_warm_scene_closeout_is_admitted_at_the_limit_and_an_iteration_is_not(host):
-    from blueprint_pipeline import task_evaluation_scene_configuration_allocator as allocator
-
-    _observation(host["root"], openai=500.0)
-    report_module.refresh_report()
-    recorded = {}
-    for action in ("closeout", "iterate"):
-        out = host["tmp"] / f"warm-{action}.json"
-        allocator._run_scene_configuration_warm_action(argparse.Namespace(
-            scene_configuration_warm_action=action, scene_configuration_warm_session_root=None,
-            scene_configuration_warm_closeout_receipt=None, scene_configuration_warm_iteration_authority=None,
-            scene_configuration_job_dir=None, provider="vast", admission_out=str(out),
-            adapter_output=str(host["tmp"] / f"warm-{action}-result.json"), execute=False))
-        recorded[action] = {**json.loads(out.read_text()), "status": "admitted", "blockers": []}
-    assert recorded["closeout"]["spend_effect"] == "stop" and recorded["iterate"]["spend_effect"] == "new_spend"
-    require_paid_resource_admission(recorded["closeout"], resource_class="vast_provider_adapter",
-                                    expected_schema_version=PAID_LANE_ADMISSION_SCHEMA_VERSION,
-                                    spend_effect=recorded["closeout"]["spend_effect"])
-    with pytest.raises(PaidResourceAdmissionBlocked) as refused:
-        require_paid_resource_admission(recorded["iterate"], resource_class="vast_provider_adapter",
-                                        expected_schema_version=PAID_LANE_ADMISSION_SCHEMA_VERSION,
-                                        spend_effect=recorded["iterate"]["spend_effect"])
-    assert refused.value.blockers == [account.LIMIT_REACHED]
 
 
 def test_stops_are_journaled_as_stops(host):
     grant = require_paid_resource_admission(_stop_admission(spend_effect="stop", request_id="req-7"),
-                                            resource_class="gpu_render",
+                                            resource_class="provider_reconstruction_api",
                                             expected_schema_version=PAID_LANE_ADMISSION_SCHEMA_VERSION,
                                             spend_effect="stop")
     assert grant is not None
@@ -636,21 +488,6 @@ def test_a_failed_provider_reading_keeps_the_last_count_for_the_month(host):
     assert third["providers"]["openai"]["observed_at"] == "2026-11-20T15:55:00+00:00"
 
 
-@pytest.mark.parametrize("breakage", ["export_unreadable", "lower_partial_reading", "screening_ledger_unreadable"])
-def test_no_monitoring_failure_lowers_the_counted_total(host, breakage):
-    first = report_module.refresh_report(now=NOW)
-    if breakage == "export_unreadable":
-        Path(host["env"][account.BILLING_EXPORT_ENV]).write_text("{not json")
-    elif breakage == "lower_partial_reading":
-        _observation(host["root"], openai=10.0)
-        observation = json.loads((host["root"] / account.OBSERVATION_FILENAME).read_text())
-        observation["providers"]["openai"]["status"] = "partial"
-        (host["root"] / account.OBSERVATION_FILENAME).write_text(json.dumps(observation))
-    else:
-        (host["tmp"] / "queue" / "screening_ledger.v1.json").write_text("{not json")
-    second = report_module.refresh_report(now=NOW + 60)
-    assert second["counted_usd"] >= first["counted_usd"], (first["counted_usd"], second["counted_usd"])
-    assert second["complete"] is False
 
 
 def test_a_new_month_starts_from_its_own_readings(host):
@@ -665,16 +502,6 @@ def test_a_new_month_starts_from_its_own_readings(host):
 # ----------------------------- the meter CLI shows Atlas (review finding 3) -----------------------------
 
 
-def test_the_meter_cli_includes_the_retained_atlas_attempts(host, capsys):
-    from blueprint_pipeline import paid_spend_meter_sources as sources
-
-    monkey_now = NOW + 60
-    sources.main([], now=monkey_now)
-    view = json.loads(capsys.readouterr().out)
-    jobs = {row["job_id"]: row for row in view["jobs"]}
-    assert jobs["req-1"]["by_source"]["atlas"]["settled_usd"] == 5.5
-    assert jobs["req-3"]["by_source"]["atlas"]["held_usd"] == 1.7
-    assert "paid_spend_meter_atlas_attempts_unobserved" not in view["gaps"]
 
 
 # ----------------------------- the cap cannot silently not exist in production (audit 2026-11-10) -----------------------------
@@ -713,11 +540,11 @@ def test_on_the_production_control_plane_a_missing_limit_file_refuses_new_spend(
         require_paid_resource_budget(resource_class="openai_api_candidate")
     assert budget.value.blockers == [account.LIMIT_NOT_CONFIGURED]
     # A stop is never blocked, and work admitted earlier keeps its grant.
-    stop = require_paid_resource_admission(_stop_admission(spend_effect="stop"), resource_class="gpu_render",
+    stop = require_paid_resource_admission(_stop_admission(spend_effect="stop"), resource_class="provider_reconstruction_api",
                                            expected_schema_version=PAID_LANE_ADMISSION_SCHEMA_VERSION,
                                            spend_effect="stop")
-    assert stop.resource_class == "gpu_render"
-    require_paid_resource_admission_grant(admitted_before, resource_class="vast_provider_adapter")
+    assert stop.resource_class == "provider_reconstruction_api"
+    require_paid_resource_admission_grant(admitted_before, resource_class="provider_reconstruction_api")
 
 
 def test_a_state_directory_alone_does_not_make_a_machine_production(no_limit_file, monkeypatch):
@@ -734,8 +561,8 @@ def test_outside_production_a_missing_limit_file_still_means_no_limit(no_limit_f
     assert account.limit_required() is False
     assert account.configured_policy()[:2] == (None, None)
     assert account.admission_blockers(now=NOW) == []
-    assert _admit().resource_class == "vast_provider_adapter"
-    require_paid_resource_budget(resource_class="vast_provider_adapter")
+    assert _admit().resource_class == "provider_reconstruction_api"
+    require_paid_resource_budget(resource_class="provider_reconstruction_api")
     report = report_module.build_report(now=NOW, policy=None, policy_error=None, config=Path("/absent"), readings={},
                                         meter=meter.meter_view([], now=NOW),
                                         limit_is_required=account.limit_required())
@@ -753,7 +580,7 @@ def test_with_the_limit_installed_production_behaves_exactly_as_before(host, mon
     after = report_module.refresh_report(now=NOW)
     assert after == before and after["cap_status"] == "set" and after["blockers"] == []
     assert account.admission_blockers() == []
-    assert _admit().resource_class == "vast_provider_adapter"
+    assert _admit().resource_class == "provider_reconstruction_api"
     assert [row["code"] for row in account.account_alerts(account.observe_account_spend(now=NOW + 60))] == [
         # The fixture's ledger settles far less than the providers billed: a warning, never a refusal.
         "account_spend_month_50pct", account.RECONCILIATION_CODE, "account_spend_unverifiable"]
@@ -831,31 +658,6 @@ def test_the_cli_names_the_missing_cap(host, monkeypatch, capsys):
 # ----------------------------- old unsettled holds do not shrink the month (audit 2026-11-10) -----------------------------
 
 
-def test_one_unsettled_hold_from_october_and_one_from_this_month_count_only_this_months(host):
-    from tests.test_paid_spend_meter import _held_for_good, _ledger
-
-    _ledger(host["tmp"] / "queue", {
-        "october": _held_for_good("screen-oct", launched="2026-10-14T09:00:00+00:00",
-                                  held_at="2026-10-14T11:30:00+00:00"),
-        "november": _held_for_good("screen-nov", launched="2026-11-05T09:00:00+00:00",
-                                   held_at="2026-11-05T10:00:00+00:00"),
-    })
-    report = report_module.refresh_report(now=NOW)
-    # Providers 117.20 as before; held: this month's 4.00 and the journal's 2.00. October's 4.00 is not counted.
-    assert report["spend_usd"] == 117.2 and report["held_usd"] == 6.0 and report["counted_usd"] == 123.2
-    assert report["held_by_source_usd"] == {"beta_policy_screening": 4.0, "paid_resource_admission": 2.0}
-    assert report["old_unsettled_held_usd"] == 4.0
-    assert report["meter"]["old_unsettled_holds"] == [{
-        "job_id": "req-1", "source": "beta_policy_screening", "meter_key": "screen-oct", "provider": "vast",
-        "held_usd": 4.0, "billable_until": "2026-10-14T11:30:00+00:00", "reason": "beta_screening_settlement_unproven"}]
-    # An old hold is not a missing reading: it adds no gap of its own.
-    assert not [gap for gap in report["gaps"] if "hold" in gap]
-    shown = account.summary(report)
-    assert shown["old_unsettled_held_usd"] == 4.0 and shown["old_unsettled_holds"][0]["meter_key"] == "screen-oct"
-    # In December neither attempt can be billed any more; both are listed, neither counted.
-    december = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc).timestamp()
-    later = report_module.refresh_report(now=december)
-    assert later["held_by_source_usd"]["beta_policy_screening"] == 0.0 and later["old_unsettled_held_usd"] == 8.0
 
 
 def test_old_holds_alone_never_reach_the_limit(host):
@@ -870,20 +672,6 @@ def test_old_holds_alone_never_reach_the_limit(host):
     assert report["old_unsettled_held_usd"] == 200.0
 
 
-def test_an_unreadable_screening_ledger_still_keeps_this_months_holds_not_the_old_ones(host):
-    from tests.test_paid_spend_meter import _held_for_good, _ledger
-
-    _ledger(host["tmp"] / "queue", {
-        "october": _held_for_good("screen-oct", launched="2026-10-14T09:00:00+00:00",
-                                  held_at="2026-10-14T11:30:00+00:00"),
-        "november": _held_for_good("screen-nov", launched="2026-11-05T09:00:00+00:00",
-                                   held_at="2026-11-05T10:00:00+00:00"),
-    })
-    first = report_module.refresh_report(now=NOW)
-    (host["tmp"] / "queue" / "screening_ledger.v1.json").write_text("{not json")
-    second = report_module.refresh_report(now=NOW + 60)
-    assert second["held_by_source_usd"]["beta_policy_screening"] == 4.0 == first["held_by_source_usd"]["beta_policy_screening"]
-    assert second["counted_usd"] == first["counted_usd"]
 
 
 # ----------------------------- a carried billing reading is counted and never reported as observed -----------------------------
@@ -943,3 +731,24 @@ def test_a_carried_reading_from_before_the_month_or_too_old_is_not_this_months_s
     export.write_text(json.dumps(payload))
     fresh = report_module.billing_month_readings(export, audit, now=NOW)["vast"]
     assert fresh["status"] == "observed" and fresh["month_usd"] == Decimal("60.0") and "carried_forward" not in fresh
+
+
+def test_the_month_counts_reconciled_billing_plus_held_reservations(host):
+    report = report_module.refresh_report(now=NOW)
+    providers = report["providers"]
+    # Vast: export 1000 less the last receipt before November (950).
+    assert providers["vast"]["status"] == "observed" and providers["vast"]["reconciled_month_usd"] == 50.0
+    assert providers["vast"]["counted_usd"] == 50.0
+    assert providers["digitalocean"]["counted_usd"] == 20.0
+    assert providers["openai"]["counted_usd"] == 40.0
+    assert providers["gcp"]["status"] == "unobserved" and providers["gcp"]["counted_usd"] == 0.0
+    # Held: the journal's two admissions (2.00 and 15.20); nothing else holds money any more.
+    assert report["held_usd"] == 17.2
+    assert report["counted_usd"] == report["spend_usd"] + report["held_usd"] == 127.2
+    assert report["limit_usd"] == "200" and report["alert_lines_usd"] == {"50": 100.0, "80": 160.0, "100": 200.0}
+    assert report["alert_threshold_percent"] == 50 and report["limit_reached"] is False
+    assert report["admission_allowed"] is True and report["blockers"] == []
+    assert report["complete"] is False and "account_monthly_spend_provider_unobserved:gcp" in report["gaps"]
+    written = json.loads(Path(report["report_path"]).read_text())
+    assert written["counted_usd"] == 127.2 and written["policy_sha256"].startswith("sha256:")
+    assert os.stat(report["report_path"]).st_mode & 0o777 == 0o644

@@ -103,13 +103,6 @@ def test_control_plane_lane_does_not_import_hot_lane() -> None:
     )
 
 
-def test_task_profile_hold_contracts_do_not_import_robot_or_policy_inventory() -> None:
-    reachable = _transitive_local_modules(("website_task_context_contracts",))
-    assert "task_profile_contracts" in reachable
-    assert "task_family_native_contracts" in reachable
-    assert not reachable.intersection(HOT_LANE_MODULES | {
-        "job_capability_routing", "task_evaluation_embodiment_registry", "task_evaluation_policy_candidate_registry",
-        "task_family_preparation", "task_evaluation_task_family_native_adapter"})
 
 
 def test_shared_paid_admission_stays_off_the_hot_lane() -> None:
@@ -120,34 +113,10 @@ def test_shared_paid_admission_stays_off_the_hot_lane() -> None:
     assert not reachable.intersection(HOT_LANE_MODULES | {"gcp_monthly_budget_guard", "cloud_vm_render_providers"})
 
 
-def test_sam_phase_queue_stays_independent_of_execution_services() -> None:
-    reachable = _transitive_local_modules(("task_evaluation_sam31_phase_queue",))
-    assert "task_evaluation_launch_preparation_queue" in reachable
-    assert not reachable.intersection(HOT_LANE_MODULES)
-    assert not reachable.intersection({"task_evaluation_sam31_preparation_execution",
-                                       "task_evaluation_sam31_preparation_stages",
-                                       "task_evaluation_sam31_preparation_paid_stages"})
 
 
-def test_retained_calibration_evidence_cannot_reach_execution_or_replay() -> None:
-    reachable = _transitive_local_modules((
-        "source_calibration_finalization_evidence", "task_evaluation_sam31_job_admission",
-    ))
-    assert "task_evaluation_sam31_parent_evidence" in reachable
-    assert not reachable.intersection(HOT_LANE_MODULES)
-    assert not reachable.intersection({
-        "source_calibration_finalization_reuse", "task_evaluation_stage_replay",
-        "task_evaluation_sam31_preparation_execution", "task_evaluation_sam31_preparation_stages",
-    })
 
 
-def test_owned_atlas_cpu_queue_and_task_contracts_exclude_active_execution() -> None:
-    reachable = _transitive_local_modules(("owned_capture_atlas_control", "atlas_preparation_context"))
-    assert "atlas_preparation_job_control" in reachable
-    assert not reachable.intersection(HOT_LANE_MODULES | {
-        "owned_capture_atlas_worker", "website_atlas_preview", "website_atlas_pipeline",
-        "paid_resource_allocator",
-    })
 
 
 # The single registry-reading and effective-catalog implementation screening plans
@@ -164,39 +133,7 @@ SHARED_CATALOG_FORBIDDEN = HOT_LANE_MODULES | {
 }
 
 
-def test_shared_registry_and_effective_catalog_stay_off_the_hot_lane() -> None:
-    leaked = {}
-    for seed in SHARED_CATALOG_MODULES:
-        assert (PKG_DIR / f"{seed}.py").is_file(), seed
-        reached = _transitive_local_modules((seed,)) & SHARED_CATALOG_FORBIDDEN
-        if reached:
-            leaked[seed] = sorted(reached)
-    assert not leaked, f"Shared catalog modules reach the hot lane: {leaked}"
 
 
-def test_withdrawal_g1_deletion_does_not_import_the_team_scene_worker() -> None:
-    # The intake's withdrawal route imports it. It once took capture_key from the team scene
-    # worker, which reaches the paid launch path (2026-11-06). Its own imports stay light; the
-    # control-plane test above covers what withdrawal deletion reaches as a whole.
-    direct = _local_imported_modules(PKG_DIR / "website_capture_withdrawal_native_g1.py")
-    assert "team_scene_capture_root" in direct
-    assert not direct.intersection(HOT_LANE_MODULES | {"team_scene_packet_worker"})
 
 
-def test_withdrawal_team_scene_deletion_reads_the_queues_layout_from_light_modules() -> None:
-    # It deletes a withdrawn site's team scene halves and their records (2026-11-06). The queues' layout
-    # comes from the modules split out of the worker and the probe runner, never from them: both reach
-    # the paid launch path.
-    # Its probe part reads the money records' names from the same light module, never the runner, the
-    # lane or the settlement code it must not change.
-    forbidden = HOT_LANE_MODULES | {
-        "team_scene_packet_worker", "rigid_robot_free_probe_runner",
-        "rigid_robot_free_probe_lane", "rigid_robot_free_probe_settlement", "team_candidate_quick10_registry",
-        "paid_resource_allocator"}
-    for module, light in (("website_capture_withdrawal_team_scene",
-                           {"team_scene_capture_root", "rigid_robot_free_probe_queue_root"}),
-                          ("website_capture_withdrawal_rigid_probe", {"rigid_robot_free_probe_queue_root"})):
-        direct = _local_imported_modules(PKG_DIR / f"{module}.py")
-        assert light <= direct, module
-        assert not direct.intersection(forbidden), (module, sorted(direct & forbidden))
-    assert not _transitive_local_modules(("rigid_robot_free_probe_queue_root",))

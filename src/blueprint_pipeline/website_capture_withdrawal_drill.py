@@ -11,10 +11,7 @@ The drill walks the real path:
    shared with the WebApp) is acknowledged as a tombstone (``acknowledge_withdrawal``);
 2. a dry-run plan (``plan_withdrawal_deletion``, what an operator runs first) deletes
    nothing;
-3. the paid screening launch's current-source check for the site now refuses
-   (``beta_policy_screening_worker.require_current_source``, which resolves the
-   capture through ``team_scene_capture_root.resolve_capture_root``);
-4. an operator plan with the object store and the source bucket, then ``apply`` with
+3. an operator plan with the object store and the source bucket, then ``apply`` with
    that plan's digest and the explicit authorization, then the sealed receipt.
 
 It checks that every data class of the beta retention policy appears in the receipt
@@ -231,17 +228,24 @@ def build_world(work: Path, request_id: str) -> dict[str, Any]:
            {"bucket": "synthetic", "scene_id": f"site-{request_id}", "capture_id": f"walkthrough-{request_id}"})
     _write(unclaimed / "handoff-drill-other.json",
            {"bucket": "synthetic", "scene_id": "site-drill-other", "capture_id": "walkthrough-drill-other"})
+    # Lanes the Pipeline no longer has (screening, native G1, team scene, robot-free probe) left records here
+    # under each lane's own root: one entry names the site, one the other site, and a money record sits
+    # beside the site's entry. The withdrawal reaches them without any lane's code.
+    retired_roots = []
+    for holder, depth in (("beta_policy_screening_queue", 2), ("native_g1_site_registrations", 1),
+                          ("team_scene_halves", 1), ("rigid_probe_work", 1)):
+        root = work / "retired" / holder
+        entry = "pending/entry-site" if depth == 2 else "entry-site"
+        _write(root / entry / "record.json", {"scene_id": f"site-{request_id}", "note": "synthetic"})
+        _write(root / entry / "frames/0001.png", b"\x89PNG synthetic retired frame")
+        other_entry = "pending/entry-other" if depth == 2 else "entry-other"
+        _write(root / other_entry / "record.json", {"scene_id": "site-drill-other"})
+        retired_roots.append((holder, root, depth))
+    _write(retired_roots[0][1] / "pending/entry-site/spend_reservation.json", {"reserved_usd": 1})
     resolution = {"run_roots": (launches, canaries, prepared), "intent_root": control / "task-evaluation-scene-intents",
                   "unclaimed_handoff_root": unclaimed,
                   "binding_root": control / "website-source-bindings", "uncovered_roots": (uncovered,),
-                  "screening_queue_root": control / "beta-policy-screening",
-                  "screening_work_root": work / "work/beta-policy-screening-work",
-                  "native_g1_registration_root": control / "native-g1-site-registrations",
-                  "team_scene_halves_root": inputs / "team-scene-halves",
-                  "team_registry": work / "etc/team-evaluation-registry.json",
-                  "team_scene_packet_queue_root": control / "team-scene-packets",
-                  "rigid_probe_queue_root": control / "rigid-robot-free-probes",
-                  "rigid_probe_work_root": work / "work/rigid-robot-free-probe-work"}
+                  "retired_lane_roots": retired_roots, "team_registry": work / "etc/team-evaluation-registry.json"}
     return {"work": work, "partition": partition, "capture": capture, "site": capture.parents[1],
             "source": source, "store": store, "gcs": gcs, "resolution": resolution,
             "site_runs": [launch, canary, prepared / intent_id], "other_run": other_run,
@@ -355,12 +359,6 @@ def run_drill(work: Path, *, vector_path: Path = DEFAULT_VECTOR) -> dict[str, An
 def _run_drill(work: Path, *, vector_path: Path) -> dict[str, Any]:
     from . import website_capture_withdrawal as withdrawal
     from . import website_capture_withdrawal_deletion as deletion
-    from .scene_stage_maintenance import require_current_source
-    from .team_scene_capture_root import (
-        CAPTURE_PARTITION_ENV,
-        TeamScenePacketRequestRefused,
-        resolve_capture_root,
-    )
 
     vector = json.loads(Path(vector_path).read_text())
     command = vector["command"]
@@ -373,10 +371,6 @@ def _run_drill(work: Path, *, vector_path: Path) -> dict[str, Any]:
     older = world["unrelated_older_pointer"]
     older_before = older["path"].read_bytes()
     other_before = (store.versions_of(world["other_uri"]), [row for row in gcs.rows if "drill-other" in row["name"]])
-
-    # Before the withdrawal the paid launch path resolves the site's capture.
-    _check(resolve_capture_root(world["source"], partition=world["partition"]) == capture.resolve(),
-           "drill_capture_not_admissible_before_withdrawal")
 
     # 1. The WebApp's command becomes the Pipeline's tombstone and acknowledgement.
     acknowledgement = withdrawal.acknowledge_withdrawal(capture_root=capture, command=command)
@@ -394,17 +388,7 @@ def _run_drill(work: Path, *, vector_path: Path) -> dict[str, Any]:
                path: digest for path, digest in files_before.items() if "/website_withdrawal/" not in path},
            "drill_dry_run_plan_deleted_something")
 
-    # 3. A new paid admission for the site is refused once the tombstone exists.
-    with _environment(CAPTURE_PARTITION_ENV, str(world["partition"])):
-        try:
-            require_current_source(world["source"], site_id=f"site-{command['request_id']}")
-        except TeamScenePacketRequestRefused as error:
-            admission_refusal = str(error)
-        else:
-            raise DrillFailure("drill_paid_admission_not_refused")
-    _check(admission_refusal == "team_scene_capture_withdrawn", "drill_paid_admission_refusal_unexpected")
-
-    # 4. The operator's plan with the object store and the source bucket, then apply exactly that plan.
+    # 3. The operator's plan with the object store and the source bucket, then apply exactly that plan.
     plan = deletion.plan_withdrawal_deletion(capture_root=capture, cloud_storage=gcs, **resolution)
     _check(plan["unresolved"] == [], "drill_plan_unresolved")
     _check(_older_runs(plan) == [older["name"]], "drill_unrelated_older_run_not_recorded")
@@ -448,7 +432,7 @@ def _run_drill(work: Path, *, vector_path: Path) -> dict[str, Any]:
     rows += [{"copy_class": f"remaining:{row['holder']}", "before": None, "after": None,
               "remaining_reason": row["reason"]} for row in receipt["remaining"]]
     return {"vector_command_digest": vector["command_digest"], "acknowledgement": acknowledgement,
-            "dry_run_plan": dry_run, "paid_admission_refusal": admission_refusal, "plan": plan,
+            "dry_run_plan": dry_run, "plan": plan,
             "receipt": receipt, "record": rows}
 
 
@@ -471,14 +455,19 @@ def _run_automatic_drill(work: Path, *, vector_path: Path) -> dict[str, Any]:
     command = json.loads(Path(vector_path).read_text())["command"]
     world = build_world(Path(work), command["request_id"])
     capture, site, store, gcs = world["capture"], world["site"], world["store"], world["gcs"]
+    # The simulation provider's world and uploaded bundle, named in the capture's own state as the tick keeps it.
+    _write(capture / "pipeline/simulation/state.json", {
+        "schema_version": "website_simulation_state.v1", "provider_ids": ["file_drill", "req_drill"], "deleted_ids": []})
     index_root = Path(work) / "report/site-index"
     uncovered = world["resolution"]["uncovered_roots"][0]
     # The entry no record attributes (``drill-entry``) is left for the owner; the automatic drill shows the
     # complete path, so it starts without it.
     import shutil
     shutil.rmtree(uncovered / "drill-entry")
+    spaitial_deleted: list[str] = []
     resolution = {**world["resolution"], "object_store": deletion.B2ObjectVersions(store, BUCKET), "cloud_storage": gcs,
-                  "site_index_root": index_root, "provider_copies": True, "provider_deleters": {}}
+                  "site_index_root": index_root, "provider_copies": True,
+                  "provider_deleters": {"spaitial": spaitial_deleted.append}}
     outside = [world["other_capture"], world["other_run"], uncovered / "other-entry"]
     outside_before = _snapshot(outside)
     older = world["unrelated_older_pointer"]
@@ -522,6 +511,7 @@ def _run_automatic_drill(work: Path, *, vector_path: Path) -> dict[str, Any]:
            and {row["provider"] for row in receipt["provider_retention_remains"]} >= {"openai", "vast"}
            and not (uncovered / "site-entry").exists(),
            "drill_automatic_copies_remaining: " + json.dumps(receipt.get("incomplete_reasons"))[:500])
+    _check(sorted(spaitial_deleted) == ["file_drill", "req_drill"], "drill_automatic_spaitial_copies_not_deleted")
     _check(_snapshot(outside) == outside_before and store.versions_of(world["other_uri"]) == 1,
            "drill_automatic_touched_another_site")
     # The unrelated run offloaded before the site came: kept, and the receipt says why, with both times.
@@ -589,7 +579,6 @@ def main(argv: list[str] | None = None) -> int:
         with tempfile.TemporaryDirectory(prefix="withdrawal-drill-") as work:
             result = run_drill(Path(work), vector_path=args.vector)
     print(format_record(result["record"]))
-    print(f"paid admission after tombstone: refused ({result['paid_admission_refusal']})")
     print(f"dry-run plan: {result['dry_run_plan']['digest']} (deleted nothing)")
     print(f"receipt: {result['receipt']['digest']}")
     return 0

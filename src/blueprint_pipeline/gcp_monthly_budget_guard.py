@@ -122,9 +122,42 @@ class NativeClient:
         return response.json() if response.content else {}
 
     def inventory(self, project: str) -> dict:
-        from blueprint_pipeline.cloud_vm_render_providers import GCPRenderProvider
+        """Every VM in the project, stopped ones included (they keep billing for disks). Unknown is not zero."""
 
-        return GCPRenderProvider().project_inventory(projects=[project])
+        import urllib.parse
+
+        resources: list[dict] = []
+        token = ""
+        for _page in range(50):
+            url = (f"https://compute.googleapis.com/compute/v1/projects/{urllib.parse.quote(project, safe='')}"
+                   "/aggregated/instances")
+            if token:
+                url += "?pageToken=" + urllib.parse.quote(token, safe="")
+            response = self.session.request("GET", url, timeout=30, allow_redirects=False)
+            body = response.json() if response.status_code == 200 and response.content else None
+            items = body.get("items") if isinstance(body, dict) else None
+            if not isinstance(items, dict) or body.get("unreachables"):
+                return {"api_confirmed": False, "resources": resources, "live_resource_count": None,
+                        "blockers": ["gcp_project_inventory_incomplete"]}
+            for scope, group in items.items():
+                rows = group.get("instances", []) if isinstance(group, dict) else None
+                if not isinstance(rows, list):
+                    return {"api_confirmed": False, "resources": resources, "live_resource_count": None,
+                            "blockers": ["gcp_project_inventory_incomplete"]}
+                for row in rows:
+                    if not isinstance(row, dict) or not row.get("name"):
+                        return {"api_confirmed": False, "resources": resources, "live_resource_count": None,
+                                "blockers": ["gcp_project_inventory_incomplete"]}
+                    resources.append({"instance_id": row["name"], "name": row["name"], "project": project,
+                                      "zone": str(row.get("zone") or scope).rsplit("/", 1)[-1],
+                                      "status": row.get("status"),
+                                      "machine_type": str(row.get("machineType") or "").rsplit("/", 1)[-1]})
+            token = str(body.get("nextPageToken") or "")
+            if not token:
+                return {"api_confirmed": True, "resources": resources,
+                        "live_resource_count": sum(1 for r in resources if r["status"] != "TERMINATED")}
+        return {"api_confirmed": False, "resources": resources, "live_resource_count": None,
+                "blockers": ["gcp_project_inventory_incomplete"]}
 
 
 def run_guard(policy: Mapping[str, Any], *, client=None, now: datetime | None = None) -> dict:

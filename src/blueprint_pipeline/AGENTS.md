@@ -1,35 +1,31 @@
 # Agent Guide For `src/blueprint_pipeline/`
 
-This package contains materialization, package assembly, provider adapters,
-privacy and geometry lanes, runtime support, launch gates, and WebApp sync. One
-program is active, the free beta's job packet (owner direction 2026-11-12);
-other lanes remain compatibility unless a recorded blocker in it requires their
-smallest reusable component.
+This package is the packet factory's core, cut down on 2026-12-16 (owner) to
+what remains with SpAItial Proxima-1 as the only reconstruction and simulation
+provider. See [`docs/SYSTEM_MAP.md`](../../docs/SYSTEM_MAP.md) for each piece and
+[`docs/architecture/proxima-only-pipeline.md`](../../docs/architecture/proxima-only-pipeline.md)
+for the plan.
 
-Beta work builds the Pipeline's part of the job packet from retained job video:
-the sound-free clip for every job and, when a deployment company asks for it
-(owner, 2026-11-28; `website_simulation_request`), the simulation of the site
-with the job's object in it and the success rule.
-Blueprint no longer runs robot software in the simulation (the early trial was
-dropped on 2026-11-14); a scripted run only checks the simulation. Reuse
-existing evidence and run the supported configurations or the smallest
-qualified test that resolves material uncertainty. Responses of deployment
-companies cannot create scientific authority. Existing fixtures/scenes may
-exercise these seams only as `development_only`.
+What lives here:
 
-Keep raw capture truth, canonical package truth, provider-preview projection,
-hosted-review projection, and gate snapshots separate. Compatibility fields with
-`qualification` names may remain, but they are support artifacts rather than the
-product center.
+- Intake: `pubsub_handoff_listener`, `live_pipeline_intake_service`
+  (HTTP), `website_capture_store`, the job ledger and lease, task context.
+- The clip and the simulation request: `website_company_clip`,
+  `website_simulation_request`, `website_preparation_status` (v9), `website_tick`.
+- Withdrawal (privacy, never weaken): `website_capture_withdrawal*`, including
+  `website_capture_withdrawal_retired_lanes`, which deletes the records of
+  lanes that no longer exist. Owner-approved deletion, consent and rights.
+- Money (never weaken): `paid_resource_admission`, `account_monthly_spend`,
+  `spend_admission_lock`, the billing reconciler and the budget guards.
+- Retry: `job_retry_policy`. A stage controller uses it instead of its own rule.
+- Plumbing: capacity, preflight, release lifecycle, state backup, storage GC,
+  unit-failure notices.
 
-Do not hardwire Blueprint to one provider, checkpoint, GPU path, or hosted
-service. Do not promote fallback geometry, raw provider bypass, mocked Stripe,
-missing SDK env, or automated contract checks into live launch proof.
+Keep raw capture truth separate from anything derived from it. Do not hardwire
+a second provider: add a provider only on the owner's word. A new paid call goes
+through `paid_resource_admission`, inside the job's cap. Files and records of the
+retired lanes can still be on the host; withdrawal deletes them.
 
-For owner-authorized website reconstruction, use the selected provider/model's
-configured, verified maximum input image count, or all distinct available frames
-when fewer exist. Never impose a global eight-image or 100-image ceiling: Atlas
-and future providers may accept 100+ images. Keep this capacity in provider data,
-and keep reconstruction context sampling independent of the geometry/GPU batch.
-Retain task views and wider room context; frames need not show the task object.
-Edit only selected task-object regions and review the complete selected view set.
+Some module names still say `task_evaluation_` (the scene-retirement birth and
+lifetime records, delivery membership): they were kept under their old names
+because retained data and units refer to them.

@@ -32,34 +32,23 @@ from operator_door.requests import (  # noqa: E402
 SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
+def _deploy_script():
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[1] / "scripts" / "deploy_control_plane_commit.py"
+    spec = importlib.util.spec_from_file_location("deploy_for_door_test", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_retired_units_may_be_held_with_or_without_explicit_release() -> None:
     """A unit the repository retired can be kept off until an operator removes it from the host."""
 
     assert EXPLICIT_RELEASE_UNITS == RETIRED_HOLD_UNITS
-    assert RETIRED_HOLD_UNITS == (
-        "blueprint-pipeline-control-plane.timer",
-        "blueprint-capture-reconstruction-dispatcher.timer",
-        "blueprint-capture-reconstruction-dispatcher.path",
-        "blueprint-task-evaluation-policy-canary-dispatcher.path",
-        "blueprint-existing-policy-canary-continuation.timer",
-        "blueprint-task-evaluation-launch-supervisor.timer",
-        "blueprint-scene-object-discovery.path",
-        "blueprint-embodiment-preparation.path",
-        "blueprint-embodiment-preparation.timer",
-        "blueprint-task-evaluation-sam31-preparation-execution.path",
-        "blueprint-task-evaluation-sam31-preparation-execution.timer",
-        "blueprint-team-evaluation-runner.path",
-        "blueprint-task-evaluation-configured-controls-progression.path",
-        "blueprint-task-evaluation-configured-controls-progression.timer",
-        "blueprint-beta-policy-screening.timer",
-        "blueprint-agent-run-dispatcher.timer",
-        "blueprint-agent-stage-replay.timer",
-        "blueprint-agent-stage-replay.path",
-        "blueprint-task-evaluation-episode-compilation.path",
-        "blueprint-task-evaluation-episode-compilation.timer",
-        "blueprint-task-evaluation-episode-compilation-remote.path",
-        "blueprint-task-evaluation-episode-compilation-remote.timer",
-    )
+    deploy = _deploy_script()
+    assert RETIRED_HOLD_UNITS == tuple(deploy.DEFAULT_RETIRED_TRIGGER_UNITS)
     for unit in RETIRED_HOLD_UNITS:
         plain = {"kind": "hold", "unit": unit, "owner": "retire-legacy-loop",
                  "reason": "Retired unit still installed", "expires_in_seconds": 86400}
@@ -155,14 +144,10 @@ def test_unit_actions_are_limited_to_safe_shapes() -> None:
         ("blueprint-operator-door-runner.path", "stop", "unit_is_door"),
         ("blueprint-operator-door.service", "start", "unit_is_door"),
         ("blueprint-gpu-spend-guard.timer", "stop", "unit_safety_critical"),
-        ("blueprint-existing-policy-canary-watchdog.timer", "restart", "unit_safety_critical"),
         ("blueprint-pubsub-handoff-listener.timer", "stop", "unit_stop_requires_hold"),
-        ("blueprint-scene-progression.path", "stop", "unit_stop_requires_hold"),
-        ("blueprint-task-evaluation-terminal-resource-release.path", "restart", "unit_safety_critical"),
         ("blueprint-control-plane-storage-gc.timer", "restart", "unit_safety_critical"),
         ("blueprint-control-plane-capacity.timer", "restart", "unit_safety_critical"),
-        ("blueprint-completed-replay-cache-gc.timer", "restart", "unit_safety_critical"),
-        ("blueprint-task-evaluation-preflight.timer", "restart", "unit_safety_critical"),
+        ("blueprint-control-plane-preflight.timer", "restart", "unit_safety_critical"),
         ("blueprint-gpu-spend-guard.timer\n", "start", "unit_name_invalid"),
     ],
 )
@@ -190,17 +175,6 @@ def test_request_ids_name_exactly_the_known_kinds() -> None:
             validate_request_id(bad)
 
 
-def test_lane_scratch_requests_are_bounded_and_require_operate_scope() -> None:
-    digest = "sha256:" + "a" * 64
-    assert required_scope("lane-scratch") == "operate"
-    assert validate_request({"kind": "lane-scratch", "action": "ls", "root": "work", "lane": "g1",
-                             "limit": 20, "offset": 0}) == {
-        "kind": "lane-scratch", "action": "ls", "root": "work", "lane": "g1", "limit": 20, "offset": 0}
-    assert validate_request({"kind": "lane-scratch", "action": "renew", "root": "inputs", "lane": "g1",
-                             "name": "run-1", "owner": "agent-1", "expected_digest": digest,
-                             "ttl_seconds": 3600})["ttl_seconds"] == 3600
-    assert validate_request({"kind": "lane-scratch", "action": "release", "root": "work", "lane": "g1",
-                             "name": "run-1", "owner": "agent-1", "expected_digest": digest})["action"] == "release"
 
 
 @pytest.mark.parametrize("change", [
@@ -258,74 +232,14 @@ def test_release_hold_refuses_unsafe_units(unit: str, code: str) -> None:
     assert caught.value.code == code
 
 
-def test_restore_requires_an_exact_scene_and_bucket() -> None:
-    assert validate_request({"kind": "restore-scene-workspace", "scene_id": "scene-1",
-                             "bucket": "blueprint-8c1ca.appspot.com"}) == {
-        "kind": "restore-scene-workspace", "scene_id": "scene-1", "bucket": "blueprint-8c1ca.appspot.com"}
-    assert required_scope("restore-scene-workspace") == "operate"
-    for body in ({"kind": "restore-scene-workspace", "scene_id": "scene-1"},
-                 {"kind": "restore-scene-workspace", "scene_id": "../bad", "bucket": "valid.example"},
-                 {"kind": "restore-scene-workspace", "scene_id": "scene-1", "bucket": "a/unsafe"}):
-        with pytest.raises(RequestRefused):
-            validate_request(body)
 
 
-def test_provider_output_resume_names_one_canary_attempt() -> None:
-    """One canary dispatch directory and one attempt number select exactly one attempt tree."""
-    assert validate_request({"kind": "provider-output-resume", "run": "activation-1", "attempt": 1}) == {
-        "kind": "provider-output-resume", "run": "activation-1", "attempt": 1, "ingest": False}
-    assert validate_request({"kind": "provider-output-resume", "run": "scene-839873.r4_a", "attempt": 12,
-                             "ingest": True})["ingest"] is True
-    assert required_scope("provider-output-resume") == "operate"
-    for body, code in (
-            ({"kind": "provider-output-resume", "run": "../activation-1", "attempt": 1}, "provider_output_resume_run_invalid"),
-            ({"kind": "provider-output-resume", "run": "..", "attempt": 1}, "provider_output_resume_run_invalid"),
-            ({"kind": "provider-output-resume", "run": "a/b", "attempt": 1}, "provider_output_resume_run_invalid"),
-            ({"kind": "provider-output-resume", "run": "activation-1", "attempt": 0}, "provider_output_resume_attempt_invalid"),
-            ({"kind": "provider-output-resume", "run": "activation-1", "attempt": 1000},
-             "provider_output_resume_attempt_invalid"),
-            ({"kind": "provider-output-resume", "run": "activation-1", "attempt": True},
-             "provider_output_resume_attempt_invalid"),
-            ({"kind": "provider-output-resume", "run": "activation-1", "attempt": "1"},
-             "provider_output_resume_attempt_invalid"),
-            ({"kind": "provider-output-resume", "run": "activation-1", "attempt": 1, "ingest": "yes"},
-             "provider_output_resume_ingest_invalid"),
-            ({"kind": "provider-output-resume", "run": "activation-1", "attempt": 1, "path": "/etc"},
-             "request_key_unknown:path")):
-        with pytest.raises(RequestRefused) as caught:
-            validate_request(body)
-        assert caught.value.code == code
 
 
 PARKED_CAPTURE = ("blueprint-8c1ca.appspot.com/scenes/site-capture-36ad8b1d/captures/"
                   "walkthrough-capture-36ad8b1d")
 
 
-def test_parked_delivery_retirement_takes_one_capture_path_and_the_owner_approval() -> None:
-    """The capture path reaches a unit's writable paths, so only the index's own shape is admitted."""
-    body = {"kind": "retire-parked-delivery", "capture": PARKED_CAPTURE, "approval_evidence": "owner: retire the 7"}
-    assert validate_request(body) == {**body, "apply": False}
-    assert validate_request({**body, "apply": True}) == {**body, "apply": True}
-    assert required_scope("retire-parked-delivery") == "operate"
-    for change, code in (
-            ({"capture": "/var/lib/blueprint/pubsub-handoffs/" + PARKED_CAPTURE}, "parked_delivery_capture_invalid"),
-            ({"capture": PARKED_CAPTURE + "/raw"}, "parked_delivery_capture_invalid"),
-            ({"capture": PARKED_CAPTURE.replace("walkthrough-", "../")}, "parked_delivery_capture_invalid"),
-            ({"capture": "bucket/scenes/site-a/captures/../../x/captures/walkthrough-a"},
-             "parked_delivery_capture_invalid"),
-            ({"capture": PARKED_CAPTURE + " /etc"}, "parked_delivery_capture_invalid"),
-            ({"capture": "bucket/scenes/scene-a/captures/walkthrough-a"}, "parked_delivery_capture_invalid"),
-            ({"capture": None}, "parked_delivery_capture_invalid"),
-            ({"approval_evidence": ""}, "parked_delivery_approval_evidence_invalid"),
-            ({"approval_evidence": " padded"}, "parked_delivery_approval_evidence_invalid"),
-            ({"approval_evidence": "two\nlines"}, "parked_delivery_approval_evidence_invalid"),
-            ({"approval_evidence": "x" * 501}, "parked_delivery_approval_evidence_invalid"),
-            ({"apply": "yes"}, "parked_delivery_apply_invalid"),
-            ({"apply": 1}, "parked_delivery_apply_invalid"),
-            ({"path": "/var/lib/blueprint"}, "request_key_unknown:path")):
-        with pytest.raises(RequestRefused) as caught:
-            validate_request({**body, **change})
-        assert caught.value.code == code
 
 
 def test_door_upgrade_needs_a_commit() -> None:
@@ -394,51 +308,16 @@ BUCKET_OK = ["blueprint-8c1ca.appspot.com", "abc", "a" * 222]
 BUCKET_BAD = ["", "ab", "Upper-bucket", "-bucket", "bucket-", "a..b", "a" * 223, "bucket/x", 3]
 
 
-@pytest.mark.parametrize("scene_id", SCENE_OK)
-def test_retire_scene_workspace_accepts_scene_ids_the_listener_can_create(scene_id: str) -> None:
-    assert validate_request({"kind": "retire-scene-workspace", "scene_id": scene_id}) == {
-        "kind": "retire-scene-workspace", "scene_id": scene_id, "apply": False}
 
 
-@pytest.mark.parametrize("scene_id", SCENE_BAD)
-def test_retire_scene_workspace_refuses_unsafe_scene_ids(scene_id: object) -> None:
-    with pytest.raises(RequestRefused) as caught:
-        validate_request({"kind": "retire-scene-workspace", "scene_id": scene_id})
-    assert caught.value.code == "scene_id_invalid"
 
 
-@pytest.mark.parametrize("bucket", BUCKET_OK)
-def test_retire_scene_workspace_takes_an_optional_bucket(bucket: str) -> None:
-    assert validate_request({"kind": "retire-scene-workspace", "scene_id": "s", "bucket": bucket, "apply": True}) == {
-        "kind": "retire-scene-workspace", "scene_id": "s", "bucket": bucket, "apply": True}
 
 
-@pytest.mark.parametrize("bucket", BUCKET_BAD)
-def test_retire_scene_workspace_refuses_invalid_buckets(bucket: object) -> None:
-    with pytest.raises(RequestRefused) as caught:
-        validate_request({"kind": "retire-scene-workspace", "scene_id": "s", "bucket": bucket})
-    assert caught.value.code == "bucket_invalid"
 
 
-@pytest.mark.parametrize(("body", "code"), [
-    ({"kind": "retire-scene-workspace", "scene_id": "s", "apply": "yes"}, "apply_invalid"),
-    ({"kind": "retire-scene-workspace", "scene_id": "s", "apply": 1}, "apply_invalid"),
-    ({"kind": "retire-scene-workspace", "scene_id": "s", "commit": SHA}, "request_key_unknown:commit"),
-    ({"kind": "retire-scene-workspace", "scene_id": "s", "ack": "retire-scene-workspace"}, "request_key_unknown:ack"),
-])
-def test_retire_scene_workspace_refuses_everything_else(body: dict, code: str) -> None:
-    with pytest.raises(RequestRefused) as caught:
-        validate_request(body)
-    assert caught.value.code == code
 
 
-def test_retire_scene_workspace_is_an_operate_request_with_its_own_id(config: DoorConfig) -> None:
-    assert required_scope("retire-scene-workspace") == "operate"
-    request_id = enqueue(config, validate_request({"kind": "retire-scene-workspace", "scene_id": "s"}),
-                         requested_by="cloud")
-    assert re.fullmatch(r"\d{8}T\d{6}Z-retire-scene-workspace-[0-9a-f]{8}", request_id)
-    assert request_state(config, request_id)["request"]["scene_id"] == "s"
-    assert list_requests(config)[0]["kind"] == "retire-scene-workspace"
 
 
 def test_operation_key_replays_and_conflicts_without_duplicate_spool(config):
@@ -576,11 +455,6 @@ def _selected_request() -> dict:
     }
 
 
-def test_selected_handoff_is_exact_bounded_operation_under_existing_operate_scope() -> None:
-    body = _selected_request()
-    assert validate_request(body) == body
-    assert validate_request({**body, "mode": "dispatch"})["mode"] == "dispatch"
-    assert required_scope("selected-handoff") == "operate"
 
 
 @pytest.mark.parametrize(
@@ -611,51 +485,10 @@ def test_selected_handoff_resume_requires_exact_prior_selected_request(prior):
         validate_request({**_selected_request(), "mode": "dispatch", "resume_request_id": prior})
 
 
-def test_selected_handoff_resume_is_dispatch_only():
-    body = {**_selected_request(), "resume_request_id": "20261009T154718Z-selected-handoff-9ef60661"}
-    with pytest.raises(RequestRefused):
-        validate_request(body)
-    assert validate_request({**body, "mode": "dispatch"}) == {**body, "mode": "dispatch"}
 
 
-@pytest.mark.parametrize("mode", ["atlas-status", "atlas-retry", "preparation-resume", "preparation-reissue"])
-def test_selected_atlas_modes_are_bounded_and_never_native_resume(mode):
-    body = {**_selected_request(), "mode": mode}
-    if mode in {"atlas-retry", "preparation-resume", "preparation-reissue"}:
-        body["atlas_status_digest"] = "sha256:" + "c" * 64
-    assert validate_request(body) == body
-    for extra in ({"resume_request_id": "20261009T154718Z-selected-handoff-9ef60661"},
-                  {"job": "/tmp/other.json"}, {"maximum_cost_usd": 100}, {"native_lease": {}},
-                  {"provider": "openai"}, {"command": "retry"}):
-        with pytest.raises(RequestRefused):
-            validate_request({**body, **extra})
-    if mode in {"atlas-retry", "preparation-resume", "preparation-reissue"}:
-        for digest in (None, "", "sha256:" + "x" * 64, True):
-            with pytest.raises(RequestRefused):
-                validate_request({**body, "atlas_status_digest": digest})
-        body.pop("atlas_status_digest")
-        with pytest.raises(RequestRefused):
-            validate_request(body)
-    else:
-        with pytest.raises(RequestRefused):
-            validate_request({**body, "atlas_status_digest": "sha256:" + "c" * 64})
 
 
-def test_selected_handoff_selector_discovery_is_readonly_identity_only():
-    fields = {"kind", "bucket", "scene_id", "capture_id", "marker_generation"}
-    body = {key: value for key, value in _selected_request().items() if key in fields}
-    body["mode"] = "discover-selector"
-    assert validate_request(body) == body
-    for change in ({"marker_generation": "0"}, {"bucket": "../other"},
-                   {"scene_id": "site-other"}, {"handoff_generation": "1"},
-                   {"path": "/arbitrary"}, {"maximum_cost_usd": 100},
-                   {"atlas_status_digest": "sha256:" + "c" * 64},
-                   {"resume_request_id": "20261009T154718Z-selected-handoff-9ef60661"}):
-        with pytest.raises(RequestRefused):
-            validate_request({**body, **change})
-    for mode in ("inspect", "dispatch", "atlas-status", "atlas-retry"):
-        with pytest.raises(RequestRefused):
-            validate_request({**body, "mode": mode})
 
 
 def test_the_scene_window_extension_kind_is_gone() -> None:

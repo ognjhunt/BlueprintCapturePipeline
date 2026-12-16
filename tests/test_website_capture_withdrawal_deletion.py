@@ -22,6 +22,7 @@ import pytest
 
 from blueprint_pipeline import website_capture_withdrawal as withdrawal
 from blueprint_pipeline import website_capture_withdrawal_deletion as deletion
+from blueprint_pipeline import website_capture_withdrawal_retired_lanes as retired_lanes
 from blueprint_pipeline import website_capture_withdrawal_drill as drill
 from blueprint_pipeline.decision_evidence_contracts import (
     canonical_digest,
@@ -204,16 +205,11 @@ def world(tmp_path):
     resolution = {"run_roots": (launches, canaries, prepared), "intent_root": control / "task-evaluation-scene-intents",
                   "binding_root": control / "website-source-bindings",
                   "object_store": deletion.B2ObjectVersions(store, BUCKET), "uncovered_roots": (uncovered,),
-                  "scan_offloaded_archives": True, "screening_queue_root": control / "beta-policy-screening",
-                  "screening_work_root": tmp_path / "work/beta-policy-screening-work",
-                  # Named but absent until a test writes the site's G1 registration, a team scene half, the
-                  # team registry or one of the two team queues.
-                  "native_g1_registration_root": control / "native-g1-site-registrations",
-                  "team_scene_halves_root": inputs / "team-scene-halves",
+                  "scan_offloaded_archives": True,
+                  # The roots lanes since deleted wrote to, named but absent until a test writes into them.
+                  "retired_lane_roots": [(holder, tmp_path / "retired" / holder, depth)
+                                         for holder, _, depth in retired_lanes.RETIRED_LANE_ROOTS],
                   "team_registry": tmp_path / "etc/team-evaluation-registry.json",
-                  "team_scene_packet_queue_root": control / "team-scene-packets",
-                  "rigid_probe_queue_root": control / "rigid-robot-free-probes",
-                  "rigid_probe_work_root": tmp_path / "work/rigid-robot-free-probe-work",
                   "unclaimed_handoff_root": tmp_path / "handoffs/.website_preparation_unclaimed"}
     return {"capture": capture, "site": capture.parents[1], "store": store, "resolution": resolution,
             "construction": construction, "canary": canary, "other": other, "launches": launches,
@@ -432,7 +428,7 @@ def test_simulation_packages_of_the_job_are_found_by_name_and_deleted_with_the_l
     # version of the walkthrough's and a supplement's is deleted by name, the host copy goes with the scene,
     # and a pass holding the package lock makes deletion wait. Other jobs' packages stay.
     import fcntl
-    from blueprint_pipeline import website_company_simulation as company_simulation
+    from blueprint_pipeline import website_company_simulation_store as company_simulation
     child = "supplement-" + "b" * 40
     mine = [_uri("website-company-simulation", "3", "walkthrough-req1.zip"),
             _uri("website-company-simulation", "4", f"req1-{child}.zip")]
@@ -501,99 +497,14 @@ def test_scene_previews_cannot_be_ruled_out_without_the_object_store(world):
             "reason": "website_withdrawal_deletion_object_store_unconfigured"} in plan["unresolved"]
 
 
-def test_deletion_waits_for_a_scene_preview_pass_and_removes_its_local_copy(world):
-    import fcntl
-    from blueprint_pipeline import website_scene_preview as scene_preview
-    directory = world["capture"].joinpath(*scene_preview.DIRECTORY)
-    _write(directory / scene_preview.PREVIEW_FILE, b"ply synthetic preview")
-    _write(directory / scene_preview.MANIFEST_FILE, {"schema_version": scene_preview.MANIFEST_SCHEMA})
-    (directory / scene_preview.LOCK_FILE).touch()
-    plan = _plan(world)
-    with (directory / scene_preview.LOCK_FILE).open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        with pytest.raises(deletion.WithdrawalDeletionError, match="scene_preview_busy"):
-            _apply(world, plan)
-    assert world["store"].deleted == [] and (directory / scene_preview.PREVIEW_FILE).exists()
-    _apply(world, plan)
-    assert not (directory / scene_preview.PREVIEW_FILE).exists()
-    assert not (directory / scene_preview.MANIFEST_FILE).exists()
 
 
-@pytest.mark.parametrize("capture_id", ["walkthrough-req1", "supplement-" + "a" * 40])
-def test_deletion_waits_for_a_running_preview_step_and_then_holds_it_off(world, capture_id):
-    import fcntl
-    from blueprint_pipeline import website_atlas_preview as preview
-    job_dir = world["capture"].parent / capture_id / "pipeline/atlas"
-    job_dir.mkdir(parents=True)
-    (job_dir / preview.LOCK_FILE).touch()
-    (job_dir / preview.JOB_FILE).write_text("{}")
-    plan = _plan(world)
-    with (job_dir / preview.LOCK_FILE).open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        with pytest.raises(deletion.WithdrawalDeletionError, match="atlas_preview_busy"):
-            _apply(world, plan)
-    assert world["store"].deleted == []
-    _apply(world, plan)
-    # The local cleanup removes the job and its lock with the site's other files.
-    assert not (job_dir / preview.JOB_FILE).exists() and not (job_dir / preview.LOCK_FILE).exists()
 
 
-def test_deletion_waits_for_a_review_video_retention_pass_and_then_deletes_its_videos(world):
-    import fcntl
-    from blueprint_pipeline.screening_retained_ledger import REVIEW_VIDEOS_DIRNAME, REVIEW_VIDEOS_LOCK_NAME
-    base = world["capture"] / "pipeline" / REVIEW_VIDEOS_DIRNAME
-    (base / "screen-0123/videos").mkdir(parents=True)
-    (base / REVIEW_VIDEOS_LOCK_NAME).touch()
-    (base / "screen-0123/videos/00-run-external.mp4").write_bytes(b"synthetic render")
-    plan = _plan(world)
-    with (base / REVIEW_VIDEOS_LOCK_NAME).open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        with pytest.raises(deletion.WithdrawalDeletionError, match="review_videos_busy"):
-            _apply(world, plan)
-    assert world["store"].deleted == []
-    _apply(world, plan)
-    assert not (base / "screen-0123/videos/00-run-external.mp4").exists() and not (base / REVIEW_VIDEOS_LOCK_NAME).exists()
 
 
-def test_deletion_holds_every_revision_lock_and_releases_earlier_locks_on_busy_refusal(world, monkeypatch):
-    import fcntl
-    from blueprint_pipeline.website_atlas_preview_store import JOB_FILE, LOCK_FILE
-    job_dirs = [world["capture"] / "pipeline/atlas", *[
-        world["capture"].parent / ("supplement-" + char * 40) / "pipeline/atlas" for char in ("a", "b")]]
-    for directory in job_dirs:
-        directory.mkdir(parents=True)
-        (directory / LOCK_FILE).touch()
-        (directory / JOB_FILE).write_text("{}")
-    plan = _plan(world)
-    with (job_dirs[-1] / LOCK_FILE).open("r") as busy:
-        fcntl.flock(busy, fcntl.LOCK_EX)
-        with pytest.raises(deletion.WithdrawalDeletionError, match="atlas_preview_busy"):
-            _apply(world, plan)
-    assert world["store"].deleted == []
-    for directory in job_dirs:
-        with (directory / LOCK_FILE).open("r") as released:
-            fcntl.flock(released, fcntl.LOCK_EX | fcntl.LOCK_NB)
-
-    object_store = world["resolution"]["object_store"]
-    delete = object_store.delete
-    def while_locked(key, version):
-        for directory in job_dirs:
-            with (directory / LOCK_FILE).open("r") as held:
-                with pytest.raises(BlockingIOError):
-                    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        delete(key, version)
-    monkeypatch.setattr(object_store, "delete", while_locked)
-    _apply(world, plan)
-    assert all(not (directory / JOB_FILE).exists() for directory in job_dirs)
 
 
-def test_missing_revision_preview_lock_refuses_before_any_deletion(world):
-    from blueprint_pipeline.website_atlas_preview_store import JOB_FILE
-    job = world["capture"].parent / ("supplement-" + "a" * 40) / "pipeline/atlas" / JOB_FILE
-    _write(job, {})
-    with pytest.raises(deletion.WithdrawalDeletionError, match="atlas_preview_lock_missing"):
-        _apply(world, _plan(world))
-    assert world["store"].deleted == [] and job.is_file()
 
 
 def test_previews_cannot_be_ruled_out_without_the_object_store(world):
@@ -738,14 +649,7 @@ def test_cli_delete_is_a_dry_run_unless_applied_with_authorization(world, tmp_pa
     argv = ["website_capture_withdrawal_deletion", "--capture-root", str(world["capture"]), *roots,
             "--intent-root", str(world["resolution"]["intent_root"]),
             "--binding-root", str(world["resolution"]["binding_root"]),
-            "--screening-queue-root", str(world["resolution"]["screening_queue_root"]),
-            "--screening-work-root", str(world["resolution"]["screening_work_root"]),
-            "--native-g1-registration-root", str(world["resolution"]["native_g1_registration_root"]),
-            "--team-scene-halves-root", str(world["resolution"]["team_scene_halves_root"]),
             "--team-registry", str(world["resolution"]["team_registry"]),
-            "--team-scene-packet-queue-root", str(world["resolution"]["team_scene_packet_queue_root"]),
-            "--rigid-probe-queue-root", str(world["resolution"]["rigid_probe_queue_root"]),
-            "--rigid-probe-work-root", str(world["resolution"]["rigid_probe_work_root"]),
             "--unclaimed-handoff-root", str(world["resolution"]["unclaimed_handoff_root"])]
     before = _snapshot(tmp_path)
     monkeypatch.setattr(sys, "argv", argv)
@@ -763,54 +667,21 @@ def test_cli_delete_is_a_dry_run_unless_applied_with_authorization(world, tmp_pa
     assert _snapshot(tmp_path) == before
 
 
-def test_a_withdrawal_still_deletes_a_scene_run_the_clean_up_keeps_for_an_open_job(world, tmp_path, monkeypatch):
-    """Stage 8 keeps an open website job's scene run on the host (``open_job_source_runs``). Privacy wins: the
-    withdrawal deletion never reads that reason, and the kept run goes at once with the site's other copies."""
-    import time
 
-    from blueprint_pipeline import completed_replay_cache_retention as retention
-    from blueprint_pipeline.control_plane_storage_gc_reasons import (
-        PROTECTED_OPEN_JOB_SOURCE,
-        evidence_protection_reason,
-    )
 
-    run = world["construction"]
-    intent = _sealed({"intent_id": world["intent_id"],
-                      "request": {"execution": {"expires_at_epoch": time.time() + 86_400}}}, "intent_digest")
-    intent_root = tmp_path / "gc-scene-intents"
-    _write(intent_root / world["intent_id"] / "intent.json", intent)
-    packets = tmp_path / "gc-team-scene-packets"
-    _write(packets / "processed" / "request.json", {"intent_id": world["intent_id"],
-                                                    "intent_digest": intent["intent_digest"],
-                                                    "source_launch_root": str(run)})
-    monkeypatch.setattr(retention, "process_reference", lambda _root, **_kwargs: None)
-    from types import SimpleNamespace
+class _Restore:
+    """The names the deleted restore step gave its leftovers; the deletion still removes them by name."""
 
-    from blueprint_pipeline import open_job_source_runs as open_jobs
-
-    # The work disk has room, so the open job's run is kept (under the floor it may be moved, oldest first).
-    monkeypatch.setattr(open_jobs, "measure_disk", lambda _path: SimpleNamespace(total=100 * 1024**3,
-                                                                                 free=90 * 1024**3, used=0))
-    # The job is open (its window runs): the clean-up keeps the run.
-    assert evidence_protection_reason(
-        run, settlement_roots=(), pins_root=tmp_path / "pins", queue_roots=[], now=time.time,
-        team_scene_packet_queue_root=packets,
-        scene_intent_root=intent_root) == PROTECTED_OPEN_JOB_SOURCE
-    gcs = FakeGcs()
-    plan = _plan(world, cloud_storage=gcs)
-    assert run.name in {row["name"] for row in plan["runs"]}
-    _apply(world, plan, cloud_storage=gcs)
-    assert not run.exists()
+    STATE_SUFFIX = ".restore.v1.json"
 
 
 def test_a_withdrawal_also_deletes_a_scene_runs_restore_record(world, tmp_path):
     """Review 8c (7): ``<run>.restore.v1.json`` (attempt counts and times) goes with the site's run."""
-    from blueprint_pipeline import scene_run_restore as restore
+    restore = _Restore
 
     run = world["construction"]
-    restore._write_state(run, {"attempts": 1, "status": "refused", "error_type": "ValueError"})
     record = run.parent / (run.name + restore.STATE_SUFFIX)
-    assert json.loads(record.read_text())["schema_version"] == restore.STATE_SCHEMA
+    record.write_text(json.dumps({"attempts": 1, "status": "refused", "error_type": "ValueError"}))
     gcs = FakeGcs()
     plan = _plan(world, cloud_storage=gcs)
     _apply(world, plan, cloud_storage=gcs)
@@ -820,7 +691,7 @@ def test_a_withdrawal_also_deletes_a_scene_runs_restore_record(world, tmp_path):
 @pytest.mark.parametrize("content", ['{"attempts": 1, "status": "ref', "", "\x00\xff not json"])
 def test_a_torn_or_unreadable_restore_record_and_the_restore_lock_never_stop_a_withdrawal(world, content):
     """Review 8d (2), privacy: the run's own restore leftovers (record, lock, temporary) go with it, unread."""
-    from blueprint_pipeline import scene_run_restore as restore
+    restore = _Restore
 
     run = world["construction"]
     record = run.parent / (run.name + restore.STATE_SUFFIX)
@@ -836,22 +707,6 @@ def test_a_torn_or_unreadable_restore_record_and_the_restore_lock_never_stop_a_w
     assert not any(path.exists() for path in (run, record, lock, temporary))
 
 
-def test_the_restore_record_is_written_whole_or_not_at_all(tmp_path, monkeypatch):
-    """A crash mid-write leaves the previous record, never a torn one, and no temporary beside it."""
-    from blueprint_pipeline import scene_run_restore as restore
-
-    run = tmp_path / "launch-1"
-    restore._write_state(run, {"attempts": 1, "status": "refused"})
-    record = run.parent / (run.name + restore.STATE_SUFFIX)
-    before = record.read_bytes()
-
-    def crash(*_args, **_kwargs):
-        raise OSError("disk went away mid-write")
-
-    monkeypatch.setattr(restore.os, "fsync", crash)
-    restore._write_state(run, {"attempts": 2, "status": "refused"})
-    assert record.read_bytes() == before and json.loads(before)["attempts"] == 1
-    assert sorted(path.name for path in tmp_path.iterdir()) == [record.name]
 
 
 @pytest.mark.parametrize("name", ["{run}.restore.v1.json", ".{run}.restore.lock", ".{run}.restore-state.tmp"])
@@ -890,10 +745,9 @@ def test_any_other_symlinked_leftover_still_refuses_the_withdrawal(world, tmp_pa
 def test_a_withdrawal_lists_and_deletes_a_killed_restores_staging_with_the_run(world):
     """PR review, privacy: a restore killed mid-way leaves ``.<run>.restoring`` (its partial download and
     extraction inside); the withdrawal's plan lists it as the run's leftover and the apply removes it."""
-    from blueprint_pipeline import scene_run_restore as restore
 
     run = world["construction"]
-    staging = restore.staging_path(run)
+    staging = run.parent / f".{run.name}.restoring"
     partial = staging / run.name / ".restore-x1y2z3" / "evidence.tar"
     partial.parent.mkdir(parents=True)
     partial.write_bytes(b"part of the site's archive")
@@ -908,67 +762,6 @@ def test_a_withdrawal_lists_and_deletes_a_killed_restores_staging_with_the_run(w
     assert not run.exists() and not staging.exists()
 
 
-def test_a_withdrawal_during_a_slimming_upload_leaves_no_slim_archive_once_deletion_completes(world, monkeypatch):
-    # Codex P1 on #3651: a withdrawal that lands while slimming uploads a capture's Atlas files must not list the
-    # site's archives before that one is visible and then report deletion complete. Slimming holds the Atlas
-    # preview lock this deletion holds, across its withdrawal check and the upload; the deletion that meets it
-    # refuses (atlas_preview_busy), and the one after it finds the archive by name and deletes it.
-    import hashlib
-    from blueprint_pipeline import website_scene_workspace_retention as retention
-    from blueprint_pipeline import website_scene_workspace_slimming as slimming
-    from blueprint_pipeline.task_evaluation_configured_scene_object_keys import LARGE_ARTIFACT_KEY_PREFIX
-
-    capture, store, site = world["capture"], world["store"], world["site"]
-    _write(capture / "pipeline/atlas/preview.lock", b"")
-    _write(capture / "pipeline/atlas/pose/frame.png", b"f" * (1 << 20))
-    _write(capture / ".pipeline_job_ledger.json.lock", b"")
-    tombstone = site / "website_withdrawal" / "tombstone.json"
-    acknowledged = tombstone.read_bytes()
-    tombstone.unlink()  # the site has not withdrawn yet when slimming starts
-
-    def finished_job(*, scene, **_kwargs):  # the job's retention checks pass (covered by the slimming tests)
-        walk = retention._walk(scene)
-        return retention._Evaluation([], walk.files, [], ["walkthrough-req1"], 0.0, walk.allocated_bytes)
-
-    monkeypatch.setattr(retention, "_evaluate", finished_job)
-    context = retention.RetentionContext(storage_root=site.parents[2], pins_root=site.parents[3] / "pins",
-                                         queue_roots=(), intent_root=None, binding_root=None)
-    plan = slimming.plan_scene_workspace_slim(context=context, bucket="source-bucket", scene_id="site-req1",
-                                              now=time.time(), process_checker=lambda _path: False)
-    assert [row["relative_path"] for row in plan["captures"][0]["members"]] == ["pipeline/atlas/pose/frame.png"]
-    met: list[str] = []
-    uploaded: list[str] = []
-
-    def upload_while_the_site_withdraws(*, write_stream, digest, size_bytes, filename, artifact_kind):
-        data = io.BytesIO()
-        write_stream(data)
-        # Mid-upload: the site withdraws and its deletion runs. It must not get past the fence.
-        _write(tombstone, acknowledged)
-        with pytest.raises(deletion.WithdrawalDeletionError) as refused:
-            _apply(world, _plan(world))
-        met.append(str(refused.value))
-        uri = (f"s3://{BUCKET}/{LARGE_ARTIFACT_KEY_PREFIX}/{artifact_kind}/sha256/"
-               f"{hashlib.sha256(data.getvalue()).hexdigest()}/{filename}")
-        store.put(uri, data.getvalue())  # the upload completes and is visible
-        uploaded.append(uri)
-        return {"uri": uri, "digest": digest, "size_bytes": size_bytes,
-                "full_byte_service_account_readback_passed": True}
-
-    result = slimming.apply_scene_workspace_slim(plan, context=context, ack=slimming.SLIM_ACK, now=time.time(),
-                                                 stream_publisher=upload_while_the_site_withdraws,
-                                                 process_checker=lambda _path: False)
-
-    assert met == ["website_withdrawal_deletion_atlas_preview_busy"] and store.present(uploaded[0])
-    # The withdrawal seen under the listener's locks: nothing local is removed, and the archive is reported.
-    (outcome,) = result["captures"]
-    assert outcome["status"] == "skipped" and outcome["published_archive"]["uri"] == uploaded[0]
-    assert (capture / "pipeline/atlas/pose/frame.png").is_file()
-    # Once slimming is done the deletion runs: its listing finds the archive by name, and nothing survives it.
-    plan = _plan(world)
-    assert uploaded[0] in {row["uri"] for row in plan["objects"]}
-    receipt = _apply(world, plan)
-    assert not store.present(uploaded[0])
-    assert uploaded[0] in {row["uri"] for row in receipt["deleted"]["objects"]}
 
 
 # --- The host's shape on 2026-11-27: offloaded runs that name no site and were offloaded before the site came ---
@@ -1327,3 +1120,78 @@ def test_after_the_apply_the_journal_keeps_the_sites_earliest_record_and_only_it
     else:
         assert again["offloaded_runs_older_than_site"]["site_earliest_record"]["epoch"] is None
         assert _cleared(again) == [] and set(world["older"]) <= set(_undetermined(again))
+
+
+def _retired_root(world, holder):
+    return next(root for name, root, _depth in world["resolution"]["retired_lane_roots"] if name == holder)
+
+
+def test_every_record_a_deleted_lane_kept_for_the_site_goes_and_money_and_other_sites_stay(world):
+    """Privacy: lanes the Pipeline no longer has (screening, native G1, team scene, robot-free probe) left records
+    under their own roots. The withdrawal finds them by what they name, deletes every file of the site's entries
+    on every root, keeps the spend records beside them and never touches another site's entry."""
+    mine, others, money = [], [], []
+    depths = {holder: depth for holder, _root, depth in world["resolution"]["retired_lane_roots"]}
+    for holder, depth in depths.items():
+        base = _retired_root(world, holder) / ("pending" if depth == 2 else ".")
+        site_entry, other_entry = base / "entry-site", base / "entry-other"
+        _write(site_entry / "record.json", {"scene_id": "site-req1"})
+        _write(site_entry / "frames/0001.png", b"\x89PNG frame of the site")
+        _write(site_entry / "notes.jsonl", b'{"capture_id": "walkthrough-req1"}\n')
+        _write(other_entry / "record.json", {"scene_id": "site-req2"})
+        mine += [site_entry / "record.json", site_entry / "frames/0001.png", site_entry / "notes.jsonl"]
+        others.append(other_entry / "record.json")
+        _write(site_entry / "spend_reservation.json", {"reserved_usd": 3})
+        money.append(site_entry / "spend_reservation.json")
+    plan = _plan(world)
+    assert plan["unresolved"] == []
+    section = plan["retired_lanes"]
+    assert {row["holder"] for row in section["entries"]} == set(depths)
+    assert sorted(section["kept_money_records"]) == sorted(str(path) for path in money)
+    receipt = _apply(world, plan)
+    assert not any(path.exists() for path in mine)
+    assert all(path.exists() for path in (*others, *money))
+    assert {row["holder"] for row in receipt["remaining"]} >= {"retired_lane_money_records"}
+
+
+def test_a_team_registry_row_of_the_site_is_found_under_its_capture_key_and_deleted(world, tmp_path):
+    derived = tmp_path / "derived-profiles"
+    registry = world["resolution"]["team_registry"]
+    _write(registry, {"derived_profiles": {"root": str(derived)}})
+    key = retired_lanes.capture_key(world["capture"].resolve())
+    _write(derived / key / "profile.json", {"note": "a robot team's derived profile"})
+    _write(derived / "another-capture-key" / "profile.json", {"note": "another site"})
+    plan = _plan(world, retired_lane_roots=None)
+    assert [row["holder"] for row in plan["retired_lanes"]["entries"]] == ["team_registry_derived_profiles"]
+    _apply(world, plan, retired_lane_roots=None)
+    assert not (derived / key).exists() and (derived / "another-capture-key" / "profile.json").exists()
+
+
+def test_an_entry_that_names_the_site_and_another_site_stops_the_apply_and_deletes_nothing(world):
+    entry = _retired_root(world, "native_g1_site_registrations") / "shared"
+    _write(entry / "record.json", {"scene_id": "site-req1", "history": [{"scene_id": "site-req2"}]})
+    plan = _plan(world)
+    assert {row["reason"] for row in plan["unresolved"]} >= {"website_withdrawal_deletion_run_names_another_site"}
+    assert (entry / "record.json").exists()
+
+
+def test_the_artifact_versions_a_deleted_lane_record_names_are_deleted_with_the_site(world):
+    uri = _uri("beta-policy-screening-review", "5", "review.mp4")
+    world["store"].put(uri, b"a screening review video of the site", versions=2, marker=True)
+    entry = _retired_root(world, "beta_policy_screening_queue") / "pending" / "entry-site"
+    _write(entry / "record.json", {"scene_id": "site-req1", "review_video": uri})
+    plan = _plan(world)
+    assert uri in plan["retired_lanes"]["object_uris"] and uri in {row["uri"] for row in plan["objects"]}
+    _apply(world, plan)
+    assert not world["store"].present(uri) and not entry.exists()
+
+
+def test_a_link_in_a_deleted_lanes_root_is_unresolved_and_nothing_is_followed(world, tmp_path):
+    root = _retired_root(world, "team_scene_halves")
+    outside = tmp_path / "outside-the-lane"
+    _write(outside / "record.json", {"scene_id": "site-req1"})
+    root.mkdir(parents=True)
+    (root / "linked").symlink_to(outside)
+    plan = _plan(world)
+    assert any(row["reason"] == "website_withdrawal_deletion_unsafe_entry" for row in plan["unresolved"])
+    assert (outside / "record.json").exists()

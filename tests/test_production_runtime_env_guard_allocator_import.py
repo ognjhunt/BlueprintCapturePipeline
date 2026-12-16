@@ -12,7 +12,6 @@ guard spend, so this belongs at startup rather than in the first operation that
 needs it.
 """
 
-import re
 from pathlib import Path
 
 from blueprint_pipeline.production_runtime_env_guard import (
@@ -35,24 +34,10 @@ BLOCKER_PREFIX = "control_plane_entrypoint_not_importable:"
 ALLOCATOR = "blueprint_pipeline.paid_resource_allocator"
 
 
-def test_covers_every_module_the_systemd_units_execute() -> None:
-    """A new unit must not be able to ship an unchecked entrypoint."""
-    referenced = set()
-    for unit in SYSTEMD_DIR.glob("*.service"):
-        referenced.update(
-            re.findall(r"-m (blueprint_pipeline\.[a-z0-9_]+(?:\.[a-z0-9_]+)*)", unit.read_text(encoding="utf-8"))
-        )
-    missing = referenced - set(CONTROL_PLANE_ENTRYPOINTS)
-    assert not missing, f"systemd units execute unchecked entrypoints: {sorted(missing)}"
 
 
-def test_covers_the_canonical_allocator() -> None:
-    """It is invoked as a subprocess, not an ExecStart, which is how it escaped."""
-    assert ALLOCATOR in CONTROL_PLANE_ENTRYPOINTS
 
 
-def test_covers_scene_consumer_startup_fence() -> None:
-    assert 'blueprint_pipeline.task_evaluation_scene_retirement_supervisor' in CONTROL_PLANE_ENTRYPOINTS
 
 
 def test_reports_ready_when_every_entrypoint_imports() -> None:
@@ -62,21 +47,6 @@ def test_reports_ready_when_every_entrypoint_imports() -> None:
     assert report["control_plane_entrypoints"]["failed"] == []
 
 
-def test_blocks_and_names_each_unimportable_entrypoint() -> None:
-    def selective(name: str):
-        if name == ALLOCATOR:
-            raise ModuleNotFoundError("No module named 'cv2'")
-        return object()
-
-    report = build_production_runtime_env_guard(READY_ENV, import_module=selective)
-    assert report["status"] == "blocked"
-    assert f"{BLOCKER_PREFIX}{ALLOCATOR}" in report["blockers"]
-
-    failed = report["control_plane_entrypoints"]["failed"]
-    assert [entry["module"] for entry in failed] == [ALLOCATOR]
-    # An operator needs the missing dependency name to fix this in one step.
-    assert "cv2" in str(failed[0]["error"])
-    assert "runtime" in report["control_plane_entrypoints"]["remediation"]
 
 
 def test_reports_every_failure_rather_than_stopping_at_the_first() -> None:

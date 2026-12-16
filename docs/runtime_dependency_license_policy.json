@@ -8,78 +8,6 @@
     "expires_on": "2027-07-09"
   },
   "components": {
-    "alembic==1.19.1": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-09-03",
-      "expires_on": "2027-09-03",
-      "source": "PyPI JSON License-Expression 'MIT' retrieved 2026-09-03"
-    },
-    "colorlog==6.12.0": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-09-03",
-      "expires_on": "2027-09-03",
-      "source": "PyPI JSON MIT license text and MIT classifier retrieved 2026-09-03"
-    },
-    "greenlet==3.5.5": {
-      "license_expression": "MIT AND PSF-2.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-09-03",
-      "expires_on": "2027-09-03",
-      "source": "PyPI JSON License-Expression 'MIT AND PSF-2.0' retrieved 2026-09-03"
-    },
-    "mako==1.4.1": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-09-03",
-      "expires_on": "2027-09-03",
-      "source": "PyPI JSON License-Expression 'MIT' retrieved 2026-09-03"
-    },
-    "optuna==4.9.0": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-09-03",
-      "expires_on": "2027-09-03",
-      "source": "PyPI JSON MIT license classifier retrieved 2026-09-03"
-    },
-    "sqlalchemy==2.0.52": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-09-03",
-      "expires_on": "2027-09-03",
-      "source": "PyPI JSON MIT license metadata retrieved 2026-09-03"
-    },
-    "usd-convert-gsplat==0.1.15": {
-      "license_expression": "Apache-2.0 AND CC-BY-4.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-09-03",
-      "expires_on": "2027-09-03",
-      "source": "PyPI JSON package license metadata retrieved 2026-09-03"
-    },
-    "absl-py==2.5.0": {
-      "license_expression": "Apache-2.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON License-Expression 'Apache-2.0' retrieved 2026-08-15"
-    },
-    "addict==2.4.0": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON license classifier 'OSI Approved :: MIT License' retrieved 2026-08-15"
-    },
     "annotated-doc==0.0.4": {
       "license_expression": "MIT",
       "approved": true,
@@ -96,22 +24,6 @@
       "expires_on": "2027-07-09",
       "source": "installed distribution license classifier"
     },
-    "annotated-types==0.8.0": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON License-Expression 'MIT' retrieved 2026-08-15; unchanged from reviewed 0.7.0"
-    },
-    "antlr4-python3-runtime==4.9.3": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'BSD' retrieved 2026-08-15; ANTLR 4 project BSD-3-Clause"
-    },
     "anyio==4.14.2": {
       "license_expression": "MIT",
       "approved": true,
@@ -119,22 +31,6 @@
       "reviewed_on": "2026-10-06",
       "expires_on": "2027-10-06",
       "source": "Human approval 2026-10-06 10:12 UTC after exact-version license review; docs/runtime_dependency_license_approval_20261006.md"
-    },
-    "asciitree==0.3.3": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'MIT' retrieved 2026-08-15"
-    },
-    "attrs==26.1.0": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-07-29",
-      "expires_on": "2027-07-29",
-      "source": "installed distribution metadata License-Expression"
     },
     "boto3==1.43.45": {
       "license_expression": "Apache-2.0",
@@ -159,22 +55,6 @@
       "reviewed_on": "2026-07-09",
       "expires_on": "2027-07-09",
       "source": "pinned BlueprintContracts distribution metadata"
-    },
-    "cbor2==6.1.3": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON License-Expression 'MIT' retrieved 2026-08-15"
-    },
-    "certifi==2026.7.22": {
-      "license_expression": "MPL-2.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'MPL-2.0' retrieved 2026-08-15; unchanged from reviewed 2026.6.17"
     },
     "cffi==2.1.0": {
       "license_expression": "MIT-0",
@@ -216,14 +96,6 @@
       "expires_on": "2027-08-14",
       "source": "installed distribution metadata License-Expression"
     },
-    "dataclasses-json==0.6.7": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'MIT' and MIT classifier retrieved 2026-08-15"
-    },
     "defusedxml==0.7.1": {
       "license_expression": "Python-2.0",
       "approved": true,
@@ -231,14 +103,6 @@
       "reviewed_on": "2026-07-10",
       "expires_on": "2027-07-10",
       "source": "installed distribution metadata License=PSFL and project license"
-    },
-    "deprecated==1.3.1": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'MIT' and MIT classifier retrieved 2026-08-15"
     },
     "distro==1.9.0": {
       "license_expression": "Apache-2.0",
@@ -248,14 +112,6 @@
       "expires_on": "2027-07-29",
       "source": "installed distribution license classifier"
     },
-    "einops==0.8.2": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'MIT' and MIT classifier retrieved 2026-08-15"
-    },
     "fastapi==0.139.0": {
       "license_expression": "MIT",
       "approved": true,
@@ -263,46 +119,6 @@
       "reviewed_on": "2026-07-09",
       "expires_on": "2027-07-09",
       "source": "installed distribution metadata License-Expression"
-    },
-    "fasteners==0.20": {
-      "license_expression": "Apache-2.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON License-Expression 'Apache-2.0' retrieved 2026-08-15"
-    },
-    "filelock==3.32.2": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON License-Expression 'MIT' retrieved 2026-08-15"
-    },
-    "fire==0.7.1": {
-      "license_expression": "Apache-2.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'Apache-2.0' retrieved 2026-08-15"
-    },
-    "flatbuffers==25.12.19": {
-      "license_expression": "Apache-2.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'Apache 2.0' and Apache classifier retrieved 2026-08-15"
-    },
-    "fsspec==2026.7.0": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "wheel dist-info METADATA License-Expression 'BSD-3-Clause' (fsspec-2026.7.0-py3-none-any.whl) retrieved 2026-08-15"
     },
     "google-api-core==2.31.0": {
       "license_expression": "Apache-2.0",
@@ -368,14 +184,6 @@
       "expires_on": "2027-07-09",
       "source": "installed distribution license file and classifier"
     },
-    "griffelib==2.1.0": {
-      "license_expression": "ISC",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-07-29",
-      "expires_on": "2027-07-29",
-      "source": "installed distribution metadata License-Expression"
-    },
     "grpc-google-iam-v1==0.14.4": {
       "license_expression": "Apache-2.0",
       "approved": true,
@@ -400,14 +208,6 @@
       "expires_on": "2027-08-01",
       "source": "installed distribution metadata License-Expression and license file"
     },
-    "grpcio==1.83.0": {
-      "license_expression": "Apache-2.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON License-Expression 'Apache-2.0' retrieved 2026-08-15; unchanged from reviewed 1.82.1"
-    },
     "h11==0.16.0": {
       "license_expression": "MIT",
       "approved": true,
@@ -415,14 +215,6 @@
       "reviewed_on": "2026-07-09",
       "expires_on": "2027-07-09",
       "source": "installed distribution license classifier"
-    },
-    "hatchling==1.31.0": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON License-Expression 'MIT' retrieved 2026-08-15"
     },
     "httpcore==1.0.9": {
       "license_expression": "BSD-3-Clause",
@@ -432,14 +224,6 @@
       "expires_on": "2027-07-29",
       "source": "installed distribution metadata License-Expression"
     },
-    "httpx-sse==0.4.3": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-07-29",
-      "expires_on": "2027-07-29",
-      "source": "installed distribution metadata License"
-    },
     "httpx==0.28.1": {
       "license_expression": "BSD-3-Clause",
       "approved": true,
@@ -448,14 +232,6 @@
       "expires_on": "2027-07-29",
       "source": "installed distribution metadata License"
     },
-    "hydra-core==1.3.4": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'MIT' and MIT classifier retrieved 2026-08-15"
-    },
     "idna==3.18": {
       "license_expression": "BSD-3-Clause",
       "approved": true,
@@ -463,30 +239,6 @@
       "reviewed_on": "2026-07-09",
       "expires_on": "2027-07-09",
       "source": "installed distribution metadata License-Expression"
-    },
-    "imageio==2.35.1": {
-      "license_expression": "BSD-2-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'BSD-2-Clause' retrieved 2026-08-15"
-    },
-    "jaxtyping==0.3.11": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'MIT License' text and MIT classifier retrieved 2026-08-15"
-    },
-    "jinja2==3.1.6": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON license classifier 'OSI Approved :: BSD License' retrieved 2026-08-15; Pallets BSD-3-Clause"
     },
     "jiter==0.16.0": {
       "license_expression": "MIT",
@@ -503,342 +255,6 @@
       "reviewed_on": "2026-08-14",
       "expires_on": "2027-08-14",
       "source": "installed distribution metadata License and classifier"
-    },
-    "joblib==1.5.3": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON License-Expression 'BSD-3-Clause' retrieved 2026-08-15"
-    },
-    "jsonschema-specifications==2025.9.1": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-07-29",
-      "expires_on": "2027-07-29",
-      "source": "installed distribution metadata License-Expression"
-    },
-    "jsonschema==4.26.0": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-07-29",
-      "expires_on": "2027-07-29",
-      "source": "installed distribution metadata License-Expression"
-    },
-    "kornia-rs==0.1.14": {
-      "license_expression": "Apache-2.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON license classifier 'OSI Approved :: Apache Software License' retrieved 2026-08-15"
-    },
-    "kornia==0.8.3": {
-      "license_expression": "Apache-2.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'Apache-2.0' and Apache classifier retrieved 2026-08-15"
-    },
-    "lazy-loader==0.5": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON License-Expression 'BSD-3-Clause' retrieved 2026-08-15"
-    },
-    "lightning-utilities==0.15.3": {
-      "license_expression": "Apache-2.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'Apache-2.0' retrieved 2026-08-15"
-    },
-    "lpips==0.1.4": {
-      "license_expression": "BSD-2-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON license classifier 'OSI Approved :: BSD License' retrieved 2026-08-15; project LICENSE BSD-2-Clause"
-    },
-    "markdown-it-py==4.2.0": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON license classifier 'OSI Approved :: MIT License' retrieved 2026-08-15"
-    },
-    "markdown==3.10.3": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON License-Expression 'BSD-3-Clause' retrieved 2026-08-15"
-    },
-    "markupsafe==3.0.3": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON License-Expression 'BSD-3-Clause' retrieved 2026-08-15"
-    },
-    "marshmallow==3.26.2": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON license classifier 'OSI Approved :: MIT License' retrieved 2026-08-15"
-    },
-    "mcp==1.30.0": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-10-15",
-      "expires_on": "2027-10-15",
-      "source": "Owner Nijel Hunt approved MCP 1.30.0 under unchanged MIT terms on 2026-10-15 in the deployment continuation chat. Exact wheel license matches https://github.com/modelcontextprotocol/python-sdk/blob/v1.30.0/LICENSE and the previously reviewed 1.28.1 license; license SHA256 5e13dbbc1d120fc2a03cecde7c91424ae2d7de11b63d58ded2f4431e261ee50d. See docs/third-party/mcp-1.30.0-license-review.md."
-    },
-    "mdurl==0.1.2": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON license classifier 'OSI Approved :: MIT License' retrieved 2026-08-15"
-    },
-    "mpmath==1.3.0": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'BSD' and BSD classifier retrieved 2026-08-15"
-    },
-    "msgpack==1.2.1": {
-      "license_expression": "Apache-2.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-14",
-      "expires_on": "2027-08-14",
-      "source": "installed distribution metadata License-Expression"
-    },
-    "msgpack==1.2.3": {
-      "license_expression": "Apache-2.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-14",
-      "expires_on": "2027-08-14",
-      "source": "PyPI msgpack 1.2.3 License-Expression Apache-2.0 and msgpack-1.2.3/COPYING SHA256 492dedba85da5872f78e6091bcd1fea474d660d35acb4dee964b8aab3f007427; sdist SHA256 32edb81a2b5eb7cd7c9d941b2bfbbb082fd2cd09e0e725930316af6b708db186 verified 2026-10-27; license continuity from approved 1.2.1, original approval dates retained."
-    },
-    "mypy-extensions==1.1.0": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "wheel dist-info METADATA License-Expression 'MIT' (mypy_extensions-1.1.0-py3-none-any.whl) retrieved 2026-08-15"
-    },
-    "narwhals==2.24.0": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON License-Expression 'MIT' retrieved 2026-08-15"
-    },
-    "networkx==3.6.1": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON License-Expression 'BSD-3-Clause' retrieved 2026-08-15"
-    },
-    "ninja==1.13.0": {
-      "license_expression": "Apache-2.0 AND BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON license classifiers 'Apache Software License' and 'BSD License' retrieved 2026-08-15"
-    },
-    "numcodecs==0.15.1": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'MIT' and MIT classifier retrieved 2026-08-15"
-    },
-    "numpy==1.26.4": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON BSD-3-Clause license text and BSD classifier retrieved 2026-08-15; pre-vendored-expression numpy release"
-    },
-    "numpy==2.3.1": {
-      "license_expression": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-09-03",
-      "expires_on": "2027-09-03",
-      "source": "PyPI JSON BSD license metadata and bundled-license text retrieved 2026-09-03"
-    },
-    "nvidia-cublas-cu12==12.4.2.65": {
-      "license_expression": "LicenseRef-NVIDIA-Proprietary",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'NVIDIA Proprietary Software' and classifier 'Other/Proprietary License' retrieved 2026-08-15"
-    },
-    "nvidia-cuda-cupti-cu12==12.4.99": {
-      "license_expression": "LicenseRef-NVIDIA-Proprietary",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'NVIDIA Proprietary Software' and classifier 'Other/Proprietary License' retrieved 2026-08-15"
-    },
-    "nvidia-cuda-nvrtc-cu12==12.4.99": {
-      "license_expression": "LicenseRef-NVIDIA-Proprietary",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'NVIDIA Proprietary Software' and classifier 'Other/Proprietary License' retrieved 2026-08-15"
-    },
-    "nvidia-cuda-runtime-cu12==12.4.99": {
-      "license_expression": "LicenseRef-NVIDIA-Proprietary",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'NVIDIA Proprietary Software' and classifier 'Other/Proprietary License' retrieved 2026-08-15"
-    },
-    "nvidia-cudnn-cu12==9.1.0.70": {
-      "license_expression": "LicenseRef-NVIDIA-Proprietary",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'NVIDIA Proprietary Software' and classifier 'Other/Proprietary License' retrieved 2026-08-15"
-    },
-    "nvidia-cufft-cu12==11.2.0.44": {
-      "license_expression": "LicenseRef-NVIDIA-Proprietary",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'NVIDIA Proprietary Software' and classifier 'Other/Proprietary License' retrieved 2026-08-15"
-    },
-    "nvidia-curand-cu12==10.3.5.119": {
-      "license_expression": "LicenseRef-NVIDIA-Proprietary",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'NVIDIA Proprietary Software' and classifier 'Other/Proprietary License' retrieved 2026-08-15"
-    },
-    "nvidia-cusolver-cu12==11.6.0.99": {
-      "license_expression": "LicenseRef-NVIDIA-Proprietary",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'NVIDIA Proprietary Software' and classifier 'Other/Proprietary License' retrieved 2026-08-15"
-    },
-    "nvidia-cusparse-cu12==12.3.0.142": {
-      "license_expression": "LicenseRef-NVIDIA-Proprietary",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'NVIDIA Proprietary Software' and classifier 'Other/Proprietary License' retrieved 2026-08-15"
-    },
-    "nvidia-nccl-cu12==2.20.5": {
-      "license_expression": "LicenseRef-NVIDIA-Proprietary",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'NVIDIA Proprietary Software' and classifier 'Other/Proprietary License' retrieved 2026-08-15"
-    },
-    "nvidia-ncore==19.5.0": {
-      "license_expression": "Apache-2.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'Apache-2.0' retrieved 2026-08-15; publisher NVIDIA Corporation github.com/NVIDIA/ncore"
-    },
-    "nvidia-nvjitlink-cu12==12.4.99": {
-      "license_expression": "LicenseRef-NVIDIA-Proprietary",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'NVIDIA Proprietary Software' and classifier 'Other/Proprietary License' retrieved 2026-08-15"
-    },
-    "nvidia-nvtx-cu12==12.4.99": {
-      "license_expression": "LicenseRef-NVIDIA-Proprietary",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'NVIDIA Proprietary Software' and classifier 'Other/Proprietary License' retrieved 2026-08-15"
-    },
-    "omegaconf==2.3.1": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON license classifier 'OSI Approved :: BSD License' retrieved 2026-08-15; project LICENSE BSD-3-Clause"
-    },
-    "onnxruntime-gpu==1.24.4": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'MIT License' and MIT classifier retrieved 2026-08-15"
-    },
-    "opencv-python-headless==4.10.0.84": {
-      "license_expression": "Apache-2.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'Apache 2.0' and Apache classifier retrieved 2026-08-15; wheel bundles FFmpeg (LGPL) reviewed under the ffmpeg stack component"
-    },
-    "packaging==25.0": {
-      "license_expression": "Apache-2.0 OR BSD-2-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-14",
-      "expires_on": "2027-08-14",
-      "source": "installed distribution license classifiers"
-    },
-    "openai-agents==0.19.1": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-07-30",
-      "expires_on": "2027-07-30",
-      "source": "installed distribution metadata License-Expression"
     },
     "openai==2.45.0": {
       "license_expression": "Apache-2.0",
@@ -872,78 +288,6 @@
       "expires_on": "2027-11-13",
       "source": "Exact locked release metadata: https://pypi.org/project/opentelemetry-semantic-conventions/0.66b2/ declares Apache-2.0; verified 2026-11-13, unchanged from prior reviewed release"
     },
-    "packaging==26.2": {
-      "license_expression": "Apache-2.0 OR BSD-2-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON License-Expression 'Apache-2.0 OR BSD-2-Clause' retrieved 2026-08-15; unchanged from reviewed 25.0"
-    },
-    "pathlib-abc==0.5.2": {
-      "license_expression": "PSF-2.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON PSF license text and 'Python Software Foundation License' classifier retrieved 2026-08-15"
-    },
-    "pathspec==1.1.1": {
-      "license_expression": "MPL-2.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON license classifier 'Mozilla Public License 2.0 (MPL 2.0)' retrieved 2026-08-15"
-    },
-    "piexif==1.1.3": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'MIT' and MIT classifier retrieved 2026-08-15"
-    },
-    "pillow==12.3.0": {
-      "license_expression": "MIT-CMU",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-07-09",
-      "expires_on": "2027-07-09",
-      "source": "installed distribution metadata License-Expression"
-    },
-    "pip==24.2": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'MIT' and MIT classifier retrieved 2026-08-15"
-    },
-    "platformdirs==4.11.0": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON License-Expression 'MIT' retrieved 2026-08-15"
-    },
-    "pluggy==1.6.0": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'MIT' and MIT classifier retrieved 2026-08-15"
-    },
-    "plyfile==1.1.3": {
-      "license_expression": "GPL-3.0-or-later",
-      "approved": false,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON license classifier 'GNU General Public License v3 or later (GPLv3+)' and GPLv3 license text retrieved 2026-08-15; copyleft held for human review"
-    },
     "proto-plus==1.28.1": {
       "license_expression": "Apache-2.0",
       "approved": true,
@@ -959,14 +303,6 @@
       "reviewed_on": "2026-07-09",
       "expires_on": "2027-07-09",
       "source": "installed distribution license file"
-    },
-    "protobuf==7.35.1": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License '3-Clause BSD License' retrieved 2026-08-15; unchanged from reviewed 6.33.6"
     },
     "pyasn1-modules==0.4.2": {
       "license_expression": "BSD-2-Clause",
@@ -1000,14 +336,6 @@
       "expires_on": "2027-07-09",
       "source": "installed distribution metadata License-Expression"
     },
-    "pydantic-settings==2.14.2": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-07-29",
-      "expires_on": "2027-07-29",
-      "source": "installed distribution metadata License-Expression"
-    },
     "pydantic==2.13.4": {
       "license_expression": "MIT",
       "approved": true,
@@ -1015,14 +343,6 @@
       "reviewed_on": "2026-07-09",
       "expires_on": "2027-07-09",
       "source": "installed distribution metadata License-Expression"
-    },
-    "pygments==2.20.0": {
-      "license_expression": "BSD-2-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON License-Expression 'BSD-2-Clause' retrieved 2026-08-15"
     },
     "python-dateutil==2.9.0.post0": {
       "license_expression": "Apache-2.0 OR BSD-3-Clause",
@@ -1032,38 +352,6 @@
       "expires_on": "2027-08-14",
       "source": "installed distribution metadata License and classifiers"
     },
-    "pyjwt==2.15.0": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-10-06",
-      "expires_on": "2027-10-06",
-      "source": "Human approval 2026-10-06 10:12 UTC after exact-version license review; docs/runtime_dependency_license_approval_20261006.md"
-    },
-    "python-dotenv==1.2.2": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-07-29",
-      "expires_on": "2027-07-29",
-      "source": "installed distribution metadata License"
-    },
-    "python-multipart==0.0.32": {
-      "license_expression": "Apache-2.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-07-29",
-      "expires_on": "2027-07-29",
-      "source": "installed distribution metadata License-Expression"
-    },
-    "pywin32==312": {
-      "license_expression": "PSF-2.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-07-29",
-      "expires_on": "2027-07-29",
-      "source": "PyPI distribution license classifier and project license badge"
-    },
     "pyyaml==6.0.3": {
       "license_expression": "MIT",
       "approved": true,
@@ -1071,14 +359,6 @@
       "reviewed_on": "2026-07-09",
       "expires_on": "2027-07-09",
       "source": "installed distribution license classifier"
-    },
-    "referencing==0.37.0": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-07-29",
-      "expires_on": "2027-07-29",
-      "source": "installed distribution metadata License-Expression"
     },
     "requests==2.34.2": {
       "license_expression": "Apache-2.0",
@@ -1096,86 +376,6 @@
       "expires_on": "2027-08-23",
       "source": "PyPI 0.1.4 Apache Software License classifier and publisher v0.1.4 LICENSE retrieved 2026-08-23"
     },
-    "rich==15.0.0": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'MIT' and MIT classifier retrieved 2026-08-15"
-    },
-    "rpds-py==2026.6.3": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-07-29",
-      "expires_on": "2027-07-29",
-      "source": "installed distribution metadata License-Expression"
-    },
-    "scikit-image==0.24.0": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON license text 'License: BSD-3-Clause' and BSD classifier retrieved 2026-08-15"
-    },
-    "scikit-learn==1.9.0": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON License-Expression 'BSD-3-Clause' retrieved 2026-08-15"
-    },
-    "scipy==1.17.1": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-02",
-      "expires_on": "2027-08-02",
-      "source": "locked distribution license text and classifier"
-    },
-    "scipy==1.18.0": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-02",
-      "expires_on": "2027-08-02",
-      "source": "installed distribution license text and classifier"
-    },
-    "sentry-sdk==2.66.1": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON License-Expression 'MIT' retrieved 2026-08-15"
-    },
-    "setuptools==78.1.1": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "wheel dist-info licenses/LICENSE MIT text (setuptools-78.1.1-py3-none-any.whl) retrieved 2026-08-15"
-    },
-    "simplejpeg==1.9.0": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON License-Expression 'MIT' retrieved 2026-08-15"
-    },
-    "slangtorch==1.3.18": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON license classifier 'OSI Approved :: MIT License' retrieved 2026-08-15"
-    },
     "sniffio==1.3.1": {
       "license_expression": "MIT OR Apache-2.0",
       "approved": true,
@@ -1183,14 +383,6 @@
       "reviewed_on": "2026-07-29",
       "expires_on": "2027-07-29",
       "source": "installed distribution metadata License and classifiers"
-    },
-    "sse-starlette==3.4.5": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-07-29",
-      "expires_on": "2027-07-29",
-      "source": "installed distribution metadata License-Expression"
     },
     "starlette==1.3.1": {
       "license_expression": "BSD-3-Clause",
@@ -1216,86 +408,6 @@
       "expires_on": "2027-08-14",
       "source": "installed distribution metadata License and classifier"
     },
-    "sympy==1.14.0": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'BSD' and BSD classifier retrieved 2026-08-15"
-    },
-    "tenacity==9.1.4": {
-      "license_expression": "Apache-2.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-02",
-      "expires_on": "2027-08-02",
-      "source": "installed distribution metadata License-Expression"
-    },
-    "tensorboard-data-server==0.7.2": {
-      "license_expression": "Apache-2.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'Apache 2.0' and Apache classifier retrieved 2026-08-15"
-    },
-    "tensorboard==2.21.0": {
-      "license_expression": "Apache-2.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'Apache 2.0' and Apache classifier retrieved 2026-08-15"
-    },
-    "termcolor==3.3.0": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON License-Expression 'MIT' retrieved 2026-08-15"
-    },
-    "threadpoolctl==3.6.0": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'BSD-3-Clause' and BSD classifier retrieved 2026-08-15"
-    },
-    "tifffile==2026.3.3": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'BSD-3-Clause' retrieved 2026-08-15"
-    },
-    "torch==2.4.1+cu124": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'BSD-3' and BSD classifier for torch 2.4.1 retrieved 2026-08-15; +cu124 is the same-version download.pytorch.org build"
-    },
-    "torchmetrics==1.9.0": {
-      "license_expression": "Apache-2.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'Apache-2.0' and Apache classifier retrieved 2026-08-15"
-    },
-    "torchvision==0.19.1+cu124": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'BSD' for torchvision 0.19.1 retrieved 2026-08-15; +cu124 is the same-version download.pytorch.org build"
-    },
     "tqdm==4.68.4": {
       "license_expression": "MPL-2.0 AND MIT",
       "approved": true,
@@ -1303,38 +415,6 @@
       "reviewed_on": "2026-07-29",
       "expires_on": "2027-07-29",
       "source": "installed distribution metadata License"
-    },
-    "tqdm==4.70.0": {
-      "license_expression": "MPL-2.0 AND MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'MPL-2.0 AND MIT' retrieved 2026-08-15; unchanged from reviewed 4.68.4"
-    },
-    "trimesh==4.4.9": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON MIT license text and MIT classifier retrieved 2026-08-15"
-    },
-    "triton==3.0.0": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON license classifier 'OSI Approved :: MIT License' retrieved 2026-08-15"
-    },
-    "trove-classifiers==2026.6.1.19": {
-      "license_expression": "Apache-2.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON license classifier 'OSI Approved :: Apache Software License' retrieved 2026-08-15"
     },
     "typing-extensions==4.16.0": {
       "license_expression": "PSF-2.0",
@@ -1344,14 +424,6 @@
       "expires_on": "2027-07-09",
       "source": "installed distribution metadata License-Expression"
     },
-    "typing-inspect==0.9.0": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'MIT' and MIT classifier retrieved 2026-08-15"
-    },
     "typing-inspection==0.4.2": {
       "license_expression": "MIT",
       "approved": true,
@@ -1359,22 +431,6 @@
       "reviewed_on": "2026-07-09",
       "expires_on": "2027-07-09",
       "source": "installed distribution metadata License-Expression"
-    },
-    "universal-pathlib==0.3.10": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON License-Expression 'MIT' retrieved 2026-08-15"
-    },
-    "usd-core==26.3": {
-      "license_expression": "LicenseRef-TOST-1.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'LicenseRef-TOST-1.0' retrieved 2026-08-15; unchanged from reviewed 26.5"
     },
     "usd-core==26.5": {
       "license_expression": "LicenseRef-TOST-1.0",
@@ -1384,14 +440,6 @@
       "expires_on": "2027-08-14",
       "source": "installed distribution metadata License"
     },
-    "urllib3==2.7.0": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-07-09",
-      "expires_on": "2027-07-09",
-      "source": "installed distribution metadata License-Expression"
-    },
     "uvicorn==0.51.0": {
       "license_expression": "BSD-3-Clause",
       "approved": true,
@@ -1400,184 +448,8 @@
       "expires_on": "2027-07-09",
       "source": "installed distribution metadata License-Expression"
     },
-    "wadler-lindig==0.1.7": {
-      "license_expression": "Apache-2.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON Apache License 2.0 text and Apache classifier retrieved 2026-08-15"
-    },
-    "wandb==0.28.1": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON MIT license text and MIT classifier retrieved 2026-08-15"
-    },
-    "websockets==16.0": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-07-09",
-      "expires_on": "2027-07-09",
-      "source": "installed distribution metadata License-Expression"
-    },
-    "werkzeug==3.1.8": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON License-Expression 'BSD-3-Clause' retrieved 2026-08-15"
-    },
-    "wheel==0.44.0": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON license classifier 'OSI Approved :: MIT License' retrieved 2026-08-15"
-    },
-    "wrapt==2.3.0": {
-      "license_expression": "BSD-2-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON License-Expression 'BSD-2-Clause' retrieved 2026-08-15"
-    },
-    "zarr==2.18.7": {
-      "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-08-15",
-      "expires_on": "2027-08-15",
-      "source": "PyPI JSON metadata License 'MIT' and MIT classifier retrieved 2026-08-15"
-    },
-    "cmeel==0.61.0": {
-      "license_expression": "BSD-2-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-09-26",
-      "expires_on": "2027-09-26",
-      "source": "Owner-approved 2026-09-26 for internal development-only G1 simulation; embedded wheel license and SHA-256 924f04ac525c1e2c4c42963b3a18a423926d019f81a683dfbab18143721963a8 in docs/g1_runtime_dependency_review_2026-09-26.md"
-    },
-    "cmeel-assimp==6.0.5": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-09-26",
-      "expires_on": "2027-09-26",
-      "source": "Owner-approved 2026-09-26 for internal development-only G1 simulation; embedded wheel license and SHA-256 7b5ee36f3027de9b1bd73bd4294b60fed1bbc6c1524f94f64f69f38c5a49bf03 in docs/g1_runtime_dependency_review_2026-09-26.md"
-    },
-    "cmeel-boost==1.90.0": {
-      "license_expression": "BSL-1.0",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-09-26",
-      "expires_on": "2027-09-26",
-      "source": "Owner-approved 2026-09-26 for internal development-only G1 simulation; embedded wheel license and SHA-256 c306b9af69d13502a6598672a341deb4f549fa3eb8cfb363de190e7409919a4a in docs/g1_runtime_dependency_review_2026-09-26.md"
-    },
-    "cmeel-console-bridge==1.0.2.3": {
-      "license_expression": "Zlib",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-09-26",
-      "expires_on": "2027-09-26",
-      "source": "Owner-approved 2026-09-26 for internal development-only G1 simulation; embedded wheel license and SHA-256 5bb1115ed38441b2396e732e10ec63d1e68445674f9f5d321f7985eb10e9aeef in docs/g1_runtime_dependency_review_2026-09-26.md"
-    },
-    "cmeel-octomap==1.10.0": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-09-26",
-      "expires_on": "2027-09-26",
-      "source": "Owner-approved 2026-09-26 for internal development-only G1 simulation; embedded wheel license and SHA-256 b0b54fac180dce4f483afe7029c29cc55f6f2b21be8413e8e2275845b0c204d7 in docs/g1_runtime_dependency_review_2026-09-26.md"
-    },
-    "cmeel-qhull==8.0.2.1": {
-      "license_expression": "Qhull",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-09-26",
-      "expires_on": "2027-09-26",
-      "source": "Owner-approved 2026-09-26 for internal development-only G1 simulation; embedded wheel license and SHA-256 2371a7c80a14f3e874876359ae3e3094861f081fcdd7a03987c3e880d14e07b9 in docs/g1_runtime_dependency_review_2026-09-26.md"
-    },
-    "cmeel-tinyxml2==11.0.0": {
-      "license_expression": "Zlib",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-09-26",
-      "expires_on": "2027-09-26",
-      "source": "Owner-approved 2026-09-26 for internal development-only G1 simulation; embedded wheel license and SHA-256 18674156bd41f3993dc1d5199da04fa496674358daa6588090fb9f86c71917b0 in docs/g1_runtime_dependency_review_2026-09-26.md"
-    },
-    "cmeel-urdfdom==6.0.0": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-09-26",
-      "expires_on": "2027-09-26",
-      "source": "Owner-approved 2026-09-26 for internal development-only G1 simulation; embedded wheel license and SHA-256 7ab1be680a8ec866d5422c617b641d1f0e38774061df28b8b426fb26edce6337 in docs/g1_runtime_dependency_review_2026-09-26.md"
-    },
-    "cmeel-zlib==1.3.2": {
-      "license_expression": "Zlib",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-09-26",
-      "expires_on": "2027-09-26",
-      "source": "Owner-approved 2026-09-26 for internal development-only G1 simulation; embedded wheel license and SHA-256 4658000c5531273d14ca8f0250abcd2a2ad85b336f10a273a77ecb38611a5f5a in docs/g1_runtime_dependency_review_2026-09-26.md"
-    },
-    "coal==3.0.3": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-09-26",
-      "expires_on": "2027-09-26",
-      "source": "Owner-approved 2026-09-26 for internal development-only G1 simulation; embedded wheel license and SHA-256 b98f45b92af8f6608a97d47f05abab861af13ba54a47c82dfc22c9f4e7754a18 in docs/g1_runtime_dependency_review_2026-09-26.md"
-    },
-    "eigenpy==3.13.0": {
-      "license_expression": "BSD-2-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-09-26",
-      "expires_on": "2027-09-26",
-      "source": "Owner-approved 2026-09-26 for internal development-only G1 simulation; embedded wheel license and SHA-256 cde8ed4080da67e0c037ba1453c8d33c74465714ce5196781b640dcc398579a5 in docs/g1_runtime_dependency_review_2026-09-26.md"
-    },
-    "libcoal==3.0.3": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-09-26",
-      "expires_on": "2027-09-26",
-      "source": "Owner-approved 2026-09-26 for internal development-only G1 simulation; embedded wheel license and SHA-256 28fa1473d80728994f7275b8c8797858959ab77a643f07f2222feb6de155bb8e in docs/g1_runtime_dependency_review_2026-09-26.md"
-    },
-    "libpinocchio==4.1.0": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-09-26",
-      "expires_on": "2027-09-26",
-      "source": "Owner-approved 2026-09-26 for internal development-only G1 simulation; embedded wheel license and SHA-256 dbcc81e9e302ae57700775af0b86ed353effe47b5d33fa12aff9936ac33c0ae0 in docs/g1_runtime_dependency_review_2026-09-26.md"
-    },
-    "pin==4.1.0": {
-      "license_expression": "BSD-3-Clause",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-09-26",
-      "expires_on": "2027-09-26",
-      "source": "Owner-approved 2026-09-26 for internal development-only G1 simulation; embedded wheel license and SHA-256 5971393ade6d5f0577bb18e532b294a2d8ea1a7bd552d0bbc3b064368c8777ab in docs/g1_runtime_dependency_review_2026-09-26.md"
-    },
     "urllib3==2.8.0": {
       "license_expression": "MIT",
-      "approved": true,
-      "owner": "@ognjhunt",
-      "reviewed_on": "2026-10-06",
-      "expires_on": "2027-10-06",
-      "source": "Human approval 2026-10-06 10:12 UTC after exact-version license review; docs/runtime_dependency_license_approval_20261006.md"
-    },
-    "meta-sam-parser==0.0.5": {
-      "license_expression": "LicenseRef-Meta-SAM-2025-11-19",
       "approved": true,
       "owner": "@ognjhunt",
       "reviewed_on": "2026-10-06",

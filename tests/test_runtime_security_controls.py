@@ -1,106 +1,12 @@
 from __future__ import annotations
 
-import io
 from pathlib import Path
-from types import MethodType
 
 import pytest
-from fastapi.testclient import TestClient
-from starlette.websockets import WebSocketDisconnect
 
-from blueprint_pipeline import (
-    privacy_runner_service,
-    pubsub_handoff_listener as phl,
-    video_to_world_runner_service,
-)
+from blueprint_pipeline import pubsub_handoff_listener as phl
 from blueprint_pipeline.common import PipelineError
 from blueprint_pipeline.core import security_controls as security
-from blueprint_pipeline.runtime_service_app import (
-    create_runtime_app,
-    validate_runtime_service_exposure,
-)
-
-
-def _site_world_payload(site_world_id: str = "siteworld-1") -> dict[str, object]:
-    return {
-        "spec": {
-            "scene_id": "scene-1",
-            "capture_id": "capture-1",
-            "runtime_eligibility": {"default_backend": "native_world_model"},
-        },
-        "registration": {
-            "site_world_id": site_world_id,
-            "scene_id": "scene-1",
-            "capture_id": "capture-1",
-        },
-        "health": {"site_world_id": site_world_id, "launchable": True, "blockers": []},
-    }
-
-
-class _InMemoryRuntimeBackend:
-    """Smallest runtime backend that lets the service app's auth and tenant gates run."""
-
-    base_url = "http://runtime.test"
-    ws_base_url = "ws://runtime.test"
-
-    def __init__(self) -> None:
-        self.site_worlds: dict[str, dict[str, object]] = {}
-        self.sessions: dict[str, dict[str, object]] = {}
-
-    def runtime_info(self, *, service_version: str) -> dict[str, object]:
-        return {"service": "test-runtime", "service_version": service_version}
-
-    def register_site_world_package(
-        self,
-        *,
-        spec: dict[str, object],
-        registration: dict[str, object],
-        health: dict[str, object],
-    ) -> dict[str, object]:
-        site_world_id = str(registration["site_world_id"])
-        self.site_worlds[site_world_id] = {
-            "spec": dict(spec),
-            "registration": dict(registration),
-            "health": dict(health),
-        }
-        return dict(registration)
-
-    def load_site_world(self, site_world_id: str) -> dict[str, object]:
-        if site_world_id not in self.site_worlds:
-            raise FileNotFoundError(site_world_id)
-        registration = self.site_worlds[site_world_id]["registration"]
-        return {"site_world_id": site_world_id, "tenant_id": registration.get("tenant_id")}
-
-    def load_site_world_health(self, site_world_id: str) -> dict[str, object]:
-        self.load_site_world(site_world_id)
-        return dict(self.site_worlds[site_world_id]["health"])
-
-    def create_session(
-        self,
-        site_world_id: str,
-        *,
-        session_id: str | None = None,
-        tenant_id: str | None = None,
-        **_kwargs: object,
-    ) -> dict[str, object]:
-        self.load_site_world(site_world_id)
-        session_id = session_id or f"session-{len(self.sessions) + 1}"
-        if session_id in self.sessions:
-            raise FileExistsError(session_id)
-        self.sessions[session_id] = {
-            "session_id": session_id,
-            "site_world_id": site_world_id,
-            "tenant_id": tenant_id,
-        }
-        return dict(self.sessions[session_id])
-
-    def session_state(self, session_id: str) -> dict[str, object]:
-        if session_id not in self.sessions:
-            raise FileNotFoundError(session_id)
-        return dict(self.sessions[session_id])
-
-    def drain_media_events(self, _session_id: str) -> list[dict[str, object]]:
-        return []
 
 
 def test_strict_identifier_honors_explicit_length_limit() -> None:
@@ -121,142 +27,7 @@ def test_strict_identifier_honors_explicit_length_limit() -> None:
         )
 
 
-def test_runtime_api_requires_auth_enforces_tenants_and_rejects_unsafe_flags() -> None:
-    app = create_runtime_app(
-        backend=_InMemoryRuntimeBackend(),
-        title="secure-runtime",
-        auth_tokens={"token-a": "tenant-a", "token-b": "tenant-b"},
-        require_auth=True,
-    )
-    with TestClient(app) as client:
-        assert client.get("/healthz").status_code == 200
-        assert client.get("/v1/runtime").status_code == 401
-        assert client.post("/v1/site-worlds", json=_site_world_payload()).status_code == 401
-
-        tenant_a = {"Authorization": "Bearer token-a"}
-        tenant_b = {"Authorization": "Bearer token-b"}
-        registration = client.post(
-            "/v1/site-worlds",
-            json=_site_world_payload(),
-            headers=tenant_a,
-        )
-        assert registration.status_code == 200
-        assert client.get("/v1/site-worlds/siteworld-1", headers=tenant_b).status_code == 403
-        overwrite = client.post(
-            "/v1/site-worlds",
-            json=_site_world_payload(),
-            headers=tenant_b,
-        )
-        assert overwrite.status_code == 403
-        assert client.get("/v1/site-worlds/siteworld-1", headers=tenant_a).status_code == 200
-
-        unsafe = client.post(
-            "/v1/site-worlds/siteworld-1/sessions",
-            json={
-                "robot_profile_id": "robot-1",
-                "task_id": "task-1",
-                "scenario_id": "scenario-1",
-                "start_state_id": "start-1",
-                "unsafe_allow_blocked_site_world": True,
-            },
-            headers=tenant_a,
-        )
-        assert unsafe.status_code == 422
-
-        session = client.post(
-            "/v1/site-worlds/siteworld-1/sessions",
-            json={
-                "session_id": "session-1",
-                "robot_profile_id": "robot-1",
-                "task_id": "task-1",
-                "scenario_id": "scenario-1",
-                "start_state_id": "start-1",
-            },
-            headers=tenant_a,
-        )
-        assert session.status_code == 200
-        duplicate = client.post(
-            "/v1/site-worlds/siteworld-1/sessions",
-            json={
-                "session_id": "session-1",
-                "robot_profile_id": "robot-1",
-                "task_id": "task-1",
-                "scenario_id": "scenario-1",
-                "start_state_id": "start-1",
-            },
-            headers=tenant_a,
-        )
-        assert duplicate.status_code == 409
-        assert client.get("/v1/sessions/session-1/state", headers=tenant_b).status_code == 403
-        assert client.get("/v1/sessions/session-1/state", headers=tenant_a).status_code == 200
-        with pytest.raises(WebSocketDisconnect) as anonymous_ws:
-            with client.websocket_connect("/v1/sessions/session-1/stream"):
-                pass
-        assert anonymous_ws.value.code == 4401
-        with pytest.raises(WebSocketDisconnect) as cross_tenant_ws:
-            with client.websocket_connect(
-                "/v1/sessions/session-1/stream",
-                headers=tenant_b,
-            ):
-                pass
-        assert cross_tenant_ws.value.code == 4403
-        with client.websocket_connect(
-            "/v1/sessions/session-1/stream",
-            headers=tenant_a,
-        ) as websocket:
-            assert websocket.receive_json()["type"] == "state"
-
-
-def test_runtime_service_rejects_exposed_blank_auth(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("BLUEPRINT_RUNTIME_AUTH_TOKEN", raising=False)
-    monkeypatch.delenv("BLUEPRINT_RUNTIME_AUTH_TOKENS_JSON", raising=False)
-    monkeypatch.delenv("SITE_WORLD_RUNTIME_SERVICE_API_KEY", raising=False)
-    with pytest.raises(RuntimeError, match="requires BLUEPRINT_RUNTIME_AUTH_TOKEN"):
-        validate_runtime_service_exposure(host="0.0.0.0")
-
-    app = create_runtime_app(
-        backend=_InMemoryRuntimeBackend(),
-        title="missing-auth-runtime",
-        auth_tokens={},
-        require_auth=True,
-    )
-    with pytest.raises(RuntimeError, match="authentication is required"):
-        with TestClient(app):
-            pass
-
-
-class _Blob:
-    def __init__(self, name: str, payload: bytes = b"x") -> None:
-        self.name = name
-        self.payload = payload
-
-    def download_to_filename(self, filename: str) -> None:
-        path = Path(filename)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(self.payload)
-
-
-class _StorageClient:
-    def __init__(self, blobs: list[_Blob]) -> None:
-        self.blobs = blobs
-
-    def list_blobs(self, _bucket: str, *, prefix: str):
-        return [blob for blob in self.blobs if blob.name.startswith(prefix)]
-
-
-def _handoff() -> phl.HandoffMessage:
-    return phl.HandoffMessage(
-        bucket="capture-bucket",
-        scene_id="scene-1",
-        capture_id="capture-1",
-        raw_prefix_uri="gs://capture-bucket/scenes/scene-1/captures/capture-1/raw",
-        pipeline_handoff_uri=None,
-    )
-
-
-def test_pubsub_staging_rejects_identity_blob_and_request_path_traversal(tmp_path: Path) -> None:
+def test_pubsub_handoff_rejects_identity_and_path_traversal(tmp_path: Path) -> None:
     with pytest.raises(PipelineError, match="Invalid Pub/Sub handoff identity"):
         phl.parse_handoff_payload(
             {
@@ -266,49 +37,28 @@ def test_pubsub_staging_rejects_identity_blob_and_request_path_traversal(tmp_pat
                 "raw_prefix_uri": "gs://capture-bucket/scenes/../escape/captures/capture-1/raw",
             }
         )
-
-    prefix = _handoff().capture_prefix
-    client = _StorageClient([_Blob(f"{prefix}/../../outside.txt")])
-    with pytest.raises(PipelineError, match="unsafe path"):
-        phl.stage_handoff_capture(
-            _handoff(),
-            storage_root=tmp_path,
-            storage_client=client,  # type: ignore[arg-type]
+    handoff = phl.HandoffMessage(
+        bucket="capture-bucket",
+        scene_id="scene-1",
+        capture_id="capture-1",
+        raw_prefix_uri="gs://capture-bucket/scenes/scene-1/captures/capture-1/raw",
+        pipeline_handoff_uri=None,
+    )
+    root = phl._handoff_capture_root(handoff, storage_root=tmp_path)
+    assert root.resolve().is_relative_to(tmp_path.resolve())
+    for bad in ("../../../x", "../../../../etc"):
+        hostile = phl.HandoffMessage(
+            bucket="capture-bucket",
+            scene_id=bad,
+            capture_id="capture-1",
+            raw_prefix_uri="gs://capture-bucket/x",
+            pipeline_handoff_uri=None,
         )
-    assert not (tmp_path / "capture-bucket" / "scenes" / "outside.txt").exists()
-
-    capture_root = tmp_path / "capture-bucket" / prefix
-    capture_root.mkdir(parents=True, exist_ok=True)
-    outside = tmp_path / "outside.json"
-    outside.write_text("{}", encoding="utf-8")
-    with pytest.raises(PipelineError, match="may not be absolute"):
-        phl._resolve_staged_handoff_path(
-            str(outside),
-            handoff=_handoff(),
-            capture_root=capture_root,
-            storage_root=tmp_path,
-            expect_directory=False,
-        )
-    with pytest.raises((PipelineError, security.SecurityValidationError), match="escapes"):
-        phl._resolve_staged_handoff_path(
-            "../../outside.json",
-            handoff=_handoff(),
-            capture_root=capture_root,
-            storage_root=tmp_path,
-            expect_directory=False,
-        )
-    outside_dir = tmp_path / "outside-dir"
-    outside_dir.mkdir()
-    (outside_dir / "request.json").write_text("{}", encoding="utf-8")
-    (capture_root / "linked").symlink_to(outside_dir, target_is_directory=True)
-    with pytest.raises((PipelineError, security.SecurityValidationError), match="escapes"):
-        phl._resolve_staged_handoff_path(
-            "linked/request.json",
-            handoff=_handoff(),
-            capture_root=capture_root,
-            storage_root=tmp_path,
-            expect_directory=False,
-        )
+        with pytest.raises((PipelineError, security.SecurityValidationError)):
+            phl._handoff_capture_root(hostile, storage_root=tmp_path)
+    (tmp_path / "capture-bucket").symlink_to(tmp_path.parent, target_is_directory=True)
+    with pytest.raises((PipelineError, security.SecurityValidationError)):
+        phl._handoff_capture_root(handoff, storage_root=tmp_path)
 
 
 class _FakePeerSocket:
@@ -625,50 +375,3 @@ def test_bounded_service_url_allows_only_loopback_plain_http(
 class _Headers(dict[str, str]):
     def get(self, key: str, default: str | None = None) -> str | None:
         return super().get(key, default)
-
-
-def _runner_handler(handler_cls, *, token: str, length: int):
-    handler = object.__new__(handler_cls)
-    handler.path = "/run"
-    handler.headers = _Headers(
-        {"Authorization": f"Bearer {token}", "Content-Length": str(length)}
-    )
-    handler.rfile = io.BytesIO(b"{}")
-    handler.wfile = io.BytesIO()
-    response: dict[str, object] = {}
-
-    def send_response(self, status: int) -> None:  # type: ignore[no-untyped-def]
-        response["status"] = status
-
-    handler.send_response = MethodType(send_response, handler)
-    handler.send_header = MethodType(lambda *_args: None, handler)
-    handler.end_headers = MethodType(lambda *_args: None, handler)
-    return handler, response
-
-
-@pytest.mark.parametrize(
-    ("service", "token_env", "handler_cls"),
-    [
-        (privacy_runner_service, "PRIVACY_RUNNER_TOKEN", privacy_runner_service._Handler),
-        (
-            video_to_world_runner_service,
-            "VIDEO_TO_WORLD_RUNNER_TOKEN",
-            video_to_world_runner_service._Handler,
-        ),
-    ],
-)
-def test_runner_services_fail_closed_without_token_and_bound_requests(
-    service,
-    token_env: str,
-    handler_cls,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv(token_env, raising=False)
-    monkeypatch.delenv("PRIVACY_RUNNER_TOKEN", raising=False)
-    with pytest.raises(RuntimeError, match="TOKEN must be nonempty"):
-        service.main()
-
-    monkeypatch.setenv(token_env, "secret")
-    handler, response = _runner_handler(handler_cls, token="secret", length=65 * 1024 * 1024)
-    handler.do_POST()
-    assert response["status"] == 413

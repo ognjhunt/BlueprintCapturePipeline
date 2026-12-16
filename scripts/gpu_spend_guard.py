@@ -1,34 +1,29 @@
 #!/usr/bin/env python3
-"""GPU spend guard — report configured GPU-provider spend and reap orphans.
+"""Spend guard: Vast, RunPod and DigitalOcean inventory, orphan reaping, and the money reports.
 
-A standalone cost watchdog. It reads file-based credentials from
-``~/.blueprint-secrets`` (``runpod_api_key``, ``vast_api_key``, and
-``digitalocean_api_token``), lists every live
-pod/instance with its id, name, age, runtime/boot state and ``$/hr`` (plus a total
-burn estimate), and — only with ``--reap`` — terminates pods that are clearly
-orphaned: allocated but never booted (``runtime`` absent) past
-``--max-boot-seconds`` (default 480s), the classic "stuck dud that keeps billing",
-or booted allocations with no live owner past ``--max-booted-orphan-seconds``.
-Configured inventory is fail-closed: missing credentials, API errors, and
-unverified deletion are blockers rather than green empty fleets.
+REMOVE THE INVENTORY AND REAP CODE once the owner closes the Vast, RunPod and
+DigitalOcean accounts. Nothing launches GPU work any more (SpAItial Proxima-1 is
+the only reconstruction and simulation provider, 2026-12-16), so what is left of
+the GPU lanes here is a safety net for allocations an older lane left running.
 
-Safety rails (the whole point of the tool is to never kill live work):
+What one run does:
 
-* Default is **dry-run** — it reports and would-reap, but changes nothing.
-* A pod whose id appears in a registered render-job owner file, or in a validated
-  persistent-qualification owner file, **that still has a live owning process**
-  is never reaped, no matter how stuck it looks. Only orphans whose launching run
-  has died are eligible.
-* Healthy booted pods with a live owning process are never auto-reaped.
-* Booted pods without a live owner are only eligible after a separate hard-age
-  TTL, so a crashed launcher cannot leave a billing allocation running forever.
+* Lists every live pod, instance and droplet with its age and ``$/hr`` (file
+  credentials under ``~/.blueprint-secrets``: ``runpod_api_key``, ``vast_api_key``,
+  ``digitalocean_api_token``). With ``--reap`` it terminates an allocation that
+  never booted past ``--max-boot-seconds`` or that is booted and older than
+  ``--max-booted-orphan-seconds``. Nothing owns an allocation any more, so
+  there is no owner protection; the default is a dry run.
+* Configured inventory is fail-closed: a missing credential, an API error or an
+  unverified deletion is a blocker, not a green empty fleet. RunPod is retired
+  (owner decision 2026-11-05): while its key exists it is read, and without one
+  it is recorded as retired.
+* Reconciles the provider billing export and writes the paid-work admission
+  lock (``spend_admission_lock``), then refreshes the Google Cloud monthly
+  budget and the account monthly spend report that paid admission reads.
 
-Conventions mirror :mod:`blueprint_pipeline.gpu_render_providers`: file-based
-secrets under ``~/.blueprint-secrets`` that are never logged, RunPod REST pods at
-``https://rest.runpod.io/v1`` and Vast instances at
-``https://console.vast.ai/api/v0`` (Bearer auth). This module deliberately does
-not import the Isaac render/parity job code — it only *reads* the pod-id files
-those jobs write.
+Secrets are never logged. RunPod REST pods are at ``https://rest.runpod.io/v1``
+and Vast instances at ``https://console.vast.ai/api/v0`` (Bearer auth).
 """
 
 from __future__ import annotations
@@ -39,10 +34,7 @@ import hashlib
 import json
 import os
 import pwd
-import re
-import shlex
 import stat
-import subprocess
 import sys
 import time
 import urllib.error
@@ -55,7 +47,6 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from blueprint_pipeline.common import write_json
-from blueprint_pipeline.record_tree_index import Rule, find_records
 from blueprint_pipeline.spend_admission_lock import (
     RETIRED_PROVIDERS,
     build_spend_admission_lock,
@@ -73,9 +64,7 @@ RUNPOD_API = "https://rest.runpod.io/v1"
 VAST_API = "https://console.vast.ai/api/v0"
 DEFAULT_MAX_BOOT_SECONDS = 480
 DEFAULT_MAX_BOOTED_ORPHAN_SECONDS = 4 * 60 * 60
-DEFAULT_WARM_LEASE_SECONDS = 15 * 60
-EMBODIMENT_PREPARATION_WORK_ROOT = Path("/mnt/blueprint-work/embodiment-preparation")
-PROVIDERS = ("runpod", "vast", "digitalocean", "gcp", "aws")  # AWS retained only for explicit historical/required scopes.
+PROVIDERS = ("runpod", "vast", "digitalocean")
 MAX_BILLING_EXPORT_BYTES = 1024 * 1024
 # The official billing reconciler is intentionally sandboxed as the Blueprint
 # service account (see ``blueprint-provider-billing-reconciler.service``).  Its
@@ -95,20 +84,6 @@ VAST_TERMINAL_STATUSES = frozenset(
 # RunPod desired-states that mean the pod is no longer a live compute allocation.
 RUNPOD_TERMINAL_STATUSES = frozenset({"EXITED", "TERMINATED", "TERMINATING"})
 RUNPOD_STOPPED_STATUSES = frozenset({"STOPPED", "PAUSED"})
-# Historical warm-candidate ids remain visible for diagnostics only. Reap protection
-# now comes from live warm_serve_pod.json markers, not this static list.
-DEFAULT_WARM_CANDIDATE_IDS = frozenset(
-    {
-        "pwbu7wxsvxpr0x",
-        "9zxerj0nm3ow76",
-        "qzgtsh4t27hi7f",
-        "v4bd9u2qhwivb8",
-        "y3n5n7t6wvaawe",
-        "1gx9uri0mkrxg9",
-        "ajxbj2ysyow3n9",
-        "usjvua1bwlwhyj",
-    }
-)
 
 
 def _now() -> float:
@@ -296,35 +271,12 @@ def _parse_do_droplet(droplet: Mapping[str, Any], *, now: float) -> GpuInstance:
     )
 
 
-def _parse_cloud_vm(resource: Mapping[str, Any], *, provider: str, now: float) -> GpuInstance:
-    """Normalize a GCP/AWS resource returned by the first-class render adapter."""
-    status = str(resource.get("status") or "").lower()
-    terminal = {"terminated", "shutting-down"}
-    booted = status == "running"
-    started = _iso_to_epoch(resource.get("created_at"))
-    return GpuInstance(
-        provider=provider,
-        id=str(resource.get("instance_id") or ""),
-        name=str(resource.get("name") or ""),
-        state=status or "unknown",
-        booted=booted,
-        # Stopped VMs retain billable disks and remain inventory until deleted.
-        live=(status not in terminal or provider == 'gcp' and resource.get('attached_disk_count', 0) > 0),
-        cost_per_hr=_coerce_float(resource.get("cost_per_hour")) or 0.0,
-        age_seconds=max(0.0, now - started) if started is not None else None,
-        cleanup_authorized=resource.get('cleanup_authorized', True) is True,
-        cost_rate_known=_coerce_float(resource.get('cost_per_hour')) is not None,
-    )
-
-
 def collect_instances(
     *,
     now: float,
     runpod_pods: Sequence[Mapping[str, Any]] | None = None,
     vast_instances: Sequence[Mapping[str, Any]] | None = None,
     do_droplets: Sequence[Mapping[str, Any]] | None = None,
-    gcp_instances: Sequence[Mapping[str, Any]] | None = None,
-    aws_instances: Sequence[Mapping[str, Any]] | None = None,
 ) -> list[GpuInstance]:
     """Parse raw provider JSON rows into :class:`GpuInstance` records (no network)."""
     instances: list[GpuInstance] = []
@@ -337,12 +289,6 @@ def collect_instances(
     for droplet in do_droplets or []:
         if isinstance(droplet, Mapping):
             instances.append(_parse_do_droplet(droplet, now=now))
-    for resource in gcp_instances or []:
-        if isinstance(resource, Mapping):
-            instances.append(_parse_cloud_vm(resource, provider="gcp", now=now))
-    for resource in aws_instances or []:
-        if isinstance(resource, Mapping):
-            instances.append(_parse_cloud_vm(resource, provider="aws", now=now))
     return instances
 
 
@@ -696,36 +642,6 @@ def fetch_do_droplets(token: str, *, timeout: int = 30) -> list[dict[str, Any]]:
     ]
 
 
-def cloud_provider_configured(provider: str) -> bool:
-    """Return whether the explicit account/location contract is configured."""
-    try:
-        from blueprint_pipeline.gpu_render_providers import get_render_provider
-
-        adapter = get_render_provider(provider)
-        if provider == 'gcp':
-            return adapter.inventory_configured()
-        availability = adapter.available()
-    except Exception:  # noqa: BLE001 - configuration uncertainty is false
-        return False
-    return availability.get("available") is True
-
-
-def fetch_cloud_vm_instances(provider: str, *, timeout: int = 30) -> list[dict[str, Any]]:
-    """Use the provider adapter's authenticated, scoped inventory API."""
-    del timeout  # provider adapters own their bounded per-call timeouts
-    from blueprint_pipeline.gpu_render_providers import get_render_provider
-
-    adapter = get_render_provider(provider)
-    inventory = (adapter.project_inventory() if provider == 'gcp'
-                 else adapter.billable_inventory(name_prefix="blueprint"))
-    if inventory.get("api_confirmed") is not True:
-        raise ProviderInventoryError(provider, int(inventory.get("http") or 0))
-    rows = inventory.get("resources")
-    if not isinstance(rows, list):
-        raise ProviderInventoryError(provider, 0)
-    return [dict(row) for row in rows if isinstance(row, Mapping)]
-
-
 def _inventory_query(
     *,
     provider: str,
@@ -937,783 +853,6 @@ def _warn(message: str) -> None:
     print(f"warning: {message}", file=sys.stderr)
 
 
-# ----------------------------- ownership / live owner -----------------------------
-
-
-# The render job writes the launched provider id into the run's
-# object_store_real_run dir: started_pod_id.txt (RunPod) / started_vast_instance_id.txt
-# (Vast). Both confer ownership — protect either against reaping.
-OWNER_ID_FILENAMES = (
-    "started_pod_id.txt",
-    "started_vast_instance_id.txt",
-    "started_do_droplet_id.txt",
-    "started_gcp_instance_name.txt",
-    "started_aws_instance_id.txt",
-)
-MAX_OWNER_ID_BYTES = 1024
-MAX_QUALIFICATION_MANIFEST_BYTES = 2 * 1024 * 1024
-QUALIFICATION_SESSION_SCHEMA_VERSIONS = frozenset(
-    {
-        "single_g1_kitchen_qualification_session.v1",
-        "single_g1_kitchen_qualification_session.v2",
-    }
-)
-LEGACY_QUALIFICATION_RELEASE_BINDING_SCHEMA_VERSION = (
-    "single_g1_kitchen_qualification_release_binding.v1"
-)
-QUALIFICATION_RELEASE_BINDING_SCHEMA_VERSION = (
-    "single_g1_kitchen_qualification_release_binding.v2"
-)
-QUALIFICATION_RUNTIME_IDENTITY_SCHEMA_VERSION = (
-    "single_g1_kitchen_qualification_runtime_identity.v1"
-)
-QUALIFICATION_NAME_PREFIX_ROOT = "blueprint-groot-oscar-canary-qualification-"
-EMPTY_SOURCE_PATCH_SHA256 = hashlib.sha256(b"").hexdigest()
-
-
-@dataclass(frozen=True)
-class _OwnerBinding:
-    id_path: Path
-    launched_id: str
-    qualification_manifest_path: Path | None = None
-    qualification_manifest_alias_path: Path | None = None
-    qualification_resource_name_prefix: str | None = None
-    qualification_watchdog_deadline_epoch: str | None = None
-
-
-def _read_bounded_regular_text(
-    path: Path,
-    *,
-    max_bytes: int,
-    required_mode: int | None = None,
-) -> str | None:
-    """Read a small regular file without following a symlink or device node."""
-
-    try:
-        before = path.lstat()
-    except OSError:
-        return None
-    if (
-        path.is_symlink()
-        or not stat.S_ISREG(before.st_mode)
-        or before.st_size <= 0
-        or before.st_size > max_bytes
-        or (
-            required_mode is not None
-            and stat.S_IMODE(before.st_mode) != required_mode
-        )
-    ):
-        return None
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        descriptor = os.open(path, flags)
-    except OSError:
-        return None
-    try:
-        opened = os.fstat(descriptor)
-        if (
-            not stat.S_ISREG(opened.st_mode)
-            or opened.st_size <= 0
-            or opened.st_size > max_bytes
-            or (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino)
-            or (
-                required_mode is not None
-                and stat.S_IMODE(opened.st_mode) != required_mode
-            )
-        ):
-            return None
-        payload = os.read(descriptor, max_bytes + 1)
-    except OSError:
-        return None
-    finally:
-        os.close(descriptor)
-    if not payload or len(payload) > max_bytes:
-        return None
-    try:
-        return payload.decode("utf-8")
-    except UnicodeError:
-        return None
-
-
-def _is_lower_hex(value: object, *, length: int) -> bool:
-    text = str(value or "")
-    return len(text) == length and all(character in "0123456789abcdef" for character in text)
-
-
-def _canonical_mapping_sha256(value: Mapping[str, Any]) -> str:
-    encoded = json.dumps(
-        dict(value), sort_keys=True, separators=(",", ":")
-    ).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
-
-
-def _lightweight_qualification_manifest_binding(
-    source: Path,
-    manifest: Mapping[str, Any],
-    *,
-    launched_id: str,
-) -> bool:
-    """Conservatively recognize a live qualification owner.
-
-    This is a protection-only check, not a release/admission validator. It repeats
-    the immutable identity fields needed to avoid reaping live work. Any uncertainty
-    returns ``False``.
-    """
-
-    if (
-        manifest.get("schema_version") not in QUALIFICATION_SESSION_SCHEMA_VERSIONS
-        or manifest.get("provider") != "vast"
-        or manifest.get("release_binding_status") != "bound"
-        or str(manifest.get("instance_id") or "") != launched_id
-        or manifest.get("continuing_spend") is not True
-    ):
-        return False
-    try:
-        if Path(str(manifest.get("job_dir") or "")).expanduser().resolve() != source.parent:
-            return False
-    except OSError:
-        return False
-
-    prefix = str(manifest.get("resource_name_prefix") or "")
-    resource_name = str(manifest.get("resource_name") or "")
-    if not prefix.startswith(QUALIFICATION_NAME_PREFIX_ROOT) or not resource_name.startswith(
-        prefix
-    ):
-        return False
-
-    nonce = str(manifest.get("launch_session_id") or "")
-    if not nonce or manifest.get("launch_session_nonce_sha256") != hashlib.sha256(
-        nonce.encode("utf-8")
-    ).hexdigest():
-        return False
-
-    image_digest = str(manifest.get("image_digest") or "")
-    image_ref = str(manifest.get("image_ref") or "")
-    source_commit = str(manifest.get("source_commit") or "")
-    if (
-        not image_digest.startswith("sha256:")
-        or not _is_lower_hex(image_digest.removeprefix("sha256:"), length=64)
-        or not image_ref.endswith("@" + image_digest)
-        or not _is_lower_hex(source_commit, length=40)
-        or not _is_lower_hex(manifest.get("bundle_sha256"), length=64)
-    ):
-        return False
-
-    release_binding = manifest.get("release_binding")
-    if not isinstance(release_binding, Mapping) or any(
-        release_binding.get(key) != manifest.get(key)
-        for key in ("image_ref", "image_digest", "source_commit")
-    ):
-        return False
-    release_schema = release_binding.get("schema_version")
-    if (
-        release_schema
-        not in {
-            LEGACY_QUALIFICATION_RELEASE_BINDING_SCHEMA_VERSION,
-            QUALIFICATION_RELEASE_BINDING_SCHEMA_VERSION,
-        }
-        or release_binding.get("source_patch_sha256") != EMPTY_SOURCE_PATCH_SHA256
-        or release_binding.get("runnable_platform") != "linux/amd64"
-        or not str(release_binding.get("required_cuda_version") or "")
-        or not str(release_binding.get("required_cuda_version_source") or "").startswith(
-            "image_config_env:"
-        )
-        or release_binding.get("release_evidence_status") != "completed"
-        or release_binding.get("thin_release_contract_status") != "passed"
-    ):
-        return False
-    model_assets_mode = release_binding.get("model_assets_mode")
-    if model_assets_mode is None and release_binding.get("models_externalized") is True:
-        model_assets_mode = "external"
-    externalized = release_binding.get("models_externalized") is True
-    embedded = release_binding.get("models_embedded_in_foundation") is True
-    if (
-        model_assets_mode not in {"external", "embedded"}
-        or (model_assets_mode == "external" and not externalized)
-        or (model_assets_mode == "embedded" and not embedded)
-        or externalized == embedded
-    ):
-        return False
-
-    if release_schema == QUALIFICATION_RELEASE_BINDING_SCHEMA_VERSION:
-        if (
-            not _is_lower_hex(release_binding.get("image_source_commit"), length=40)
-            or release_binding.get("image_source_commit") != source_commit
-            or not _is_lower_hex(
-                release_binding.get("orchestrator_source_commit"), length=40
-            )
-            or any(
-                not _is_lower_hex(release_binding.get(key), length=64)
-                for key in (
-                    "release_evidence_sha256",
-                    "thin_release_contract_sha256",
-                    "serverless_worker_contract_sha256",
-                )
-            )
-            or manifest.get("image_source_commit")
-            != release_binding.get("image_source_commit")
-            or manifest.get("orchestrator_source_commit")
-            != release_binding.get("orchestrator_source_commit")
-        ):
-            return False
-        runtime_identity = manifest.get("runtime_identity")
-        if not isinstance(runtime_identity, Mapping):
-            return False
-        identity_inputs = runtime_identity.get("identity_inputs")
-        if (
-            runtime_identity.get("schema_version")
-            != QUALIFICATION_RUNTIME_IDENTITY_SCHEMA_VERSION
-            or runtime_identity.get("status") != "bound"
-            or not _is_lower_hex(runtime_identity.get("image_source_commit"), length=40)
-            or not _is_lower_hex(
-                runtime_identity.get("orchestrator_source_commit"), length=40
-            )
-            or not isinstance(identity_inputs, Mapping)
-            or not identity_inputs
-            or runtime_identity.get("runtime_identity_sha256")
-            != _canonical_mapping_sha256(identity_inputs)
-            or runtime_identity.get("runtime_and_control_plane_commits_may_differ")
-            is not True
-            or runtime_identity.get("raw_secret_values_recorded") is not False
-        ):
-            return False
-
-    bootstrap = manifest.get("bootstrap")
-    if not isinstance(bootstrap, Mapping):
-        return False
-    for key in (
-        "provider_bootstrap_sha256",
-        "episode_bootstrap_sha256",
-        "control_script_sha256",
-        "refresh_installer_sha256",
-    ):
-        if not _is_lower_hex(bootstrap.get(key), length=64):
-            return False
-    if (
-        bootstrap.get("episode_auto_run") is not False
-        or isinstance(bootstrap.get("overlay_revision"), bool)
-        or not isinstance(bootstrap.get("overlay_revision"), int)
-        or int(bootstrap.get("overlay_revision") or 0) < 1
-        or not str(bootstrap.get("control_contract_version") or "")
-    ):
-        return False
-    return True
-
-
-def _validated_qualification_manifest(
-    id_path: Path, launched_id: str
-) -> tuple[Path, Path, str, str] | None:
-    """Return an adjacent, fully bound live Vast qualification manifest."""
-
-    for manifest_path in sorted(id_path.parent.glob("*.json")):
-        encoded = _read_bounded_regular_text(
-            manifest_path,
-            max_bytes=MAX_QUALIFICATION_MANIFEST_BYTES,
-            required_mode=0o600,
-        )
-        if encoded is None:
-            continue
-        try:
-            value = json.loads(encoded)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(value, Mapping):
-            continue
-        manifest = dict(value)
-        discovered_source = manifest_path.expanduser().absolute()
-        try:
-            source = manifest_path.parent.resolve(strict=True) / manifest_path.name
-        except OSError:
-            source = manifest_path.expanduser().absolute()
-        if not _lightweight_qualification_manifest_binding(
-            source,
-            manifest,
-            launched_id=launched_id,
-        ):
-            continue
-        watchdog_deadline_value = manifest.get("watchdog_deadline_epoch")
-        if isinstance(watchdog_deadline_value, bool) or not isinstance(
-            watchdog_deadline_value, (str, int, float)
-        ):
-            continue
-        try:
-            watchdog_deadline_epoch = float(watchdog_deadline_value)
-        except (TypeError, ValueError, OverflowError):
-            continue
-        if not 0 < watchdog_deadline_epoch < 1e20:
-            continue
-        if (
-            manifest.get("release_binding_status") == "bound"
-            and str(manifest.get("instance_id") or "") == launched_id
-            and manifest.get("continuing_spend") is True
-        ):
-            return (
-                source,
-                discovered_source,
-                str(manifest.get("resource_name_prefix") or ""),
-                str(watchdog_deadline_epoch),
-            )
-    return None
-
-
-def _iter_owner_bindings(
-    output_roots: Iterable[Path | str], filename: str
-) -> list[_OwnerBinding]:
-    """Return validated provider-owner bindings under configured output roots."""
-
-    found: list[_OwnerBinding] = []
-    seen: set[tuple[str, str, str]] = set()
-    for root in output_roots:
-        base = Path(root).expanduser()
-        if not base.is_dir():
-            continue
-        # **/object_store_real_run/<filename>, plus **/<filename> for Vast,
-        # from the one shared walk of this root (see _owner_records).
-        candidates = [
-            path for path in _owner_records(base)
-            if path.name == filename and (
-                path.parent.name == "object_store_real_run"
-                or filename == "started_vast_instance_id.txt"
-            )
-        ]
-        for path in candidates:
-            payload = _read_bounded_regular_text(path, max_bytes=MAX_OWNER_ID_BYTES)
-            launched_id = str(payload or "").strip()
-            if not launched_id:
-                continue
-            render_owner = path.parent.name == "object_store_real_run" and (
-                "pipeline" in path.parts
-            )
-            qualification_manifest_path = None
-            qualification_manifest_alias_path = None
-            qualification_resource_name_prefix = None
-            qualification_watchdog_deadline_epoch = None
-            if filename == "started_vast_instance_id.txt" and not render_owner:
-                qualification_manifest = _validated_qualification_manifest(
-                    path, launched_id
-                )
-                if qualification_manifest is not None:
-                    (
-                        qualification_manifest_path,
-                        qualification_manifest_alias_path,
-                        qualification_resource_name_prefix,
-                        qualification_watchdog_deadline_epoch,
-                    ) = qualification_manifest
-            if not render_owner and qualification_manifest_path is None:
-                continue
-            dedupe_key = (
-                str(path),
-                launched_id,
-                str(qualification_manifest_path or ""),
-            )
-            if dedupe_key in seen:
-                continue
-            seen.add(dedupe_key)
-            found.append(
-                _OwnerBinding(
-                    id_path=path,
-                    launched_id=launched_id,
-                    qualification_manifest_path=qualification_manifest_path,
-                    qualification_manifest_alias_path=qualification_manifest_alias_path,
-                    qualification_resource_name_prefix=(
-                        qualification_resource_name_prefix
-                    ),
-                    qualification_watchdog_deadline_epoch=(
-                        qualification_watchdog_deadline_epoch
-                    ),
-                )
-            )
-    return found
-
-
-def _iter_owner_id_files(
-    output_roots: Iterable[Path | str], filename: str
-) -> list[tuple[Path, str]]:
-    """Return validated provider-owner id files under configured output roots."""
-    return [
-        (binding.id_path, binding.launched_id)
-        for binding in _iter_owner_bindings(output_roots, filename)
-    ]
-
-
-def iter_started_pod_id_files(output_roots: Iterable[Path | str]) -> list[tuple[Path, str]]:
-    """RunPod ``(file_path, pod_id)`` pairs (see :func:`_iter_owner_id_files`)."""
-    return _iter_owner_id_files(output_roots, "started_pod_id.txt")
-
-
-WARM_SERVE_MARKER_FILENAME = "warm_serve_pod.json"
-TASK_EVALUATION_WATCHDOG_FILENAME = "groot_oscar_runpod_canary_watchdog.json"
-# Every owner record a guard pass looks for under an output root. One rule set
-# means one walk per root per pass (instead of one full ``**`` glob per
-# filename), and later passes in a process reread only changed directories.
-OWNER_RECORD_RULES = (
-    *(Rule(parent="object_store_real_run", name=filename) for filename in OWNER_ID_FILENAMES),
-    Rule(name="started_vast_instance_id.txt"),
-    Rule(name=WARM_SERVE_MARKER_FILENAME),
-    Rule(parent="independent_vast_watchdog", name=TASK_EVALUATION_WATCHDOG_FILENAME),
-)
-
-
-def _owner_records(base: Path) -> list[Path]:
-    """Owner records under ``base``; files are always read fresh by callers."""
-    return find_records([base], OWNER_RECORD_RULES)
-
-
-def find_expected_serve_pod_ids(
-    output_roots: Iterable[Path | str],
-    *,
-    now: float | None = None,
-    max_lease_seconds: int = DEFAULT_WARM_LEASE_SECONDS,
-) -> set[str]:
-    """Return only warm workers whose owner lease is still fresh."""
-
-    observed_at = _now() if now is None else float(now)
-    expected: set[str] = set()
-    for root in output_roots:
-        base = Path(root).expanduser()
-        if not base.is_dir():
-            continue
-        for path in (p for p in _owner_records(base) if p.name == WARM_SERVE_MARKER_FILENAME):
-            try:
-                payload = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                continue
-            if not isinstance(payload, Mapping):
-                continue
-            pod_id = str(payload.get("pod_id") or "").strip()
-            expires_at = _iso_to_epoch(payload.get("lease_expires_at"))
-            heartbeat_at = _iso_to_epoch(
-                payload.get("heartbeat_at") or payload.get("generated_at")
-            )
-            lease_fresh = bool(
-                (expires_at is not None and expires_at > observed_at)
-                or (
-                    heartbeat_at is not None
-                    and 0 <= observed_at - heartbeat_at <= max(1, max_lease_seconds)
-                )
-            )
-            if pod_id and payload.get("status") == "serving" and lease_fresh:
-                expected.add(pod_id)
-    return expected
-
-
-def list_process_cmdlines() -> list[str]:
-    """Return the command line of every running process (best-effort, injectable)."""
-    try:
-        completed = subprocess.run(
-            ["ps", "-eo", "args="],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-    except Exception:  # noqa: BLE001
-        return []
-    return [line for line in completed.stdout.splitlines() if line.strip()]
-
-
-def find_protected_pod_ids(
-    output_roots: Iterable[Path | str],
-    *,
-    process_cmdlines: Sequence[str],
-    now: float | None = None,
-) -> set[str]:
-    """Launched ids (RunPod pod / Vast instance) that must never be reaped because a
-    *live* owning process exists.
-
-    An owner-id file (``started_pod_id.txt`` / ``started_vast_instance_id.txt``) has
-    a live render owner when some running process's command line references that run.
-    A qualification owner additionally requires the exact validated manifest as the
-    value of ``--qualification-session-manifest``; directory prefixes and instance-id
-    substrings never establish qualification ownership. If the file exists but no
-    process references it, the launching run has died and the instance is an orphan
-    (eligible for reaping), not protected.
-    """
-    observed_at = _now() if now is None else float(now)
-    cmdlines = [c for c in process_cmdlines if isinstance(c, str)]
-    output_roots = tuple(output_roots)
-    protected = _task_evaluation_watchdog_owned_ids(
-        output_roots, process_cmdlines=cmdlines, now=observed_at
-    )
-    owner_files: list[_OwnerBinding] = []
-    for filename in OWNER_ID_FILENAMES:
-        owner_files.extend(_iter_owner_bindings(output_roots, filename))
-    qualification_targets = tuple(
-        str(candidate)
-        for binding in owner_files
-        for candidate in (
-            binding.qualification_manifest_path,
-            binding.qualification_manifest_alias_path,
-        )
-        if candidate is not None
-    )
-    qualification_out_dirs = tuple(
-        str(Path(candidate).parent)
-        for candidate in qualification_targets
-    )
-    for binding in owner_files:
-        path = binding.id_path
-        launched_id = binding.launched_id
-        qualification_manifest_path = binding.qualification_manifest_path
-        if qualification_manifest_path is not None:
-            qualification_deadline_is_live = (
-                float(binding.qualification_watchdog_deadline_epoch or 0) > observed_at
-            )
-            allocator_owner = any(
-                _cmd_option_references_exact_path(
-                    cmd,
-                    "--qualification-session-manifest",
-                    str(qualification_manifest_path),
-                    candidate_targets=qualification_targets,
-                )
-                for cmd in cmdlines
-            )
-            watchdog_owner = any(
-                _cmd_option_references_exact_value(
-                    cmd,
-                    "-m",
-                    "blueprint_pipeline.groot_oscar_runpod_watchdog",
-                )
-                and _cmd_option_references_exact_path(
-                    cmd,
-                    "--out-dir",
-                    str(qualification_manifest_path.parent),
-                    candidate_targets=qualification_out_dirs,
-                    reject_final_symlink=False,
-                )
-                and _cmd_option_references_exact_value(cmd, "--provider", "vast")
-                and _cmd_option_references_exact_value(
-                    cmd,
-                    "--pod-name-prefix",
-                    str(binding.qualification_resource_name_prefix or ""),
-                )
-                and _cmd_option_references_exact_value(
-                    cmd,
-                    "--deadline-epoch",
-                    str(binding.qualification_watchdog_deadline_epoch or ""),
-                )
-                and qualification_deadline_is_live
-                for cmd in cmdlines
-            )
-            if qualification_deadline_is_live and (allocator_owner or watchdog_owner):
-                protected.add(launched_id)
-            continue
-        job_dir = str(path.parent)
-        render_out_dir = (
-            str(path.parent.parent)
-            if path.parent.name == "object_store_real_run"
-            else ""
-        )
-        for cmd in cmdlines:
-            if (
-                _cmd_references_exact_token(cmd, launched_id)
-                or _cmd_references_path(cmd, job_dir)
-                or (
-                    render_out_dir
-                    and _cmd_references_path(cmd, render_out_dir)
-                )
-            ):
-                protected.add(launched_id)
-                break
-    return protected
-
-
-def _task_evaluation_watchdog_owned_ids(
-    output_roots: Iterable[Path | str], *, process_cmdlines: Sequence[str], now: float,
-    preparation_only: bool = False,
-) -> set[str]:
-    """Protect admitted allocations only while their exact watchdog lives.
-
-    These jobs use the canonical bounded Vast watchdog, not the historical G1
-    qualification manifest. An id file alone never protects an orphan. Match
-    the live process's module, output directory, provider, prefix and deadline;
-    expired or terminal watchdog records confer no protection.
-    """
-    protected: set[str] = set()
-    def watchdog_paths(root: Path | str) -> Iterable[Path]:
-        if preparation_only:
-            return Path(root).glob(TASK_EVALUATION_WATCHDOG_FILENAME)
-        # **/independent_vast_watchdog/<watchdog>.json from the shared walk.
-        return [
-            path for path in _owner_records(Path(root))
-            if path.name == TASK_EVALUATION_WATCHDOG_FILENAME
-            and path.parent.name == "independent_vast_watchdog"
-        ]
-
-    for root in output_roots:
-        for path in watchdog_paths(root):
-            text = _read_bounded_regular_text(path, max_bytes=MAX_QUALIFICATION_MANIFEST_BYTES)
-            if text is None or any(p.is_symlink() for p in path.parents):
-                continue
-            try:
-                value = json.loads(text)
-            except (ValueError, TypeError):
-                continue
-            if not isinstance(value, Mapping):
-                continue
-            deadline = value.get("deadline_epoch")
-            prefix = value.get("pod_name_prefix")
-            preparation = isinstance(prefix, str) and re.fullmatch(
-                r"blueprint-embodiment-preparation-[0-9a-f]{32}", prefix
-            ) is not None and value.get("resource_name_exact") == prefix
-            if ((preparation_only and not preparation)
-                    or value.get("schema_version") != "groot_oscar_runpod_canary_watchdog.v1"
-                    or value.get("status") != "armed" or value.get("provider") != "vast"
-                    or value.get("independent_process") is not True
-                    or value.get("pre_deadline_provider_mutation_allowed") is not False
-                    or value.get("provider_mutation_trigger") != "hard_deadline_only"
-                    or value.get("watchdog_out_dir") != str(path.parent.resolve())
-                    or not (type(deadline) is int or type(deadline) is float) or not now < deadline < now + 86400
-                    or not isinstance(prefix, str)
-                    or not (preparation or prefix.startswith("blueprint-task-evaluation-")
-                            or prefix.startswith("blueprint-adp009d-")
-                            or prefix == "blueprint-native-task-policy-canary-"
-                            or (prefix.startswith("blueprint-native-task-policy-canary-")
-                                and re.fullmatch(r"blueprint-[a-z0-9-]{1,60}-[0-9a-f]{32}", prefix)))
-                    or value.get("name_prefix") != prefix
-                    or (path.parent / "groot_oscar_runpod_canary_watchdog_cancel.json").exists()):
-                continue
-            launched_id = _read_bounded_regular_text(
-                path.parent / "started_vast_instance_id.txt", max_bytes=MAX_OWNER_ID_BYTES
-            )
-            if launched_id is None or not launched_id.strip().isdigit():
-                continue
-            if any(
-                _cmd_option_references_exact_value(cmd, "-m", "blueprint_pipeline.groot_oscar_runpod_watchdog")
-                and _cmd_option_references_exact_value(cmd, "--provider", "vast")
-                and _cmd_option_references_exact_value(cmd, "--pod-name-prefix", prefix)
-                and _cmd_option_references_exact_value(cmd, "--deadline-epoch", str(deadline))
-                and (not preparation or _cmd_option_references_exact_value(cmd, "--resource-name-exact", prefix))
-                and _cmd_option_references_exact_path(
-                    cmd, "--out-dir", str(path.parent), candidate_targets=(str(path.parent),)
-                )
-                for cmd in process_cmdlines
-            ):
-                protected.add(launched_id.strip())
-    return protected
-
-
-def find_embodiment_preparation_watchdog_ids(*, process_cmdlines: Sequence[str], now: float) -> set[str]:
-    """Read only canonical allocator watchdogs, never cached source/warm markers."""
-    roots = EMBODIMENT_PREPARATION_WORK_ROOT.glob(
-        "*/allocator/attempts/attempt_[0-9][0-9][0-9]/independent_vast_watchdog"
-    )
-    return _task_evaluation_watchdog_owned_ids(
-        roots, process_cmdlines=process_cmdlines, now=now, preparation_only=True
-    )
-
-
-def _cmd_references_exact_token(cmd: str, target: str) -> bool:
-    """Whether a command line contains ``target`` as a complete argument value."""
-
-    try:
-        tokens = shlex.split(cmd)
-    except ValueError:
-        tokens = cmd.split()
-    for token in tokens:
-        if token == target:
-            return True
-        if token.startswith("--") and "=" in token:
-            _, value = token.split("=", 1)
-            if value == target:
-                return True
-    return False
-
-
-def _resolved_path_identity(value: str | Path) -> Path:
-    path = Path(value).expanduser()
-    try:
-        return path.resolve(strict=True)
-    except OSError:
-        return Path(os.path.abspath(path))
-
-
-def _cmd_option_values(cmd: str, option: str) -> list[str]:
-    try:
-        tokens = shlex.split(cmd)
-    except ValueError:
-        tokens = cmd.split()
-    values: list[str] = []
-    for index, token in enumerate(tokens):
-        if token == option and index + 1 < len(tokens):
-            values.append(tokens[index + 1])
-        elif token.startswith(f"{option}="):
-            values.append(token.split("=", 1)[1])
-    return values
-
-
-def _cmd_option_references_exact_value(cmd: str, option: str, target: str) -> bool:
-    return bool(target) and target in _cmd_option_values(cmd, option)
-
-
-def _cmd_option_references_exact_path(
-    cmd: str,
-    option: str,
-    target: str,
-    *,
-    candidate_targets: Sequence[str],
-    reject_final_symlink: bool = True,
-) -> bool:
-    """Whether ``option`` names the exact absolute or component-relative path."""
-
-    values = _cmd_option_values(cmd, option)
-    target_path = _resolved_path_identity(target)
-    for value in values:
-        candidate = Path(value).expanduser()
-        # Directory symlink components are supported, but the manifest option
-        # itself must not be a symlink because qualification evidence forbids it.
-        if reject_final_symlink and candidate.is_symlink():
-            continue
-        if candidate.is_absolute():
-            if _resolved_path_identity(candidate) == target_path:
-                return True
-            continue
-        # ``ps`` exposes argv but not the launcher's cwd portably. Resolve a
-        # relative value against every discovered candidate and accept it only
-        # when its component suffix identifies this one manifest uniquely. A
-        # basename-only value is therefore safe when there is only one matching
-        # qualification, while duplicate basenames remain deliberately
-        # ambiguous. Component equality prevents attempt_047 from aliasing
-        # attempt_047_retry.
-        normalized = Path(os.path.normpath(str(candidate)))
-        parts = tuple(part for part in normalized.parts if part not in ("", "."))
-        if not parts or ".." in parts:
-            continue
-        matching_targets = set()
-        for item in candidate_targets:
-            # Retain the lexical path used to discover a manifest (including a
-            # configured symlink-root alias) for suffix matching, but collapse
-            # matches to their resolved identity before deciding uniqueness.
-            lexical = Path(os.path.abspath(Path(item).expanduser()))
-            if lexical.parts[-len(parts) :] == parts:
-                matching_targets.add(_resolved_path_identity(item))
-        if matching_targets == {target_path}:
-            return True
-    return False
-
-
-def _cmd_references_path(cmd: str, target: str) -> bool:
-    """Whether a command line refers to ``target`` (an absolute run path).
-
-    Matches the absolute path directly, and also a *relative* path token whose
-    suffix the absolute ``target`` ends with — so a job launched with
-    ``--out-dir output/site/...`` is still recognized as the owner of a run the
-    guard discovered by its absolute path. Erring toward a match keeps owned work
-    safe from reaping.
-    """
-    if target in cmd:
-        return True
-    for token in cmd.split():
-        if "/" not in token:
-            continue
-        candidate = token.strip().rstrip("/")
-        if len(candidate) >= 8 and (
-            target.endswith(candidate) or target.endswith("/" + candidate)
-        ):
-            return True
-    return False
-
-
 # ----------------------------- reap decision + action -----------------------------
 
 
@@ -1819,46 +958,6 @@ def terminate_instance(
             "verification_http": verification_http,
             "absence_verified": False,
             "reason": "digitalocean_droplet_absence_not_verified",
-        }
-    if inst.provider in {"gcp", "aws"}:
-        try:
-            from blueprint_pipeline.gpu_render_providers import get_render_provider
-
-            provider = get_render_provider(inst.provider)
-            result = provider.terminate(inst.id)
-        except Exception as exc:  # noqa: BLE001
-            return {
-                "status": "terminate_failed",
-                "absence_verified": False,
-                "error_type": type(exc).__name__,
-            }
-        if result.get("status") != "terminated":
-            return {
-                "status": "terminate_failed",
-                "absence_verified": False,
-                "provider_result_status": result.get("status"),
-            }
-        for attempt in range(max(1, verification_attempts)):
-            inventory = provider.billable_inventory(name_prefix="blueprint")
-            resources = inventory.get("resources")
-            if inventory.get("api_confirmed") is True and isinstance(resources, list):
-                live_ids = {
-                    str(row.get("instance_id") or "")
-                    for row in resources
-                    if isinstance(row, Mapping)
-                }
-                if inst.id not in live_ids:
-                    return {
-                        "status": "terminated",
-                        "absence_verified": True,
-                        "verification_attempts": attempt + 1,
-                    }
-            if attempt + 1 < max(1, verification_attempts):
-                time.sleep(max(0.0, verification_delay_seconds))
-        return {
-            "status": "terminate_unverified",
-            "absence_verified": False,
-            "reason": f"{inst.provider}_instance_absence_not_verified",
         }
     return {"status": "blocked", "reason": "unknown_provider"}
 
@@ -2121,18 +1220,6 @@ def build_json_report(
     }
 
 
-def default_output_roots() -> list[Path]:
-    from blueprint_pipeline.artifact_storage import default_artifact_cache_root, repo_output_root
-
-    roots: list[Path] = [default_artifact_cache_root()]
-    if os.environ.get("BLUEPRINT_ALLOW_REPO_OUTPUT", "").strip().lower() in {"1", "true", "yes"}:
-        repo_root = Path(__file__).resolve().parents[1]
-        for candidate in (repo_output_root(repo_root), Path.cwd() / "output"):
-            if candidate not in roots:
-                roots.append(candidate)
-    return roots
-
-
 # ----------------------------- CLI -----------------------------
 
 
@@ -2206,18 +1293,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"(default {DEFAULT_MAX_BOOTED_ORPHAN_SECONDS})"
         ),
     )
-    parser.add_argument(
-        "--output-root",
-        action="append",
-        default=None,
-        metavar="DIR",
-        help=(
-            "output tree to scan for object_store_real_run/started_pod_id.txt "
-            "ownership (repeatable; defaults to ./output and the repo output dir)"
-        ),
-    )
-    parser.add_argument("--embodiment-preparation-watchdogs", action="store_true",
-        help="Read exact allocator watchdogs under the fixed public-robot preparation workspace.")
     parser.add_argument("--timeout", type=int, default=30, help="per-request timeout seconds")
     parser.add_argument(
         "--require-provider",
@@ -2225,12 +1300,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         choices=PROVIDERS,
         default=[],
         help="Provider inventory that must be credentialed and query successfully; repeatable.",
-    )
-    parser.add_argument(
-        "--warm-lease-seconds",
-        type=int,
-        default=DEFAULT_WARM_LEASE_SECONDS,
-        help="Maximum age of a warm-worker heartbeat without an explicit lease expiry.",
     )
     parser.add_argument(
         "--billing-export",
@@ -2314,8 +1383,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         "runpod": runpod_key,
         "vast": vast_key,
         "digitalocean": do_token,
-        "gcp": "configured" if cloud_provider_configured("gcp") else None,
-        "aws": None,  # Retired; never discover credentials or query the account.
     }
     configured = {provider for provider, value in credentials.items() if value}
     required_providers = (
@@ -2362,26 +1429,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         timeout=args.timeout,
         required="digitalocean" in required_providers,
     )
-    gcp_instances, gcp_inventory = _inventory_query(
-        provider="gcp",
-        credential=credentials["gcp"],
-        fetch=lambda _credential, *, timeout: fetch_cloud_vm_instances("gcp", timeout=timeout),
-        timeout=args.timeout,
-        required="gcp" in required_providers,
-    )
-    aws_instances: list[dict[str, Any]] = []
-    aws_inventory = {
-        "provider": "aws", "required": "aws" in required_providers,
-        "credential_present": False, "status": "unavailable", "row_count": None,
-        "api_confirmed": False, "reason": "aws_provider_integration_removed",
-        "blockers": ["aws_provider_integration_removed"] if "aws" in required_providers else [],
-    }
     inventory_results = [
         runpod_inventory,
         vast_inventory,
         do_inventory,
-        gcp_inventory,
-        aws_inventory,
     ]
     inventory_blocked = any(result.get("blockers") for result in inventory_results)
     if not configured:
@@ -2393,21 +1444,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     instances = collect_instances(
         now=now, runpod_pods=runpod_pods, vast_instances=vast_instances,
         do_droplets=do_droplets,
-        gcp_instances=gcp_instances,
-        aws_instances=aws_instances,
     )
 
-    roots = [Path(p) for p in (args.output_root or default_output_roots())]
-    cmdlines = list_process_cmdlines()
-    protected = find_protected_pod_ids(roots, process_cmdlines=cmdlines)
-    if args.embodiment_preparation_watchdogs:
-        protected |= find_embodiment_preparation_watchdog_ids(process_cmdlines=cmdlines, now=now)
-    serve_pods = find_expected_serve_pod_ids(
-        roots,
-        now=now,
-        max_lease_seconds=max(1, args.warm_lease_seconds),
-    )
-    protected = protected | serve_pods
+    # Nothing launches a pod any more, so nothing owns one: every live allocation past its
+    # TTL is an orphan. (The owner-file protections went with the GPU lanes.)
+    protected: set[str] = set()
+    serve_pods: set[str] = set()
     spend_ledger = (
         update_spend_ledger(instances, ledger_path=Path(args.spend_ledger), now=now)
         if args.spend_ledger

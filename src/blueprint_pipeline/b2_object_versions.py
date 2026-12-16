@@ -27,7 +27,7 @@ class B2ObjectVersions:
 
     @classmethod
     def configured(cls) -> B2ObjectVersions:
-        from .task_evaluation_configured_scene_object_store import _artifact_object_store_client
+        from .artifact_object_store import _artifact_object_store_client
         return cls(*_artifact_object_store_client())
 
     def key(self, uri: str) -> str:

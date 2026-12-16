@@ -1,0 +1,44 @@
+[Unit]
+Description=Run the website jobs that wait on the host (company clips, then the simulation companies asked for)
+# A failed or killed run is recorded and reported (blueprint-unit-failure@.service).
+OnFailure=blueprint-unit-failure@%n.service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# One tick takes each approved capture's silent company clip (local ffmpeg). The simulation pass
+# for a site a deployment company asked for is added to this tick (website_tick). A hold or a
+# deploy's quiesce (both stop the timer) or a new release ends the tick between captures.
+TimeoutStartSec=2h
+User=blueprint
+Group=blueprint
+UMask=0077
+EnvironmentFile=/etc/blueprint/pipeline-control-plane.env
+Environment=BLUEPRINT_TASK_EVALUATION_CONTROL_PLANE_REPO=/opt/blueprint/task-evaluation-control-plane
+Environment=BLUEPRINT_TASK_EVALUATION_CONTROL_PLANE_PYTHON=/opt/blueprint/BlueprintCapturePipeline/.venv/bin/python
+Environment=BLUEPRINT_PUBSUB_HANDOFF_STORAGE_ROOT=/var/lib/blueprint/pubsub-handoffs
+ExecStart=/bin/bash -lc 'cd -P "$${BLUEPRINT_TASK_EVALUATION_CONTROL_PLANE_REPO}" || exit; exec env PYTHONPATH=src "$${BLUEPRINT_TASK_EVALUATION_CONTROL_PLANE_PYTHON}" -m blueprint_pipeline.website_tick --storage-root "$${BLUEPRINT_PUBSUB_HANDOFF_STORAGE_ROOT}"'
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallFilter=@system-service
+ReadWritePaths=/var/lib/blueprint
+TasksMax=512
+# It runs in system-blueprintbatch.slice, which bounds the batch units together. It is a batch job:
+# it goes before the always-on services and the money-safety units.
+Slice=system-blueprintbatch.slice
+MemoryMax=5.5G
+OOMScoreAdjust=200
+CPUQuota=200%
+Nice=10

@@ -11,12 +11,10 @@ both directions. The step that guards a wall now raises it as a type:
   the reviewed prices a purchase is bounded by.
 
 Both are ``ValueError`` whose text is the code it always was, so every existing ``except``, every stored
-code and every digest is unchanged. Two existing types are walls as they stand: the paid-resource
-chokepoint's ``PaidResourceAdmissionBlocked`` (a ``RuntimeError``, whatever its blockers) and the Atlas
-worker's withdrawal (``atlas_preparation_job_control._Withdrawn``).
+code and every digest is unchanged. One existing type is a wall as it stands: the paid-resource
+chokepoint's ``PaidResourceAdmissionBlocked`` (a ``RuntimeError``, whatever its blockers).
 
-This module only names the walls. The Atlas preview step decides by them (``wall_kind`` first, 2026-11-24:
-``website_atlas_preview._failed_step``), and keeps a typed wall on the job, since its code's words may name none.
+This module only names the walls. A step decides by them (``wall_kind`` first), since a code's words may name none.
 ``hard_stop_kind`` stays the keyword backstop for a code nobody typed.
 
 Standard library only; no I/O.
@@ -76,10 +74,7 @@ def wall_kind(error: BaseException) -> str | None:
     """``PRIVACY_RIGHTS`` or ``MONEY`` when ``error`` is a wall by its type, else None. Never reads a code."""
     if isinstance(error, HardStop):
         return error.kind
-    from .atlas_preparation_job_control import _Withdrawn
     from .paid_resource_admission import PaidResourceAdmissionBlocked
-    if isinstance(error, _Withdrawn):
-        return PRIVACY_RIGHTS
     if isinstance(error, PaidResourceAdmissionBlocked):
         return MONEY
     return None

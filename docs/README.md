@@ -1,35 +1,26 @@
-# Documentation Authority
+# Documentation
 
-## Active Program
+This repo is the packet factory for a job's video. A site posts a job from its
+description, the video is optional, and when a deployment company asks for it
+the pipeline builds a simulation of the site with SpAItial Proxima-1, the only
+reconstruction and simulation provider. The plan is
+[`architecture/proxima-only-pipeline.md`](architecture/proxima-only-pipeline.md).
 
-One program is active (see the shared block of `../PLATFORM_CONTEXT.md`): the
-free beta's job packet (owner direction 2026-11-12), whose site side lives in
-`Blueprint-WebApp`.
+Start here:
 
-Active execution documents are limited to:
+1. [`SYSTEM_MAP.md`](SYSTEM_MAP.md): what runs, and what each piece may touch.
+2. [`architecture/proxima-only-pipeline.md`](architecture/proxima-only-pipeline.md): the plan.
+3. [`architecture/metered-spend.md`](architecture/metered-spend.md): money, the per-job cap and the SpAItial row.
+4. [`architecture/job-retry-and-deadlines.md`](architecture/job-retry-and-deadlines.md): how a failed job is retried.
+5. [`OPERATOR_DOOR.md`](OPERATOR_DOOR.md): how an operator request reaches the host.
+6. [`runbooks/`](runbooks/): operations that remain (capacity, break-glass, billing audit, release retention).
+7. [`DOCTRINE_PRECEDENCE.md`](DOCTRINE_PRECEDENCE.md) and the root `AGENTS.md`: what binds an agent.
 
-1. [`architecture/source-of-truth-map.md`](architecture/source-of-truth-map.md)
-2. [`architecture/ai-onboarding-map.md`](architecture/ai-onboarding-map.md)
-3. [`DOCTRINE_PRECEDENCE.md`](DOCTRINE_PRECEDENCE.md)
+Policy records kept because they are rights, consent, retention or licence
+decisions: the `BETA_DATA_*` policies, `SECRET_ARTIFACT_DISCLOSURE_POLICY.md`,
+`runtime_dependency_license_policy.json`.
 
-Root `AGENTS.md`, `PLATFORM_CONTEXT.md`, and
-`WORLD_MODEL_STRATEGY_CONTEXT.md` remain binding.
-
-## Status Of Other Documentation
-
-Every other file under `docs/` is one of:
-
-- a stable contract or runbook used by an active job-packet dependency;
-- a compatibility document required to keep existing readers and operations
-  working;
-- a record of a rights, consent or licence decision.
-
-Those files are not independent roadmap authority. Their existence does not
-authorize work. An agent may use one only after recording which job-packet
-step it directly unblocks.
-Finished audits, launch rounds and one-off notes are removed from the tree once
-nothing reads them; git history keeps them.
-
-Do not delete schemas, evidence snapshots, readers, or safety/paid-resource
-runbooks merely to make the tree look focused. De-promotion is enforced by the
-active-document list; compatibility remains readable.
+The 2026-12-16 simplification removed the documents of the lanes that went
+(reconstruction, scene configuration, policy runs, GPU fleets, team scenes);
+git history keeps them. Some operations documents still mention those lanes'
+records because the host may still hold them; withdrawal still deletes them.

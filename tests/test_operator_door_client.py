@@ -9,7 +9,6 @@ import importlib.util
 import hashlib
 import io
 import json
-import re
 import sys
 import threading
 from contextlib import redirect_stdout
@@ -112,34 +111,8 @@ def test_notifier_repair_client_requires_and_preserves_expected_identity(door: d
     assert _run("unit", "repair-notifier-binding", "blueprint-pipeline-control-plane.service")[0] == 2
 
 
-def test_lane_scratch_client_submits_bounded_commands(door: dict[str, Any]) -> None:
-    digest = "sha256:" + "a" * 64
-    def submitted(out: str) -> dict[str, Any]:
-        request_id = json.loads(out)["id"]
-        path = door["state"] / "requests" / "pending" / f"{request_id}.json"
-        return json.loads(path.read_text(encoding="utf-8"))["request"]
-
-    code, out = _run("lane-scratch", "ls", "g1", "--root", "work", "--limit", "10", "--offset", "20")
-    assert code == 0
-    assert submitted(out) == {"kind": "lane-scratch", "action": "ls", "lane": "g1",
-                              "root": "work", "limit": 10, "offset": 20}
-    code, out = _run("lane-scratch", "renew", "g1", "run-1", "--root", "inputs", "--owner", "agent-1",
-                     "--digest", digest, "--for", "2d")
-    assert code == 0
-    assert submitted(out)["ttl_seconds"] == 172800
-    code, out = _run("lane-scratch", "release", "g1", "run-1", "--root", "work", "--owner", "agent-1",
-                     "--digest", digest)
-    assert code == 0 and submitted(out)["action"] == "release"
 
 
-def test_legacy_owner_census_client_submits_only_fixed_report_kind(door: dict[str, Any]) -> None:
-    object.__setattr__(door["config"], "owner_census_decisions_enabled", 1)
-    code, out = _run("legacy-owner-census")
-    assert code == 0
-    request_id = json.loads(out)["id"]
-    path = door["state"] / "requests" / "pending" / f"{request_id}.json"
-    assert json.loads(path.read_text(encoding="utf-8"))["request"] == {
-        "kind": "legacy-owner-census"}
 
 
 def test_unauthorized_exits_3(door: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -677,29 +650,8 @@ def test_usage_without_a_capacity_summary_exits_1(door: dict[str, Any], capsys: 
     assert code == 1 and out == ""
     assert "capacity_unavailable:FileNotFoundError" in capsys.readouterr().err
 
-def test_retire_scene_workspace_spools_a_plan_or_an_apply(door: dict[str, Any]) -> None:
-    code, out = _run("retire-scene-workspace", "site-capture-1")
-    spooled = json.loads((door["state"] / "requests" / "pending" / f"{json.loads(out)['id']}.json").read_text())
-    assert code == 0 and spooled["request"] == {"kind": "retire-scene-workspace", "scene_id": "site-capture-1",
-                                                "apply": False}
-    code, out = _run("retire-scene-workspace", "site-capture-1", "--bucket", "blueprint-8c1ca.appspot.com", "--apply")
-    spooled = json.loads((door["state"] / "requests" / "pending" / f"{json.loads(out)['id']}.json").read_text())
-    assert code == 0 and spooled["request"] == {"kind": "retire-scene-workspace", "scene_id": "site-capture-1",
-                                                "bucket": "blueprint-8c1ca.appspot.com", "apply": True}
 
 
-@pytest.mark.parametrize(("status", "exit_code"), [("planned", 0), ("retired", 0), ("retained", 1), ("failed", 1)])
-def test_waiting_on_a_retirement_exits_by_its_outcome(door: dict[str, Any], status: str, exit_code: int) -> None:
-    code, out = _run("retire-scene-workspace", "site-capture-1")
-    request_id = json.loads(out)["id"]
-    results = door["state"] / "requests" / "results"
-    (results / f"{request_id}.json").write_text(json.dumps({"status": "launched", "unit": "u.service"}))
-    outcome = {"status": status, "code": "pinned" if status == "retained" else None, "exit_code": 0}
-    (results / f"{request_id}.outcome.json").write_text(json.dumps(outcome))
-
-    code, out = _run("request", request_id, "--wait", "--poll", "0.05", "--timeout", "5")
-
-    assert code == exit_code and json.loads(out)["outcome"] == outcome  # a retained scene says why
 
 
 def test_waiting_on_notifier_repair_accepts_its_success_outcome(door: dict[str, Any]) -> None:
@@ -714,52 +666,14 @@ def test_waiting_on_notifier_repair_accepts_its_success_outcome(door: dict[str, 
     assert code == 0 and json.loads(out)["outcome"] == outcome
 
 
-def test_client_submits_a_canonical_scene_restore(door: dict[str, Any]) -> None:
-    code, out = _run("restore-scene-workspace", "scene-1", "--bucket", "blueprint-8c1ca.appspot.com")
-    request_id = json.loads(out)["id"]
-    spooled = json.loads((door["state"] / "requests" / "pending" / f"{request_id}.json").read_text())
-    assert code == 0 and spooled["request"] == {"kind": "restore-scene-workspace", "scene_id": "scene-1",
-                                                "bucket": "blueprint-8c1ca.appspot.com"}
 
 
-def test_client_submits_one_canary_attempt_s_provider_output_resume(door: dict[str, Any]) -> None:
-    code, out = _run("provider-output-resume", "activation-1", "3", "--ingest")
-    request_id = json.loads(out)["id"]
-    spooled = json.loads((door["state"] / "requests" / "pending" / f"{request_id}.json").read_text())
-    assert code == 0 and spooled["request"] == {"kind": "provider-output-resume", "run": "activation-1",
-                                                "attempt": 3, "ingest": True}
 
 
-def test_client_submits_a_parked_delivery_retirement_as_a_plan_or_an_apply(door: dict[str, Any]) -> None:
-    capture = "bucket/scenes/site-a/captures/walkthrough-a"
-    for extra, apply in (((), False), (("--apply",), True)):
-        code, out = _run("retire-parked-delivery", capture, "--approval-evidence", "owner: retire the 7", *extra)
-        request_id = json.loads(out)["id"]
-        assert re.fullmatch(r"\d{8}T\d{6}Z-retire-parked-delivery-[0-9a-f]{8}", request_id)
-        spooled = json.loads((door["state"] / "requests" / "pending" / f"{request_id}.json").read_text())
-        assert code == 0 and spooled["request"] == {"kind": "retire-parked-delivery", "capture": capture,
-                                                    "approval_evidence": "owner: retire the 7", "apply": apply}
 
 
-@pytest.mark.parametrize(("status", "exit_code"), [("planned", 0), ("retired", 0), ("already_retired", 0),
-                                                   ("refused", 1), ("failed", 1)])
-def test_waiting_on_a_parked_delivery_retirement_exits_by_its_outcome(door: dict[str, Any], status: str,
-                                                                      exit_code: int) -> None:
-    code, out = _run("retire-parked-delivery", "bucket/scenes/site-a/captures/walkthrough-a",
-                     "--approval-evidence", "owner", "--apply")
-    request_id = json.loads(out)["id"]
-    results = door["state"] / "requests" / "results"
-    (results / f"{request_id}.json").write_text(json.dumps({"status": "launched", "unit": "u.service"}))
-    outcome = {"status": status, "code": "parked_delivery_not_parked" if status == "refused" else None,
-               "exit_code": 0 if exit_code == 0 else 2}
-    (results / f"{request_id}.outcome.json").write_text(json.dumps(outcome))
-    code, out = _run("request", request_id, "--wait", "--poll", "0.05", "--timeout", "5")
-    assert code == exit_code and json.loads(out)["outcome"] == outcome
 
 
-def test_a_retirement_needs_the_operate_scope(door: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("BLUEPRINT_OPERATOR_DOOR_TOKEN", READ_ONLY)
-    assert _run("retire-scene-workspace", "site-capture-1")[0] == 3
 
 
 def test_historical_unit_acceptance_is_not_objective_completion():
@@ -768,159 +682,18 @@ def test_historical_unit_acceptance_is_not_objective_completion():
     assert client._terminal({"observed_outcome": {"status": "observed_failed"}}) is False
 
 
-@pytest.mark.parametrize("dispatch", [False, True])
-def test_selected_handoff_cli_defaults_to_inspect_and_dispatch_requires_flag(
-    door: dict[str, Any], dispatch: bool
-) -> None:
-    from tests.test_operator_door_requests import _selected_request
-
-    body = _selected_request()
-    body.pop("kind")
-    body.pop("mode")
-    selector = door["base"] / "selected.json"
-    selector.write_text(json.dumps(body))
-    args = ["selected-handoff", "--selector-file", str(selector)]
-    if dispatch:
-        args.append("--dispatch")
-    code, out = _run(*args)
-    assert code == 0
-    request_id = json.loads(out)["id"]
-    request = json.loads(
-        (door["state"] / "requests" / "pending" / f"{request_id}.json").read_text()
-    )["request"]
-    assert request == {
-        **body,
-        "kind": "selected-handoff",
-        "mode": "dispatch" if dispatch else "inspect",
-    }
 
 
-def test_selected_handoff_cli_refuses_oversized_input_and_read_only_actor(
-    door: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from tests.test_operator_door_requests import _selected_request
-
-    selector = door["base"] / "selected.json"
-    selector.write_text(" " * 4097)
-    assert _run("selected-handoff", "--selector-file", str(selector))[0] == 2
-    assert not list((door["state"] / "requests" / "pending").iterdir())
-    body = _selected_request()
-    body.pop("kind")
-    body.pop("mode")
-    selector.write_text(json.dumps(body))
-    monkeypatch.setenv("BLUEPRINT_OPERATOR_DOOR_TOKEN", READ_ONLY)
-    assert _run("selected-handoff", "--selector-file", str(selector), "--dispatch")[0] == 3
-    assert not list((door["state"] / "requests" / "pending").iterdir())
 
 
-@pytest.mark.parametrize("dispatch", [False, True])
-@pytest.mark.parametrize("status,exit_code,expected", [("completed", 0, 0), ("completed", 1, 1), ("failed", 0, 1)])
-def test_waiting_on_selected_handoff_reports_command_outcome(
-    door: dict[str, Any], dispatch: bool, status: str, exit_code: int, expected: int
-) -> None:
-    from tests.test_operator_door_requests import _selected_request
-
-    body = _selected_request()
-    body.pop("kind")
-    body.pop("mode")
-    selector = door["base"] / "selected-wait.json"
-    selector.write_text(json.dumps(body))
-    args = ["selected-handoff", "--selector-file", str(selector)]
-    if dispatch:
-        args.append("--dispatch")
-    accepted, output = _run(*args)
-    assert accepted == 0
-    request_id = json.loads(output)["id"]
-    root = door["state"] / "requests"
-    (root / "pending" / f"{request_id}.json").rename(root / "completed" / f"{request_id}.json")
-    outcome = {"status": status, "exit_code": exit_code}
-    (root / "results" / f"{request_id}.outcome.json").write_text(json.dumps(outcome))
-    code, output = _run("request", request_id, "--wait", "--poll", "0.05", "--timeout", "5")
-    assert code == expected
-    assert json.loads(output)["outcome"] == outcome
 
 
-def test_selected_handoff_cli_links_explicit_recovery_and_keeps_selector_plain(door):
-    from tests.test_operator_door_requests import _selected_request
-    body = {key: value for key, value in _selected_request().items() if key not in {"kind", "mode"}}
-    selector = door["base"] / "selected-resume.json"
-    selector.write_text(json.dumps(body))
-    prior = "20261009T154718Z-selected-handoff-9ef60661"
-    args = ["selected-handoff", "--selector-file", str(selector), "--resume-request", prior]
-    assert _run(*args)[0] == 2
-    assert not list((door["state"] / "requests" / "pending").iterdir())
-    code, output = _run(*args, "--dispatch")
-    assert code == 0
-    request_id = json.loads(output)["id"]
-    request = json.loads((door["state"] / "requests" / "pending" / f"{request_id}.json").read_text())["request"]
-    assert request == {**body, "kind": "selected-handoff", "mode": "dispatch", "resume_request_id": prior}
-    assert json.loads(_run(*args, "--dispatch")[1])["id"] == request_id
-    selector.write_text(json.dumps({**body, "resume_request_id": prior}))
-    assert _run(*args, "--dispatch")[0] == 2
 
 
-@pytest.mark.parametrize("mode", ["atlas-status", "atlas-retry", "preparation-resume", "preparation-reissue"])
-def test_selected_atlas_cli_requires_explicit_snapshot_review_and_excludes_native_dispatch(door, mode):
-    from tests.test_operator_door_requests import _selected_request
-    body = {key: value for key, value in _selected_request().items() if key not in {"kind", "mode"}}
-    selector = door["base"] / "selected-atlas.json"
-    selector.write_text(json.dumps(body))
-    args = ["selected-handoff", "--selector-file", str(selector),
-            {"preparation-resume": "--resume-preparation",
-             "preparation-reissue": "--reissue-preparation"}.get(mode, "--" + mode)]
-    retry = mode != "atlas-status"
-    digest = "sha256:" + "c" * 64
-    if retry:
-        assert _run(*args)[0] == 2
-        args += ["--atlas-status-digest", digest]
-    else:
-        assert _run(*args, "--atlas-status-digest", digest)[0] == 2
-    code, output = _run(*args)
-    assert code == 0
-    request_id = json.loads(output)["id"]
-    request = json.loads((door["state"] / "requests" / "pending" / f"{request_id}.json").read_text())["request"]
-    assert request == {**body, "kind": "selected-handoff", "mode": mode,
-                       **({"atlas_status_digest": digest} if retry else {})}
-    with pytest.raises(SystemExit) as conflict:
-        _run(*args, "--dispatch")
-    assert conflict.value.code == 2
-    assert _run(*args, "--resume-request", "20261009T154718Z-selected-handoff-9ef60661")[0] == 2
 
 
-@pytest.mark.parametrize("flags,acts", [
-    ([], False), (["--atlas-status"], False), (["--dispatch"], True),
-    (["--atlas-retry", "--atlas-status-digest", "sha256:" + "c" * 64], True),
-])
-def test_a_repeated_selected_handoff_reading_runs_again_and_an_action_does_not(door, flags, acts):
-    """2026-11-20: after the deploy that fixed the drawer job, --atlas-status handed back the 03:09Z refusal."""
-    from tests.test_operator_door_requests import _selected_request
-    body = {key: value for key, value in _selected_request().items() if key not in {"kind", "mode"}}
-    selector = door["base"] / "selected-repeat.json"
-    selector.write_text(json.dumps(body))
-    args = ["selected-handoff", "--selector-file", str(selector), *flags]
-    first, second = (json.loads(_run(*args)[1])["id"] for _ in range(2))
-    assert (first == second) is acts
-    pending = list((door["state"] / "requests" / "pending").glob("*.json"))
-    assert len(pending) == (1 if acts else 2)
 
 
-def test_selected_handoff_cli_discovers_original_selectors_without_execution(door):
-    from tests.test_operator_door_requests import _selected_request
-    fields = {"bucket", "scene_id", "capture_id", "marker_generation"}
-    body = {key: value for key, value in _selected_request().items() if key in fields}
-    selector = door["base"] / "selected-discovery.json"
-    selector.write_text(json.dumps(body))
-    args = ["selected-handoff", "--selector-file", str(selector), "--discover-selector"]
-    code, output = _run(*args)
-    assert code == 0
-    request_id = json.loads(output)["id"]
-    request = json.loads((door["state"] / "requests" / "pending" / f"{request_id}.json").read_text())["request"]
-    assert request == {**body, "kind": "selected-handoff", "mode": "discover-selector"}
-    for flag in ("--dispatch", "--atlas-status", "--atlas-retry"):
-        with pytest.raises(SystemExit):
-            _run(*args, flag)
-    assert _run(*args, "--atlas-status-digest", "sha256:" + "c" * 64)[0] == 2
-    assert _run(*args, "--resume-request", "20261009T154718Z-selected-handoff-9ef60661")[0] == 2
 
 
 def test_the_client_has_no_scene_window_extension_command() -> None:

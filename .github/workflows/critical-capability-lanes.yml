@@ -9,11 +9,6 @@ on:
         type: choice
         options:
           - pubsub_emulator_integration
-          - native_lerobot_export
-      native_lerobot_export_dir:
-        description: "Absolute export path on the prepared LeRobot runner."
-        required: false
-        type: string
 
 jobs:
   pubsub-emulator-integration:
@@ -34,7 +29,7 @@ jobs:
       - name: Install frozen Pub/Sub integration dependencies
         run: |
           uv lock --check
-          uv sync --frozen --extra dev --extra cloud
+          uv sync --frozen --extra dev
 
       - name: Run emulator round trip
         env:
@@ -51,45 +46,5 @@ jobs:
           path: |
             ${{ runner.temp }}/blueprint-ci/critical-lanes/pubsub_emulator_integration.json
             ${{ runner.temp }}/blueprint-ci/critical-lanes/pubsub_emulator_round_trip_source.json
-          if-no-files-found: error
-          retention-days: 7
-
-  native-lerobot-export:
-    if: inputs.lane == 'native_lerobot_export'
-    name: Native LeRobot export round trip
-    runs-on: [self-hosted, linux, blueprint-native-lerobot]
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
-        with:
-          version: "0.10.7"
-          python-version: "3.12"
-
-      - name: Install frozen native LeRobot dependencies
-        run: |
-          uv lock --check
-          uv sync --frozen --extra dev --extra groot-libero-cpu
-
-      - name: Require native round trip
-        env:
-          NATIVE_LEROBOT_EXPORT_DIR: ${{ inputs.native_lerobot_export_dir }}
-        run: |
-          test -n "${NATIVE_LEROBOT_EXPORT_DIR}"
-          uv run python scripts/run_native_lerobot_export_probe.py \
-            --export-dir "${NATIVE_LEROBOT_EXPORT_DIR}" \
-            --output "${{ runner.temp }}/blueprint-ci/critical-lanes/native_lerobot_export.json"
-
-      - name: Upload native LeRobot evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: native-lerobot-export-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/blueprint-ci/critical-lanes/native_lerobot_export.json
-            ${{ runner.temp }}/blueprint-ci/critical-lanes/native_lerobot_export_source_manifest.json
           if-no-files-found: error
           retention-days: 7

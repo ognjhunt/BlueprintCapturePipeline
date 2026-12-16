@@ -6,7 +6,7 @@ Status: `declared_validator_enforced_operator_signoff_required`
 This is the machine-checked beta retention policy for the 100-external-user
 launch model. The canonical JSON artifact is
 `docs/beta_data_retention_policy_2026-07-09.json`; the validator is
-`python scripts/validate_beta_capacity_storage.py`.
+`python a removed file`.
 
 ## Collection-Terms Clarification — October 16, 2026
 

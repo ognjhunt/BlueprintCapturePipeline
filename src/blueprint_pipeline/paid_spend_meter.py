@@ -27,27 +27,6 @@ job, so they are read where they are, not copied:
     too (``admitted_since``): the report names the bytes of each journal file
     it read, so a grant counts once, in the report or after it, whatever either
     clock says. ``record_settlement`` is the matching settlement record.
-``beta_policy_screening`` (screening ledger)
-    Each attempt in ``screening_ledger.v1.json``: held at its cap while
-    reserved or committed without a verified settlement, then its settled
-    cost (``beta_policy_screening_settlement.settled_cost``).
-``atlas`` (World Labs attempt records)
-    Each Atlas attempt that ``provider_spend_alerts.observe_world_labs_spend``
-    counts: a completed operation at its reviewed price, one whose outcome is
-    unknown held at that price (``atlas_spend_settlement``). Its settlement is
-    also journaled (``atlas_spend_settlement.journal_atlas_purchase``, keyed
-    by its reservation's binding): the purchase counts once, from the scan while
-    its records are on disk and from the journal once its workspace is retired.
-``openai_settlement`` (the OpenAI settlements each job keeps)
-    The OpenAI calls of a job's Atlas stage (planners, reviews, image edits)
-    that ``provider_spend_alerts.observe_openai_job_settlements`` finds settled
-    with the WebApp, summed per job at their settled cost. The account still
-    counts OpenAI from the organization's bill; these rows say which job spent it.
-    A call the journal also settled (``website_task_context.meter_preparation_settlement``)
-    counts once, here; the journal's record keeps it attributed once the job's
-    workspace is retired and its receipts are gone.
-    ARTISAN records the usage retained by its authoring attempt directly in
-    the journal (``artisan_anthropic_month``), outside this scan.
 ``webapp_overhead`` (the WebApp's own paid agent runs)
     The first look, brief reading and the WebApp's other agent runs, per run
     kind and provider for the month (``provider_spend_alerts.observe_webapp_overhead``).
@@ -98,13 +77,8 @@ METER_ROOT_ENV = "BLUEPRINT_PAID_SPEND_METER_ROOT"
 JOB_ID_ENV = "BLUEPRINT_PAID_SPEND_JOB_ID"
 #: Used only where the control-plane state directory exists (the host).
 DEFAULT_METER_ROOT = Path("/var/lib/blueprint/pipeline-control-plane/paid-spend-meter")
-SCREENING_QUEUE_ROOT_ENV = "BLUEPRINT_BETA_POLICY_SCREENING_QUEUE_ROOT"
-DEFAULT_SCREENING_QUEUE_ROOT = Path("/var/lib/blueprint/pipeline-control-plane/beta-policy-screening")
 UNATTRIBUTED = "unattributed"
 SOURCE_JOURNAL = "paid_resource_admission"
-SOURCE_SCREENING = "beta_policy_screening"
-SOURCE_ATLAS = "atlas"
-SOURCE_OPENAI = "openai_settlement"
 SOURCE_OVERHEAD = "webapp_overhead"
 ARTISAN_OPENAI_METER_PREFIX = "artisan-openai-call:"
 #: The job key of a named overhead row: spend that belongs to no job and still counts toward the account.
@@ -157,18 +131,9 @@ _CENT = Decimal("0.000001")
 RESOURCE_CLASS_PROVIDERS = {
     "cloud_run_cpu_job": "gcp",
     "fullenrich_work_email": "fullenrich",
-    "lambda_provider_adapter": "lambda",
     "openai_api_candidate": "openai",
     "parallel_findall": "parallel",
-    "provider_reconstruction_api": "world_labs",
-    "runpod_live_execution": "runpod",
-    "runpod_provider_adapter": "runpod",
-    "runpod_serverless_active_worker": "runpod",
-    "runpod_wam_async": "runpod",
-    "skypilot_vast_pilot": "vast",
-    "unitree_unifolm_runpod": "runpod",
-    "vast_provider_adapter": "vast",
-    "vast_wam_async": "vast",
+    "provider_reconstruction_api": "spaitial",
 }
 
 
@@ -570,42 +535,6 @@ def _epoch(value: Any) -> float | None:
     return parsed.timestamp() if parsed.tzinfo is not None else None
 
 
-def atlas_rows(world_labs: Mapping[str, Any] | None) -> list[dict[str, Any]]:
-    """Atlas attempts as ``observe_world_labs_spend`` counted them, one row per attempt."""
-
-    rows = []
-    for charge in (world_labs or {}).get("charges") or []:
-        if not isinstance(charge, Mapping):
-            continue
-        price, at = money(charge.get("usd")), _epoch(charge.get("at_epoch"))
-        if price is None or at is None:
-            continue
-        held = charge.get("held") is True
-        rows.append({"source": SOURCE_ATLAS, "job_id": job_key(charge.get("job_id")),
-                     "meter_key": str(charge.get("attempt") or f"atlas:{at}"),
-                     "resource_class": "provider_reconstruction_api", "provider": "world_labs",
-                     "held_usd": price if held else None, "settled_usd": None if held else price,
-                     "settled_at_epoch": None if held else at, "status": "held" if held else "settled"})
-    return rows
-
-
-def openai_rows(openai: Mapping[str, Any] | None) -> list[dict[str, Any]]:
-    """Each job's settled OpenAI calls as ``observe_openai_job_settlements`` summed them, one row per job."""
-
-    rows = []
-    for charge in (openai or {}).get("job_charges") or []:
-        if not isinstance(charge, Mapping):
-            continue
-        price, at = money(charge.get("usd")), _epoch(charge.get("at_epoch"))
-        if price is None or at is None:
-            continue
-        rows.append({"source": SOURCE_OPENAI, "job_id": job_key(charge.get("job_id")),
-                     "meter_key": str(charge.get("attempt") or f"openai:{at}"),
-                     "resource_class": "openai_api_candidate", "provider": "openai",
-                     "held_usd": None, "settled_usd": price, "settled_at_epoch": at, "status": "settled"})
-    return rows
-
-
 def overhead_rows(overhead: Mapping[str, Any] | None) -> list[dict[str, Any]]:
     """The WebApp's named overhead for the month, one settled row per name and provider."""
 
@@ -757,8 +686,7 @@ def meter_view(rows: Iterable[Mapping[str, Any]], *, now: float, gaps: Iterable[
                        "old_unsettled_held_usd": old_total,
                        "by_source": {name: dict(amounts) for name, amounts in totals["by_source"].items()},
                        "held_outside_provider_readings_usd": sum(
-                           (amounts["held_usd"] for name, amounts in totals["by_source"].items() if name != SOURCE_ATLAS),
-                           Decimal(0)),
+                           (amounts["held_usd"] for amounts in totals["by_source"].values()), Decimal(0)),
                        "by_provider_settled_usd": dict(totals["by_provider_settled_usd"]),
                        "overhead_by_provider_settled_usd": dict(overhead_by_provider)},
             "gaps": sorted(set(gaps)), "complete": not list(gaps)}
@@ -781,9 +709,8 @@ __all__ = [
     "JOURNAL_FILE_MODE", "JOURNAL_UNWRITABLE", "JournalUnreadable", "JournalUnwritable", "MAXIMUM_COST_FIELD",
     "NEAR_CAP_GAP", "NEAR_CAP_JOURNAL_FILE_BYTES", "ROLL_JOURNAL_FILE_BYTES", "UNPRICED_HOLD_BASIS", "covered_by_bill",
     "METER_ROOT_ENV", "RESOURCE_CLASS_PROVIDERS",
-    "BILLABLE_UNTIL_FIELD", "OVERHEAD_PREFIX", "OVERHEAD_PROVIDERS", "SOURCE_OPENAI", "SOURCE_OVERHEAD",
-    "UNATTRIBUTED", "VIEW_SCHEMA", "admission_lock", "admission_meter_key", "admitted_since", "atlas_rows",
-    "openai_rows", "overhead_rows", "is_overhead",
+    "BILLABLE_UNTIL_FIELD", "OVERHEAD_PREFIX", "OVERHEAD_PROVIDERS", "SOURCE_OVERHEAD",
+    "UNATTRIBUTED", "VIEW_SCHEMA", "admission_lock", "admission_meter_key", "admitted_since", "overhead_rows", "is_overhead",
     "hold_counts_in_month", "job_key",
     "journal_rows", "meter_chokepoint_admission", "meter_root", "meter_view", "month_of", "month_start",
     "public_view", "read_journal",

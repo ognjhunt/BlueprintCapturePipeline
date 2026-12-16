@@ -26,7 +26,7 @@ from .common import write_json
 from .decision_evidence_contracts import canonical_digest
 from .permission_recheck import recheck_requested_since
 from .sharing_statement import covers_sharing, internal_test_label, sharing_basis
-from .website_atlas_preview_store import capture_withdrawn
+from .website_capture_store import capture_withdrawn
 
 #: The shared live check sits in the clip's folder, where the website's recheck mark is written too.
 CHECK_DIRECTORY = ("pipeline", "company_clip")
@@ -65,7 +65,7 @@ def read_check(capture_root: Path) -> dict[str, Any]:
 
 def capture_identity(capture_root: Path) -> dict[str, str]:
     """The request, scene and capture a website capture folder names; ``ValueError`` for any other folder."""
-    from .website_atlas_preview_store import capture_name_matches_request
+    from .website_capture_store import capture_name_matches_request
     root = Path(capture_root)
     scene_id, capture_id = root.parent.parent.name, root.name
     request_id = scene_id.removeprefix("site-")
@@ -96,8 +96,29 @@ def hidden(archive: Mapping[str, Any]) -> bool:
 SUPERSEDED = "superseded_archives"
 
 
+def _reason(error: BaseException) -> str:
+    """A typed code as recorded; anything else (it may carry a path or URL) by its type name."""
+    text = str(error)
+    return text if re.fullmatch(r"[a-z][a-z0-9_.:-]{0,159}", text) else type(error).__name__
+
+
+def _finish_retraction(manifest: dict[str, Any], manifest_path: Path, retract: Callable[[str], None]) -> bool:
+    """Delete a pending retraction's archive; on failure it stays pending for the next pass."""
+    archive = manifest["archive"]
+    try:
+        retract(archive["uri"])
+    except Exception as error:  # noqa: BLE001 - storage errors retry on the next pass
+        manifest["archive"] = {**archive, "retraction_error": _reason(error),
+                               "retraction_attempts": int(archive.get("retraction_attempts") or 0) + 1}
+        write_json(manifest_path, manifest)
+        return False
+    manifest["archive"] = {**{key: value for key, value in archive.items()
+                              if key not in {"retraction", "retraction_error"}}, "retracted": True}
+    write_json(manifest_path, manifest)
+    return True
+
+
 def _retire_one(record: Mapping[str, Any], retract: Callable[[str], None]) -> dict[str, Any]:
-    from .website_scene_preview import _reason
     try:
         retract(record["uri"])
     except Exception as error:  # noqa: BLE001 - storage errors retry on the next pass
@@ -140,7 +161,6 @@ def retire(manifest: dict[str, Any], manifest_path: Path, retract: Callable[[str
 def take_back(manifest: dict[str, Any], manifest_path: Path, retract: Callable[[str], None]) -> bool:
     """Record the retraction before deleting, so a failed deletion is retried, never forgotten. A superseded copy a
     company could still read (``SUPERSEDED``) goes with it."""
-    from .website_scene_preview import _finish_retraction
     superseded = retire(manifest, manifest_path, retract)
     archive = manifest.get("archive")
     if not isinstance(archive, Mapping) or not isinstance(archive.get("uri"), str) or archive.get("retracted"):
@@ -152,8 +172,12 @@ def take_back(manifest: dict[str, Any], manifest_path: Path, retract: Callable[[
 
 def retract_object(uri: str) -> None:
     """Delete every version of one archived object (the scene preview's deletion, shared)."""
-    from .website_scene_preview import _retract
-    _retract(uri)
+    from .b2_object_versions import B2ObjectVersions
+    store = B2ObjectVersions.configured()
+    for key, version in store.versions(uri):
+        store.delete(key, version)
+    if store.versions(uri):
+        raise ValueError("archive_versions_remaining")
 
 
 def retraction_pending(manifest: Mapping[str, Any], key: str = "archive") -> bool:

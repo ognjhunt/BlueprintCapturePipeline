@@ -274,19 +274,3 @@ def test_list_lane_scratch_is_paginated_and_skips_unsafe_folders(tmp_path: Path)
     assert second["next_offset"] is None
 
 
-def test_door_command_writes_bounded_receipts_and_release_keeps_payload(tmp_path: Path) -> None:
-    from blueprint_pipeline.control_plane_lane_scratch_door import main
-
-    root = tmp_path / "lanes"
-    root.mkdir()
-    folder = _create(root)
-    (folder / "payload.bin").write_bytes(b"keep")
-    lease = json.loads((folder / ".lane-scratch.v1.json").read_text())
-    result = tmp_path / "result.json"
-    base = ["--root", str(root), "--lane", "agent-a", "--result-out", str(result)]
-    assert main(["ls", *base, "--limit", "1", "--offset", "0"]) == 0
-    assert json.loads(result.read_text())["leases"][0]["lease_digest"] == lease["lease_digest"]
-    assert main(["release", *base, "--name", "job-1", "--owner", "owner-a",
-                 "--expected-digest", lease["lease_digest"]]) == 0
-    assert json.loads(result.read_text())["status"] == "released"
-    assert (folder / "payload.bin").read_bytes() == b"keep"

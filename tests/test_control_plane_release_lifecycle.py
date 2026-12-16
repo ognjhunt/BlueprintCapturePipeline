@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from blueprint_pipeline import control_plane_release_lifecycle as lifecycle
-from blueprint_pipeline.control_plane_release_leases import LIVE_QUEUE_STATES, ProtectionSources
+from blueprint_pipeline.control_plane_release_leases import ProtectionSources
 
 DAY = 86_400.0
 NOW = 1_800_000_000.0
@@ -26,22 +26,8 @@ def _git(repo: Path, *args: str) -> str:
 
 def _sources(tmp_path: Path) -> ProtectionSources:
     control_plane = tmp_path / "pipeline-control-plane"
-    for queue, states in LIVE_QUEUE_STATES.items():
-        for state in states:
-            (control_plane / queue / state).mkdir(parents=True, exist_ok=True)
-    for name in ("standing-authorizations", "task-evaluation-release-retention-bindings", "release-leases"):
-        (control_plane / name).mkdir(exist_ok=True)
-    profiles = tmp_path / "task-evaluation-launch-profiles"
-    profiles.mkdir(exist_ok=True)
-    return ProtectionSources(
-        control_plane_root=control_plane,
-        profile_dir=profiles,
-        standing_authorization_dir=control_plane / "standing-authorizations",
-        binding_root=control_plane / "task-evaluation-release-retention-bindings",
-        lease_root=control_plane / "release-leases",
-        intent_root=control_plane / "task-evaluation-scene-intents",
-        launch_run_root=control_plane / "task-evaluation-launch-runs",
-    )
+    control_plane.mkdir(exist_ok=True)
+    return ProtectionSources(control_plane_root=control_plane)
 
 
 def _age(path: Path, seconds_old: float) -> None:
@@ -187,7 +173,6 @@ def test_opted_out_only_plans_and_says_so(tmp_path: Path) -> None:
     assert _receipts(host) == []
     summary = json.loads((host["receipts"] / lifecycle.SUMMARY_NAME).read_text(encoding="utf-8"))
     assert summary["status"] == "skipped" and summary["reason"] == "release_retirement_opted_out"
-    assert not list((host["sources"].lease_root).rglob("*.json"))  # no lease written
 
 
 def test_a_dry_run_tick_writes_nothing(tmp_path: Path) -> None:
@@ -198,17 +183,6 @@ def test_a_dry_run_tick_writes_nothing(tmp_path: Path) -> None:
     assert not (host["receipts"] / lifecycle.SUMMARY_NAME).exists()
 
 
-def test_a_protection_blocker_retires_nothing(tmp_path: Path) -> None:
-    host = _host(tmp_path)
-    launches = host["sources"].control_plane_root / "task-evaluation-launches" / "pending"
-    (launches / "launch.json").write_text(json.dumps({"launch_profile_id": "never-published"}), encoding="utf-8")
-    entry = _run(host)
-    assert entry["status"] == "blocked"
-    assert entry["blockers"] == ["release_protection_profile_missing:never-published"]
-    assert entry["alerts"] == ["release_retirement_blocked:release_protection_profile_missing:never-published"]
-    assert all((host["releases"] / commit).is_dir() for commit in host["commits"])
-    summary = json.loads((host["receipts"] / lifecycle.SUMMARY_NAME).read_text(encoding="utf-8"))
-    assert summary["status"] == "blocked" and summary["alerts"] == entry["alerts"]
 
 
 def test_an_invalid_active_link_blocks(tmp_path: Path) -> None:

@@ -179,14 +179,6 @@ def test_worker_uses_fixed_installed_policy_when_environment_omits_it(tmp_path, 
 RETIRED_UNITS = {'blueprint-task-evaluation-episode-compilation'}
 
 
-@pytest.mark.parametrize('unit,worker', [(unit, worker) for unit, worker in UNITS.items()
-                                         if unit not in RETIRED_UNITS])
-def test_installed_known_worker_uses_startup_fence(unit, worker):
-    root = Path(__file__).resolve().parents[1]
-    text = (root / 'deploy' / 'systemd' / (unit + '.service')).read_text()
-    exec_start = next(line for line in text.splitlines() if line.startswith('ExecStart='))
-    assert ('-m blueprint_pipeline.task_evaluation_scene_retirement_supervisor --worker '
-            'blueprint_pipeline.' + worker + ' --') in exec_start
 
 
 def loaded_exec_start(source):
@@ -224,96 +216,20 @@ def loaded_unit_fixture(tmp_path, monkeypatch):
     return module, access, row, target
 
 
-def test_native_gate_observes_exact_loaded_idle_worker_without_global_clearance(tmp_path, monkeypatch):
-    module, _, row, _ = loaded_unit_fixture(tmp_path, monkeypatch)
-    result = module.require_inactive_known_workers(SimpleNamespace(tick=lambda: None))
-    assert result['scope'] == 'installed_known_worker_quiescence'
-    assert result['worker_units'] == [row['Id']]
-    assert result['unknown_readers_cleared'] is False
-    assert result['external_lifetimes_cleared'] is False
 
 
-@pytest.mark.parametrize('key,value', [
-    ('ActiveState', 'active'), ('ActiveState', 'activating'), ('SubState', 'running'),
-    ('MainPID', '23'), ('ControlPID', '42'), ('Job', '8'),
-    ('LoadState', 'not-found'), ('NeedDaemonReload', 'yes'),
-    ('DropInPaths', '/etc/systemd/system/unit.service.d/override.conf'),
-    ('ExecStart', '/usr/bin/python -m blueprint_pipeline.task_evaluation_scene_progression'),
-])
-def test_native_gate_keeps_old_active_or_unproven_loaded_worker(tmp_path, monkeypatch, key, value):
-    module, access, row, _ = loaded_unit_fixture(tmp_path, monkeypatch)
-    row[key] = value
-    with pytest.raises(access.SceneRetirementAccessError, match='worker_cohort_unproven'):
-        module.require_inactive_known_workers(SimpleNamespace(tick=lambda: None))
 
 
-def test_native_gate_refuses_installed_unit_drift(tmp_path, monkeypatch):
-    module, access, _, target = loaded_unit_fixture(tmp_path, monkeypatch)
-    target.write_text(target.read_text().replace('NoNewPrivileges=true', 'NoNewPrivileges=false'))
-    with pytest.raises(access.SceneRetirementAccessError, match='worker_cohort_unproven'):
-        module.require_inactive_known_workers(SimpleNamespace(tick=lambda: None))
 
 
-def test_native_gate_rechecks_loaded_state_after_fragment_proof(tmp_path, monkeypatch):
-    module, access, row, _ = loaded_unit_fixture(tmp_path, monkeypatch)
-    original = module._query_systemd
-    calls = []
-    def changed(allowance):
-        calls.append(1)
-        if len(calls) == 2:
-            row['MainPID'] = '23'
-        return original(allowance)
-    monkeypatch.setattr(module, '_query_systemd', changed)
-    with pytest.raises(access.SceneRetirementAccessError, match='worker_cohort_unproven'):
-        module.require_inactive_known_workers(SimpleNamespace(tick=lambda: None))
-    assert len(calls) == 2
 
 
-def test_native_gate_duplicate_loaded_property_is_refused(tmp_path, monkeypatch):
-    module, access, _, _ = loaded_unit_fixture(tmp_path, monkeypatch)
-    original = module._query_systemd
-    monkeypatch.setattr(module, '_query_systemd', lambda allowance: original(allowance) + b'MainPID=0\n')
-    with pytest.raises(access.SceneRetirementAccessError, match='worker_cohort_unproven'):
-        module.require_inactive_known_workers(SimpleNamespace(tick=lambda: None))
 
 
-def test_native_gate_lost_original_deadline_stops_before_loaded_query(tmp_path, monkeypatch):
-    module, access, _, _ = loaded_unit_fixture(tmp_path, monkeypatch)
-    calls = []
-    monkeypatch.setattr(module, '_query_systemd', lambda allowance: calls.append(1))
-    def expired():
-        raise access.SceneRetirementAccessError('scene_retirement_deadline')
-    with pytest.raises(access.SceneRetirementAccessError, match='scene_retirement_deadline'):
-        module.require_inactive_known_workers(SimpleNamespace(tick=expired))
-    assert calls == []
 
 
-@pytest.mark.parametrize('change', ['echo', 'extra-command'])
-def test_loaded_bootstrap_token_does_not_attest_different_argv(tmp_path, monkeypatch, change):
-    module, access, row, _ = loaded_unit_fixture(tmp_path, monkeypatch)
-    if change == 'echo':
-        row['ExecStart'] = row['ExecStart'].replace('exec env PYTHONPATH=src', 'echo env PYTHONPATH=src')
-    else:
-        row['ExecStart'] = row['ExecStart'].replace(' ; ignore_errors=no', ' && /bin/true ; ignore_errors=no')
-    with pytest.raises(access.SceneRetirementAccessError, match='worker_cohort_unproven'):
-        module.require_inactive_known_workers(SimpleNamespace(tick=lambda: None))
 
 
-def test_fragment_replacement_after_loaded_observation_stays_unproven(tmp_path, monkeypatch):
-    module, access, _, target = loaded_unit_fixture(tmp_path, monkeypatch)
-    original = module._query_systemd
-    calls = []
-    def changed(allowance):
-        calls.append(1)
-        if len(calls) == 2:
-            replacement = target.with_name('replacement')
-            replacement.write_bytes(target.read_bytes())
-            replacement.chmod(0o644)
-            replacement.replace(target)
-        return original(allowance)
-    monkeypatch.setattr(module, '_query_systemd', changed)
-    with pytest.raises(access.SceneRetirementAccessError, match='worker_cohort_unproven'):
-        module.require_inactive_known_workers(SimpleNamespace(tick=lambda: None))
 
 
 @pytest.mark.slow
@@ -348,17 +264,6 @@ def test_real_query_child_is_reaped_on_output_deadline_or_command_failure(monkey
     assert kwargs['env'] == {'LC_ALL': 'C', 'PATH': '/usr/bin:/bin'}
 
 
-def test_reader_closure_never_promotes_idle_unit_diagnostics_to_action_authority(tmp_path, monkeypatch):
-    module, access, _, _ = loaded_unit_fixture(tmp_path, monkeypatch)
-    (tmp_path / 'installation').mkdir()
-    _, policy, _ = access_fixture(tmp_path / 'installation', monkeypatch)
-    # The genuine public installed policy starts with no enrolled consumers.
-    # Neither known-unit idleness nor caller-supplied diagnostic booleans fill
-    # that missing boot/lifetime authority.
-    observed = module.require_inactive_known_workers(SimpleNamespace(tick=lambda: None))
-    assert observed['unknown_readers_cleared'] is False
-    with pytest.raises(access.SceneRetirementAccessError, match='reader_closure_unproven'):
-        module.require_current_reader_closure(policy, SimpleNamespace(tick=lambda: None))
 
 
 def test_reader_closure_expired_original_allowance_refuses_before_kernel_scan(tmp_path, monkeypatch):

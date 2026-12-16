@@ -535,33 +535,3 @@ def test_the_deletion_receipt_schema_is_the_deletion_tool_s():
 # --------------------------------------------------------------------------- the stall alarm's backup check
 
 
-def test_a_backup_that_stopped_pages_and_a_host_never_set_up_warns(tmp_path, monkeypatch):
-    from blueprint_pipeline import control_plane_capacity_controller as capacity
-    from blueprint_pipeline import control_plane_stall_alarm as stall
-
-    report = tmp_path / "report"
-    monkeypatch.setenv(backup.REPORT_ROOT_ENV, str(report))
-    now = time.time()
-    # F-01: never set up is a standing warning, not silence and not a page.
-    assert stall._check_state_backup(now=now) == (
-        {"status": "not_configured"},
-        [{"code": backup.NOT_CONFIGURED_CODE, "target": str(backup.ledger_path(report))}])
-    assert backup.NOT_CONFIGURED_CODE not in stall.PAGE_CODES
-    assert capacity._severity(backup.NOT_CONFIGURED_CODE) == "warn"
-    report.mkdir()
-    ledger = backup.ledger_path(report)
-    # Hourly runs: one missed run (two hours since the last complete one) is not a page; four hours is.
-    backup._write_ledger(ledger, [{"id": "g-a", "started_at_epoch": now - 2 * 3600, "status": "sealed"},
-                                  {"id": "g-b", "started_at_epoch": now - 600, "status": "incomplete"}])
-    assert stall._check_state_backup(now=now)[1] == []
-    backup._write_ledger(ledger, [{"id": "g-a", "started_at_epoch": now - 4 * 3600, "status": "sealed"},
-                                  {"id": "g-b", "started_at_epoch": now - 600, "status": "incomplete"}])
-    section, alerts = stall._check_state_backup(now=now)
-    assert section["status"] == "stale" and [row["code"] for row in alerts] == [backup.STALE_CODE]
-    assert backup.STALE_CODE in stall.PAGE_CODES and "4.0h" in stall.describe(alerts[0])
-    backup._write_ledger(ledger, [{"id": "g-c", "started_at_epoch": now - 900, "status": "sealed"}])
-    assert stall._check_state_backup(now=now)[1] == []
-    ledger.write_text("{broken")
-    section, alerts = stall._check_state_backup(now=now)
-    assert section["status"] == "unreadable"
-    assert alerts == [{"code": stall.INCOMPLETE_CODE, "reason": "state_backup_ledger_unreadable"}]

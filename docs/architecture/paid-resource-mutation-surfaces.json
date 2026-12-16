@@ -1,17 +1,8 @@
 {
   "schema_version": "paid_resource_mutation_surfaces.v1",
   "issuer_allowlist": {
-    "build_paid_lane_admission": [
-      "src/blueprint_pipeline/qualification_control_admission.py",
-      "src/blueprint_pipeline/remote_cpu_job_allocator.py",
-      "src/blueprint_pipeline/rigid_robot_free_probe_lane.py",
-      "src/blueprint_pipeline/task_evaluation_scene_configuration_allocator.py"
-    ],
+    "build_paid_lane_admission": [],
     "require_paid_resource_admission": [
-      "src/blueprint_pipeline/qualification_control_admission.py",
-      "src/blueprint_pipeline/remote_cpu_job_allocator.py",
-      "src/blueprint_pipeline/rigid_robot_free_probe_lane.py",
-      "src/blueprint_pipeline/task_evaluation_scene_configuration_allocator.py",
       "src/blueprint_pipeline/website_task_context.py"
     ]
   },
@@ -27,157 +18,12 @@
       ]
     },
     {
-      "path": "src/blueprint_pipeline/website_atlas_pose.py",
-      "classification": "grant_gated_legacy_adapter",
-      "required_markers": [
-        "require_paid_resource_admission_grant",
-        "require_allocation_binding=True",
-        "website_atlas_reviewed_price_required",
-        "website_atlas_provider_retention_decision_required",
-        "website_atlas_pose_submission_requires_reconciliation",
-        "PROVIDER = \"world_labs_atlas\"",
-        "Idempotency-Key"
-      ]
-    },
-    {
-      "path": "src/blueprint_pipeline/cloud_run_jobs_client.py",
-      "classification": "grant_gated_legacy_adapter",
-      "required_markers": [
-        "require_paid_resource_admission_grant",
-        "CLOUD_RUN_CPU_JOB_RESOURCE_CLASS = \"cloud_run_cpu_job\""
-      ]
-    },
-    {
-      "path": "src/blueprint_pipeline/cloud_vm_render_providers.py",
-      "classification": "grant_gated_legacy_adapter",
-      "required_markers": [
-        "require_paid_resource_admission_grant",
-        "legacy_gpu_render_provider_launch_disabled"
-      ]
-    },
-    {
       "path": "src/blueprint_pipeline/control_plane_state_backup.py",
       "classification": "metered_object_storage_data_plane",
       "required_markers": [
         "put_object",
         "delete_object",
         "list_object_versions"
-      ]
-    },
-    {
-      "path": "src/blueprint_pipeline/gpu_render_providers.py",
-      "classification": "grant_gated_legacy_adapter",
-      "required_markers": [
-        "require_paid_resource_admission_grant",
-        "legacy_gpu_render_provider_launch_disabled",
-        "\"blockers\": [RUNPOD_RETIRED_BLOCKER]"
-      ]
-    },
-    {
-      "path": "src/blueprint_pipeline/groot_oscar_runpod_volume_watchdog.py",
-      "classification": "canonical_adapter",
-      "required_markers": [
-        "claim_transferred_paid_provider_lane_teardown",
-        "watchdog_handoff.json"
-      ]
-    },
-    {
-      "path": "src/blueprint_pipeline/lambda_provider_adapter.py",
-      "classification": "grant_gated_legacy_adapter",
-      "required_markers": [
-        "require_paid_resource_admission_grant",
-        "legacy_lambda_provider_mutation_cli_disabled"
-      ]
-    },
-    {
-      "path": "src/blueprint_pipeline/native_task_arena_paired_witness_staging.py",
-      "classification": "metered_object_storage_data_plane",
-      "required_markers": [
-        "stage_paired_witness_slot",
-        "signed_output_object_binding_sha256"
-      ]
-    },
-    {
-      "path": "src/blueprint_pipeline/paid_resource_allocator.py",
-      "classification": "canonical_allocator",
-      "required_markers": [
-        "gpu-canary",
-        "remote-cpu-job"
-      ]
-    },
-    {
-      "path": "src/blueprint_pipeline/rigid_robot_free_probe_lane.py",
-      "classification": "canonical_adapter",
-      "required_markers": [
-        "build_paid_lane_admission",
-        "require_paid_resource_admission",
-        "reserve_website_preparation_spend",
-        "run_arena_native_control_vast",
-        "rigid_robot_free_probe_lane_disabled"
-      ]
-    },
-    {
-      "path": "src/blueprint_pipeline/remote_cpu_job_allocator.py",
-      "classification": "canonical_adapter",
-      "required_markers": [
-        "build_paid_lane_admission",
-        "require_paid_resource_admission",
-        "run_remote_cpu_job"
-      ]
-    },
-    {
-      "path": "src/blueprint_pipeline/robot_eval_provider_input_setup.py",
-      "classification": "metered_object_storage_data_plane",
-      "required_markers": [
-        "upload_file"
-      ]
-    },
-    {
-      "path": "src/blueprint_pipeline/runpod_provider_adapter.py",
-      "classification": "grant_gated_legacy_adapter",
-      "required_markers": [
-        "require_paid_resource_admission_grant",
-        "legacy_runpod_provider_mutation_cli_disabled"
-      ]
-    },
-    {
-      "path": "src/blueprint_pipeline/task_evaluation_configured_scene_object_store.py",
-      "classification": "metered_object_storage_data_plane",
-      "required_markers": [
-        "upload_file",
-        "get_object",
-        "full_byte_service_account_readback_passed"
-      ]
-    },
-    {
-      "path": "src/blueprint_pipeline/task_evaluation_scene_configuration_allocator.py",
-      "classification": "canonical_adapter",
-      "required_markers": [
-        "build_paid_lane_admission",
-        "require_paid_resource_admission",
-        "run_scene_configuration_vast"
-      ]
-    },
-    {
-      "path": "src/blueprint_pipeline/vast_provider_adapter.py",
-      "classification": "grant_gated_legacy_adapter",
-      "required_markers": [
-        "require_paid_resource_admission_grant"
-      ]
-    },
-    {
-      "path": "src/blueprint_pipeline/vast_provider_adapter_cli.py",
-      "classification": "hard_disabled_legacy_launcher",
-      "required_markers": [
-        "legacy_vast_provider_mutation_cli_disabled"
-      ]
-    },
-    {
-      "path": "src/blueprint_pipeline/wam_provider_object_store.py",
-      "classification": "metered_object_storage_data_plane",
-      "required_markers": [
-        "upload_file",
-        "delete_object"
       ]
     },
     {
@@ -199,26 +45,31 @@
       ]
     },
     {
-      "path": "src/blueprint_pipeline/website_atlas_tasks.py",
-      "classification": "grant_gated_legacy_adapter",
+      "path": "src/blueprint_pipeline/website_simulation.py",
+      "classification": "admitted_provider_call",
       "required_markers": [
-        "require_paid_resource_admission_grant",
-        "require_allocation_binding=True",
         "reserve_website_preparation_spend",
-        "atlas_task_reviewed_price_required",
-        "atlas_task_submission_requires_reconciliation",
-        "Idempotency-Key"
+        "preparation-settlement",
+        "create_world",
+        "idempotency_key",
+        "require_paid_resource_admission"
       ]
     },
     {
-      "path": "src/blueprint_pipeline/atlas_scene_planner.py",
-      "classification": "grant_gated_legacy_adapter",
+      "path": "src/blueprint_pipeline/spaitial_client.py",
+      "classification": "provider_client_behind_admission",
       "required_markers": [
-        "require_paid_resource_admission_grant",
-        "require_allocation_binding=True",
-        "reserve_website_preparation_spend",
-        "atlas_scene_planner_allocator_required",
-        "atlas_scene_planner_requires_reconciliation"
+        "paid_call_without_admission",
+        "Idempotency-Key",
+        "create_world"
+      ]
+    },
+    {
+      "path": "src/blueprint_pipeline/artifact_object_store.py",
+      "classification": "metered_object_storage_data_plane",
+      "required_markers": [
+        "publish_configured_scene_artifact",
+        "upload_file"
       ]
     }
   ]

@@ -18,8 +18,7 @@ from urllib.parse import quote, urlsplit
 from .decision_evidence_contracts import cross_runtime_canonical_digest
 from .safe_outbound_http import pinned_api_policy, request as safe_request
 from .sharing_statement import INTERNAL_TEST_VERSION, SHARING_STATEMENT_VERSIONS, internal_test_label
-from .task_evaluation_launch_webapp_sync import load_pipeline_sync_token
-from .webapp_sync import _pipeline_sync_headers, validated_https_sync_url
+from .webapp_sync import _pipeline_sync_headers, load_pipeline_sync_token, validated_https_sync_url
 
 MAX_RESPONSE_BYTES = 64 * 1024
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z", re.ASCII)

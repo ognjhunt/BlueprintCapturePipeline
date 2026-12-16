@@ -222,7 +222,7 @@ def preparation_source_video(*, capture_root: Path, raw_video: Path | None) -> P
     pipeline = capture_root / "pipeline"
     if any((pipeline / name).exists() for name in DERIVED_ARTIFACT_DIRS):
         return raw_video
-    from .website_atlas_preview_store import capture_withdrawn
+    from .website_capture_store import capture_withdrawn
     if capture_withdrawn(capture_root):
         # No new copy of a withdrawn site's footage; the stages refuse as before.
         return raw_video

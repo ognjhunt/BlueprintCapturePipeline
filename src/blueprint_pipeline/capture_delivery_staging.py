@@ -177,8 +177,6 @@ def _stage_selected_capture(listener, handoff, *, storage_root, storage_client, 
             'local_generation_id': born['generation_id'],
             'raw_video': observation['producer_delivery']['raw_video'],
         })
-        if not (capture_root / 'pipeline_handoff.json').is_file():
-            listener._synthesize_pipeline_handoff(handoff, capture_root=capture_root)
         return capture_root
     finally:
         for pending, _, _ in temporary:

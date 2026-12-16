@@ -865,8 +865,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         )
         return 0
-    from blueprint_pipeline.cloud_vm_render_providers import GCPRenderProvider
-
     try:
         result = reconcile_provider_billing(
             secrets_dir=args.secrets_dir,
@@ -880,7 +878,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             required_providers=args.require_provider,
             gcp_report_receipt=args.gcp_report_receipt,
             gcp_billing_account_id=args.gcp_billing_account_id,
-            gcp_project_ids=GCPRenderProvider().inventory_projects(),
+            gcp_project_ids=_gcp_projects(),
             carry_forward_max_age_seconds=MAX_BILLING_AGE_SECONDS,
         )
     except (OSError, ProviderBillingReconciliationError, MeteredCallEvidenceError) as exc:
@@ -900,6 +898,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     print(json.dumps(result, sort_keys=True))
     return 0
+
+
+def _gcp_projects() -> list[str]:
+    """The billed Google Cloud projects: ``BLUEPRINT_GCP_INVENTORY_PROJECTS`` (comma separated) and the
+    project ``BLUEPRINT_GCP_PROJECT``."""
+
+    names = [item.strip() for item in os.getenv("BLUEPRINT_GCP_INVENTORY_PROJECTS", "").split(",") if item.strip()]
+    names.append(os.getenv("BLUEPRINT_GCP_PROJECT", "").strip())
+    return list(dict.fromkeys(name for name in names if name))
 
 
 if __name__ == "__main__":  # pragma: no cover

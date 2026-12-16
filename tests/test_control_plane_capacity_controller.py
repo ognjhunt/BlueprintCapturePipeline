@@ -14,8 +14,6 @@ from blueprint_pipeline import control_plane_capacity_controller as cap
 from blueprint_pipeline import control_plane_disk_budget as disk_budget
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deploy" / "operator-door"))
-from operator_door.secrets_guard import scan_bytes  # noqa: E402
-from operator_door.status import _small_json  # noqa: E402
 
 Usage = namedtuple("Usage", "total used free")
 GIB = 1024**3
@@ -433,27 +431,6 @@ def test_unsafe_break_glass_notes_root_warns_without_aborting_tick(tmp_path: Pat
     assert any(a["code"] == "break_glass_notes_unreadable" for a in report["alerts"])
 
 
-def test_capacity_observes_accounting_without_publishing_in_its_sandbox(tmp_path, monkeypatch):
-    from blueprint_pipeline import task_evaluation_scene_spend as spend
-
-    def refuse_publication(**kwargs):
-        raise PermissionError("accounting paths are read-only in capacity's service")
-
-    monkeypatch.setattr(spend, "refresh_configured_scene_project_spend", refuse_publication)
-    def observe(*, now):
-        assert now == 1000
-        return {"status": "published_project_exposure_observed", "total_cost_usd": 50}
-
-    monkeypatch.setattr(spend, "observe_configured_scene_project_spend", observe)
-    report = cap.run_controller(
-        mounts=[str(tmp_path)], report_root=tmp_path / "capacity",
-        reservation_root=tmp_path / "ledger", webhook_url="https://alerts.example/hook",
-        volume=None, ack="", token="", survey=None,
-        release_retirement_summary_path=tmp_path / "absent-summary",
-        break_glass_notes_root=tmp_path / "notes", disk_usage=_usage(80.0), now=1000.0,
-    )
-    assert report["project_spend"]["total_cost_usd"] == 50
-    assert not any(a["code"] == "project_spend_refresh_blocked" for a in report["alerts"])
 
 
 @pytest.mark.parametrize(("outlook", "expected"), [
@@ -494,48 +471,6 @@ def test_capacity_eta_is_unknown_for_malformed_outlook(outlook) -> None:
         "eta_epoch": None, "eta_basis": "unknown"}
 
 
-def test_critical_capacity_pages_when_gc_reclaims_nothing(tmp_path: Path) -> None:
-    from blueprint_pipeline.control_plane_storage_gc_reasons import build_storage_gc_summary
-
-    gc_root = tmp_path / "storage-gc"
-    gc_root.mkdir()
-    gc_summary = gc_root / "summary.json"
-    gc_summary.write_text(json.dumps(build_storage_gc_summary({
-        "observed_at_epoch": 900.0,
-        "status": "applied",
-        "opt_in": {"evidence_offload": True, "scene_workspace_retirement": False},
-        "derived_directories": {"status": "applied", "candidate_bytes": 0,
-                                "removed_bytes": 0,
-                                "retained_by_reason": {"pinned": {"count": 1, "bytes": 3 * GIB}}},
-        "content_store": {"status": "applied", "candidate_bytes": 0,
-                          "removed_bytes": 0,
-                          "retained_by_reason": {"young": {"count": 1, "bytes": 4 * GIB}}},
-        "evidence_offload": {"status": "applied", "candidate_bytes": 0,
-                             "offloaded_bytes": 0,
-                             "retained_by_reason": {"protected_process": {"count": 1, "bytes": 5 * GIB}}},
-        "scene_workspaces": {"status": "dry_run", "candidate_bytes": 10 * GIB,
-                             "retained_by_reason": {"not_enabled": {"count": 1, "bytes": 2 * GIB}}},
-    })), encoding="utf-8")
-    common = dict(
-        mounts=[str(tmp_path)], report_root=tmp_path / "capacity",
-        reservation_root=tmp_path / "ledger", webhook_url="https://alerts.example/hook",
-        volume=None, ack="", token="", survey=None,
-        release_retirement_summary_path=tmp_path / "absent-retirement",
-        break_glass_notes_root=tmp_path / "notes", storage_gc_summary_path=gc_summary,
-        poster=lambda *_args: None, disk_usage=_usage(20.0),
-    )
-    report = cap.run_controller(**common, now=1000.0)
-    alert = next(row for row in report["alerts"] if row["code"] == "reclaim_ineffective")
-    assert alert["severity"] == "page"
-    assert alert["top_retained_reasons"] == [
-        "protected_process", "young", "pinned",
-    ]
-    assert report["reclaim_outlook"]["reclaimable_bytes"] == 0
-    assert cap.capacity_summary(report)["reclaim_outlook"] == report["reclaim_outlook"]
-
-    stale = cap.run_controller(**common, now=10_000.0)
-    assert not any(row["code"] == "reclaim_ineffective" for row in stale["alerts"])
-    assert stale["reclaim_outlook"]["reclaimable_bytes"] is None
 
 
 @pytest.mark.parametrize(("candidate", "reclaimed", "expected_ineffective"), [
@@ -564,21 +499,6 @@ def test_reclaim_ineffective_requires_zero_candidates_and_zero_reclaimed(
     assert ineffective is expected_ineffective
 
 
-@pytest.mark.parametrize("lane_complete", [True, False])
-def test_report_only_lane_phase_never_changes_existing_reclaim_outlook(lane_complete):
-    from blueprint_pipeline.control_plane_storage_gc_reasons import build_storage_gc_summary
-    raw = {"status": "applied", "observed_at_epoch": 50, "skipped_roots": [], "phase_errors": [],
-           "content_store": {"status": "applied", "candidate_bytes": 20, "removed_bytes": 10,
-                             "retained_by_reason": {"protected_pin": {"count": 1, "bytes": 5}}}}
-    baseline = cap._reclaim_outlook(build_storage_gc_summary(raw), now=50, volume_growth="blocked")
-    assert baseline[0]["reclaimable_bytes"] == 10  # 20 planned minus 10 already removed.
-    raw["lane_scratch"] = {"status": "report_only", "complete": lane_complete, "candidate_bytes": None,
-                           "removed_bytes": 0, "retained_by_reason": {"references_unknown": {"count": 1, "bytes": None}}}
-    raw["opt_in"] = {"lane_scratch": True}
-    assert cap._reclaim_outlook(build_storage_gc_summary(raw), now=50, volume_growth="blocked") == baseline
-    del raw["content_store"]
-    outlook, reasons, ineffective = cap._reclaim_outlook(build_storage_gc_summary(raw), now=50, volume_growth="blocked")
-    assert outlook["reclaimable_bytes"] is None and not reasons and ineffective is False
 
 
 def test_reclaim_outlook_fails_closed_without_complete_applied_phase() -> None:
@@ -669,28 +589,6 @@ def test_reclaim_outlook_prefers_uncapped_global_reason_totals() -> None:
     assert reasons == ["shared", "single", "third"]
 
 
-@pytest.mark.parametrize("incomplete", [
-    {"skipped_roots": ["/var/lib/blueprint/task-evaluation-inputs"]},
-    {"phase_errors": ["replay_caches"]},
-])
-def test_reclaim_outlook_does_not_claim_zero_when_gc_skipped_work(incomplete) -> None:
-    from blueprint_pipeline.control_plane_storage_gc_reasons import build_storage_gc_summary
-
-    summary = build_storage_gc_summary({
-        "status": "applied", "observed_at_epoch": 1000.0,
-        "opt_in": {"evidence_offload": False, "scene_workspace_retirement": False},
-        "derived_directories": {"status": "applied", "candidate_bytes": 0,
-                                "removed_bytes": 0},
-        "content_store": {"status": "applied", "candidate_bytes": 0,
-                          "removed_bytes": 0},
-        **incomplete,
-    })
-
-    outlook, reasons, ineffective = cap._reclaim_outlook(
-        summary, now=1100.0, volume_growth="blocked",
-    )
-    assert outlook["reclaimable_bytes"] is None
-    assert reasons == [] and ineffective is False
 
 
 def test_reclaim_outlook_counts_other_applying_gc_phases() -> None:
@@ -1256,21 +1154,6 @@ def test_orphan_scratch_warns_once_without_folder_names(total, largest):
     assert "private-name" not in json.dumps(alerts)
 
 
-def test_orphan_scratch_warning_stays_in_usage_and_is_not_posted(tmp_path, monkeypatch):
-    _no_project_spend(monkeypatch)
-    posted = _capture_payloads(monkeypatch)
-    report = cap.run_controller(
-        mounts=[str(tmp_path)], report_root=tmp_path / "capacity", reservation_root=tmp_path / "ledger",
-        webhook_url="https://alerts.example/hook", volume=None, ack="", token="",
-        disk_usage=_usage(free_gib=100.0), now=1_000.0,
-        survey=lambda **_kwargs: _survey_result(orphan_scratch_bytes=6 * GIB, orphan_scratch_count=3,
-                                                  orphan_scratch_largest_bytes=3 * GIB),
-        poster=cap.post_alert,
-    )
-    # D-07, O-10: a usage finding is not a capacity alert and never rides the alert route.
-    assert posted == []
-    assert report["level"] == "ok" and report["alerts"] == []
-    assert any(row["code"] == "orphan_scratch_large" for row in report["usage"]["warnings"])
 
 
 def _no_project_spend(monkeypatch, value=None):
@@ -1280,60 +1163,8 @@ def _no_project_spend(monkeypatch, value=None):
     )
 
 
-def test_summary_is_door_readable_and_secret_free(tmp_path, monkeypatch):
-    # Project spend is in the root-only report and never in the door-readable summary.
-    _no_project_spend(monkeypatch, {"spend_usd": 12.5})
-    previous = os.umask(0o077)  # the capacity unit's UMask
-    try:
-        report = cap.run_controller(mounts=[str(tmp_path)], report_root=tmp_path / "capacity",
-            reservation_root=tmp_path / "ledger", webhook_url="", volume=None, ack="", token="",
-            disk_usage=_usage(free_gib=100.0), now=1_000.0,
-            survey=lambda **_k: {"schema_version": "control_plane_disk_usage_survey.v1", "status": "complete",
-                                 "observed_at_epoch": 1_000.0, "mounts": [], "by_class": [], "top_roots": [],
-                                 "top_owners": [], "unclassified_roots": [{"root": "/var/lib/blueprint/x",
-                                                                           "allocated_bytes": 2 * GIB}]})
-    finally:
-        os.umask(previous)
-    summary_path = tmp_path / "capacity" / "summary.json"
-    assert oct(summary_path.stat().st_mode & 0o777) == "0o644"
-    assert oct((tmp_path / "capacity").stat().st_mode & 0o777) == "0o755"
-    assert oct((tmp_path / "capacity" / "usage-latest.json").stat().st_mode & 0o777) == "0o644"
-    summary = json.loads(summary_path.read_text())
-    assert summary["schema_version"] == "control_plane_capacity_summary.v1"
-    assert "project_spend" not in summary and "provider_funding" not in summary
-    assert report["project_spend"] == {"spend_usd": 12.5}
-    assert {"mount": None, "code": "usage_unclassified_root", "root": "/var/lib/blueprint/x"} in [
-        {k: a.get(k) for k in ("mount", "code", "root")} for a in summary["usage"]["warnings"]]
-    assert not [a for a in report["alerts"] if a["code"] == "usage_unclassified_root"]
-    assert report["level"] == summary["level"] == "warning"  # the alert route is unconfigured
-    assert summary["usage"]["unclassified_roots"] == [{"root": "/var/lib/blueprint/x", "allocated_bytes": 2 * GIB}]
-    assert summary["usage"]["age_seconds"] == 0.0
-    assert set(summary["mounts"][0]) <= {"mount", "status", "total_bytes", "free_bytes", "used_fraction",
-                                         "floor_bytes", "reserved_bytes", "available_bytes", "assigned_roles", "refused_roles",
-                                         "forecast", "level"}
-    assert summary["report_digest"] == report["report_digest"]
-    latest = json.loads((tmp_path / "capacity" / "latest.json").read_text())
-    assert latest["usage"] == summary["usage"]
 
 
-def test_survey_runs_at_most_hourly(tmp_path, monkeypatch):
-    _no_project_spend(monkeypatch)
-    calls = []
-    def survey(**kwargs):
-        calls.append(kwargs)
-        return {"schema_version": "control_plane_disk_usage_survey.v1", "status": "complete",
-                "observed_at_epoch": 1_000.0, "mounts": [], "by_class": [], "top_roots": [],
-                "top_owners": [], "unclassified_roots": []}
-    for now in (1_000.0, 1_600.0, 4_700.0):
-        cap.run_controller(mounts=[str(tmp_path)], report_root=tmp_path / "capacity",
-            reservation_root=tmp_path / "ledger", webhook_url="", volume=None, ack="", token="",
-            disk_usage=_usage(free_gib=100.0), now=now, survey=survey)
-    assert len(calls) == 2
-    assert calls[0] == {"mounts": [str(tmp_path), "/"]}
-    forced = cap.run_controller(mounts=[str(tmp_path)], report_root=tmp_path / "capacity",
-        reservation_root=tmp_path / "ledger", webhook_url="", volume=None, ack="", token="",
-        disk_usage=_usage(free_gib=100.0), now=4_800.0, survey=survey, force_survey=True)
-    assert len(calls) == 3 and forced["usage"]["age_seconds"] == 3_800.0
 
 
 def test_survey_mounts_include_the_attached_work_volume_only(tmp_path, monkeypatch):
@@ -1346,135 +1177,16 @@ def test_survey_mounts_include_the_attached_work_volume_only(tmp_path, monkeypat
     assert cap.survey_mounts(["/var/lib/blueprint"]) == ["/var/lib/blueprint", "/"]
 
 
-def test_direct_controller_call_surveys_by_default(tmp_path, monkeypatch):
-    _no_project_spend(monkeypatch)
-    calls = []
-
-    def survey(**kwargs):
-        calls.append(kwargs)
-        return _survey_result()
-
-    monkeypatch.setattr(cap, "survey_usage", survey)
-    report = cap.run_controller(
-        mounts=[str(tmp_path)], report_root=tmp_path / "capacity",
-        reservation_root=tmp_path / "ledger", webhook_url="", volume=None,
-        ack="", token="", disk_usage=_usage(free_gib=100.0), now=1_000.0,
-    )
-    assert calls == [{"mounts": [str(tmp_path), "/"], "continuation": None,
-                      "partitions_per_mount": cap.USAGE_PARTITIONS_PER_MOUNT}]
-    assert report["usage"]["status"] == "complete"
 
 
-@pytest.mark.parametrize("suspicious", [
-    "sk-" + "A" * 30,
-    "asset?key=" + "A" * 20,
-    "asset?signature=" + "a" * 40,
-    "asset?auth=" + "A" * 20,
-    "https://discord.com/api/webhooks/123/" + "A" * 20,
-])
-def test_credential_shaped_survey_names_are_redacted_before_publication(tmp_path, monkeypatch, suspicious):
-    _no_project_spend(monkeypatch)
-    report = cap.run_controller(
-        mounts=[str(tmp_path)], report_root=tmp_path / "capacity",
-        reservation_root=tmp_path / "ledger", webhook_url="", volume=None,
-        ack="", token="", disk_usage=_usage(free_gib=100.0), now=1_000.0,
-        survey=lambda **_kwargs: _survey_result(unclassified_roots=[
-            {"root": f"/var/lib/blueprint/{suspicious}", "allocated_bytes": 2 * GIB}]),
-    )
-    summary = (tmp_path / "capacity" / "summary.json").read_text()
-    usage = (tmp_path / "capacity" / "usage-latest.json").read_text()
-    assert suspicious not in summary + usage
-    assert scan_bytes(summary.encode()) is None
-    assert scan_bytes(usage.encode()) is None
-    assert _small_json(tmp_path / "capacity" / "summary.json")["usage"]["status"] == "complete"
-    assert report["usage"]["unclassified_roots"][0]["allocated_bytes"] == 2 * GIB
 
 
-def test_a_failed_survey_keeps_the_last_one_and_never_stops_the_tick(tmp_path, monkeypatch):
-    _no_project_spend(monkeypatch)
-    common = dict(mounts=[str(tmp_path)], report_root=tmp_path / "capacity", reservation_root=tmp_path / "ledger",
-                  webhook_url="", volume=None, ack="", token="", disk_usage=_usage(free_gib=100.0))
-    cap.run_controller(**common, now=1_000.0, survey=lambda **_k: _survey_result(
-        top_owners=[{"owner": "scene:s", "root": "/r", "storage_class": "work", "allocated_bytes": 1}]))
-
-    def broken(**_kwargs):
-        raise RuntimeError("walk failed")
-
-    report = cap.run_controller(**common, now=9_000.0, survey=broken)
-    assert report["usage"]["error"] == "usage_survey_failed:RuntimeError"
-    assert report["usage"]["top_owners"][0]["owner"] == "scene:s"
-    assert report["usage"]["age_seconds"] == 8_000.0
-    assert json.loads((tmp_path / "capacity" / "summary.json").read_text())["usage"]["error"] == (
-        "usage_survey_failed:RuntimeError")
-    unsurveyed = cap.run_controller(**{**common, "report_root": tmp_path / "fresh"}, now=1_000.0, survey=broken)
-    assert unsurveyed["usage"] == {"status": "unavailable", "error": "usage_survey_failed:RuntimeError"}
-    assert unsurveyed["level"] == "warning"
-    assert any(a["code"] == "operator_alert_route_unconfigured" for a in unsurveyed["alerts"])
 
 
-def test_failed_survey_attempt_is_throttled_across_ticks(tmp_path, monkeypatch):
-    _no_project_spend(monkeypatch)
-    calls = []
-
-    def broken(**_kwargs):
-        calls.append(1)
-        raise RuntimeError("walk failed")
-
-    common = dict(mounts=[str(tmp_path)], report_root=tmp_path / "capacity",
-                  reservation_root=tmp_path / "ledger", webhook_url="", volume=None,
-                  ack="", token="", disk_usage=_usage(free_gib=100.0), survey=broken)
-    first = cap.run_controller(**common, now=1_000.0)
-    assert first["usage"]["error"] == "usage_survey_failed:RuntimeError"
-    marker = json.loads((tmp_path / "capacity" / cap.USAGE_ATTEMPT_FILENAME).read_text())
-    assert marker["attempted_at_epoch"] == 1_000.0 and marker["status"] == "failed"
-
-    second = cap.run_controller(**common, now=1_600.0)
-    assert calls == [1]
-    assert second["usage"]["error"] == first["usage"]["error"]
-    cap.run_controller(**common, now=4_700.0)
-    assert calls == [1, 1]
 
 
-def test_interrupted_survey_attempt_is_throttled_after_restart(tmp_path, monkeypatch):
-    _no_project_spend(monkeypatch)
-    report_root = tmp_path / "capacity"
-    report_root.mkdir()
-    (report_root / cap.USAGE_ATTEMPT_FILENAME).write_text(json.dumps({
-        "schema_version": cap.USAGE_ATTEMPT_SCHEMA_VERSION,
-        "attempted_at_epoch": 1_000.0,
-        "status": "running",
-    }))
-    calls = []
-
-    def survey(**_kwargs):
-        calls.append(1)
-        return _survey_result(observed_at_epoch=4_700.0)
-
-    common = dict(mounts=[str(tmp_path)], report_root=report_root,
-                  reservation_root=tmp_path / "ledger", webhook_url="", volume=None,
-                  ack="", token="", disk_usage=_usage(free_gib=100.0), survey=survey)
-    cap.run_controller(**common, now=1_600.0)
-    assert calls == []
-    cap.run_controller(**common, now=4_700.0)
-    assert calls == [1]
 
 
-def test_new_capacity_warning_pages_while_a_usage_warning_stays_unposted(tmp_path, monkeypatch):
-    _no_project_spend(monkeypatch)
-    posted = []
-    common = dict(mounts=[str(tmp_path)], report_root=tmp_path / "capacity",
-                  reservation_root=tmp_path / "ledger", webhook_url="https://alerts.example/hook",
-                  volume=None, ack="", token="", poster=lambda _url, report: posted.append(report),
-                  survey=lambda **_kwargs: _survey_result(unclassified_roots=[
-                      {"root": "/var/lib/blueprint/unknown", "allocated_bytes": 2 * GIB}]))
-    usage_only = cap.run_controller(**common, now=1_000.0, disk_usage=_usage(free_gib=80.0))
-    assert usage_only["level"] == "ok" and not usage_only.get("alert_posted") and posted == []
-    assert [row["code"] for row in usage_only["usage"]["warnings"]] == ["usage_unclassified_root"]
-    capacity_warning = cap.run_controller(**common, now=1_600.0, disk_usage=_usage(free_gib=40.0))
-    assert capacity_warning["level"] == "warning"
-    assert "utilization_warning" in {row["code"] for row in capacity_warning["alerts"]}
-    assert "usage_unclassified_root" not in {row["code"] for row in posted[0]["alerts"]}
-    assert capacity_warning["alert_posted"] is True and len(posted) == 1
 
 
 def test_a_second_mount_warning_pages_with_the_same_alert_code():
@@ -1521,17 +1233,6 @@ def test_unchanged_warning_does_not_page_again_after_a_quiet_tick(tmp_path):
     assert len(posted) == 1
 
 
-def test_low_attribution_warns_but_never_masks_critical(tmp_path, monkeypatch):
-    _no_project_spend(monkeypatch)
-    survey = lambda **_k: _survey_result(mounts=[  # noqa: E731
-        {"mount": "/", "used_bytes": 100, "surveyed_bytes": 50, "classified_bytes": 40, "attributed_fraction": 0.5}])
-    common = dict(mounts=[str(tmp_path)], reservation_root=tmp_path / "ledger", webhook_url="", volume=None,
-                  ack="", token="", survey=survey, now=1_000.0)
-    warned = cap.run_controller(**common, report_root=tmp_path / "a", disk_usage=_usage(free_gib=100.0))
-    assert {"mount": "/", "code": "usage_attribution_low", "attributed_fraction": 0.5} in warned["usage"]["warnings"]
-    assert warned["level"] == "warning"
-    critical = cap.run_controller(**common, report_root=tmp_path / "b", disk_usage=_usage(free_gib=9.0))
-    assert critical["level"] == "critical"
 
 
 def test_summary_stays_under_128_kib(tmp_path):
@@ -1630,20 +1331,6 @@ def _capture_payloads(monkeypatch) -> list[dict]:
     return payloads
 
 
-def _ineffective_gc_summary(path: Path) -> Path:
-    from blueprint_pipeline.control_plane_storage_gc_reasons import build_storage_gc_summary
-
-    path.write_text(json.dumps(build_storage_gc_summary({
-        "observed_at_epoch": 900.0, "status": "applied",
-        "opt_in": {"evidence_offload": True, "scene_workspace_retirement": False},
-        "derived_directories": {"status": "applied", "candidate_bytes": 0, "removed_bytes": 0,
-                                "retained_by_reason": {"hot": {"count": 1, "bytes": 4 * GIB}}},
-        "content_store": {"status": "applied", "candidate_bytes": 0, "removed_bytes": 0,
-                          "retained_by_reason": {"result_registry": {"count": 1, "bytes": 9 * GIB}}},
-        "evidence_offload": {"status": "applied", "candidate_bytes": 0, "offloaded_bytes": 0,
-                             "retained_by_reason": {"protected_settlement": {"count": 1, "bytes": GIB}}},
-    })), encoding="utf-8")
-    return path
 
 
 def _snapshot_survey(**_kwargs):
@@ -1658,112 +1345,12 @@ def _snapshot_survey(**_kwargs):
         unclassified_roots=[{"root": "/opt/blueprint/artisan", "allocated_bytes": 12_645_043_649}])
 
 
-def test_snapshot_critical_mount_that_reclaim_cannot_fix_pages_once(tmp_path, monkeypatch):
-    """WP-19: on 2026-11-10 one critical work volume with reclaim at zero paged five ways."""
-    _no_project_spend(monkeypatch)
-    posted = _capture_payloads(monkeypatch)
-    report = cap.run_controller(
-        mounts=[str(tmp_path)], report_root=tmp_path / "capacity", reservation_root=tmp_path / "ledger",
-        webhook_url="https://alerts.example/hook", volume=None, ack="", token="",
-        release_retirement_summary_path=tmp_path / "absent-retirement",
-        break_glass_notes_root=tmp_path / "notes",
-        storage_gc_summary_path=_ineffective_gc_summary(tmp_path / "gc.json"),
-        disk_usage=_usage(free_gib=22.0, total_gib=294.7), now=1_000.0, survey=_snapshot_survey,
-        poster=cap.post_alert,
-    )
-    pages = [row for row in report["alerts"] if row["severity"] == "page"]
-    assert [row["code"] for row in pages] == ["reclaim_ineffective"]
-    page = pages[0]
-    mount = report["mounts"][0]
-    assert page["mount"] == str(tmp_path) and mount["level"] == "critical"
-    assert (page["free_bytes"], page["floor_bytes"]) == (mount["free_bytes"], mount["floor_bytes"])
-    assert page["top_retained_reasons"] == ["result_registry", "hot", "protected_settlement"]
-    warned = {row["code"] for row in report["usage"]["warnings"]}
-    assert {"storage_class_over_budget", "orphan_scratch_large", "usage_unclassified_root"} <= warned
-    assert len(posted) == 1 and posted[0]["page"] is True
-    summary = posted[0]["summary"]
-    assert summary.startswith(f"{tmp_path}: reclaim frees nothing; 22.0 GiB free, floor ")
-    assert "retained: result_registry, hot, protected_settlement" in summary
-    assert len(summary) <= 200
-    door = next(row for row in cap.capacity_summary(report)["alerts"] if row["code"] == "reclaim_ineffective")
-    assert door["floor_bytes"] == mount["floor_bytes"] and door["available_bytes"] == mount["available_bytes"]
-    assert posted[0]["cites"] == ["orphan_scratch_large", "storage_class_over_budget",
-                                  "usage_unclassified_root"]
 
 
-def test_healthy_mount_with_a_class_over_budget_does_not_page(tmp_path, monkeypatch):
-    _no_project_spend(monkeypatch)
-    posted = _capture_payloads(monkeypatch)
-    report = cap.run_controller(
-        mounts=[str(tmp_path)], report_root=tmp_path / "capacity", reservation_root=tmp_path / "ledger",
-        webhook_url="https://alerts.example/hook", volume=None, ack="", token="",
-        release_retirement_summary_path=tmp_path / "absent-retirement",
-        break_glass_notes_root=tmp_path / "notes",
-        storage_gc_summary_path=_ineffective_gc_summary(tmp_path / "gc.json"),
-        disk_usage=_usage(free_gib=120.0), now=1_000.0, survey=_snapshot_survey,
-        poster=cap.post_alert,
-    )
-    assert report["mounts"][0]["level"] == "ok"
-    assert not [row for row in report["alerts"] if row["severity"] == "page"]
-    assert any(row["code"] == "storage_class_over_budget" for row in report["usage"]["warnings"])
-    assert posted == []
 
 
-def test_money_credit_spend_and_stall_pages_are_unchanged():
-    """WP-19 moved only disk usage findings; every money and stall code keeps its severity."""
-    from blueprint_pipeline import control_plane_stall_alarm as stall_alarm
-    from blueprint_pipeline import provider_spend_alerts as provider_spend
-    from blueprint_pipeline import website_preparation_delivery_index as preparation_delivery
-
-    assert provider_spend.PAGE_CODES == {
-        "account_spend_limit_config_invalid", "account_spend_limit_missing", "account_spend_month_80pct",
-        "account_spend_month_limit_reached", "account_spend_report_stale", "gcp_spend_month_high",
-        "openai_spend_24h_high", "world_labs_spend_24h_high",
-        # Stress round 2 (2026-11-24): a spend journal file that cannot be read whole refuses new paid spend.
-        "account_spend_journal_unreadable"}
-    assert stall_alarm.PAGE_CODES == {
-        "launch_activation_stuck", "launch_lease_stuck", "scene_progression_stalled",
-        "trigger_inactive_unheld",
-        # 2026-11-10: the four job stores nothing watched page on the same route.
-        "atlas_preview_stalled", "team_scene_packet_stalled", "rigid_probe_stalled",
-        # 2026-11-10: a preparation stopped on a mismatch inside Blueprint's own records (ours to fix).
-        "website_preparation_blueprint_fault",
-        # 2026-11-18: a website job's look is the depth-fused draft for good (no refined splat could be had).
-        "website_atlas_look_draft_final",
-        # 2026-11-22: an outside service refused Blueprint's own key or account; room builds wait on it.
-        "website_provider_account_refused",
-        # 2026-11-11: the state backup stopped completing (a held timer, a dead unit).
-        "control_plane_backup_stale"}
-    assert preparation_delivery.PAGE_CODES == {"preparation_delivery_stalled"}
-    for code in {"provider_credit_insufficient", *provider_spend.PAGE_CODES, *stall_alarm.PAGE_CODES,
-                 *preparation_delivery.PAGE_CODES}:
-        assert cap._severity(code) == "page", code
-    for code in provider_spend.WARN_CODES:
-        assert cap._severity(code) == "warn", code
-    assert cap.PAGE_ALERT_CODES == {
-        "floor_within_three_days", "floor_within_hours", "admission_refused",
-        "critical_admission_refused", "mount_unreadable", "volume_growth_blocked",
-        "operator_alert_route_unconfigured", "reclaim_ineffective", "reclaim_state_unknown",
-        "provider_credit_insufficient",
-        *provider_spend.PAGE_CODES, *stall_alarm.PAGE_CODES, *preparation_delivery.PAGE_CODES}
 
 
-def _gc_run(tmp_path, monkeypatch, *, free_gib: float, now: float, edit=None):
-    """One controller tick against the ineffective GC summary, optionally edited."""
-    _no_project_spend(monkeypatch)
-    gc = _ineffective_gc_summary(tmp_path / "gc.json")
-    if edit is not None:
-        gc.write_text(json.dumps(edit(json.loads(gc.read_text()))), encoding="utf-8")
-    posted = _capture_payloads(monkeypatch)
-    report = cap.run_controller(
-        mounts=[str(tmp_path)], report_root=tmp_path / "capacity", reservation_root=tmp_path / "ledger",
-        webhook_url="https://alerts.example/hook", volume=None, ack="", token="",
-        release_retirement_summary_path=tmp_path / "absent-retirement",
-        break_glass_notes_root=tmp_path / "notes", storage_gc_summary_path=gc,
-        disk_usage=_usage(free_gib=free_gib, total_gib=294.7), now=now, survey=_snapshot_survey,
-        poster=cap.post_alert,
-    )
-    return [row for row in report["alerts"] if row["severity"] == "page"], posted
 
 
 def _with_errors(summary):
@@ -1771,37 +1358,11 @@ def _with_errors(summary):
     return summary
 
 
-def test_critical_mount_with_stale_gc_summary_pages_once(tmp_path, monkeypatch):
-    pages, posted = _gc_run(tmp_path, monkeypatch, free_gib=22.0, now=900.0 + 3 * 3600)
-    assert [row["code"] for row in pages] == ["reclaim_state_unknown"]
-    assert pages[0]["mount"] == str(tmp_path)
-    assert (pages[0]["reason"], pages[0]["gc_summary_age_seconds"]) == ("gc_summary_stale", 3 * 3600)
-    assert posted[0]["page"] is True
-    assert "critical, reclaim state unknown (gc_summary_stale, 3.0h old)" in posted[0]["summary"]
 
 
-def test_critical_mount_with_errored_gc_summary_pages_once(tmp_path, monkeypatch):
-    pages, posted = _gc_run(tmp_path, monkeypatch, free_gib=22.0, now=1_000.0, edit=_with_errors)
-    assert [row["code"] for row in pages] == ["reclaim_state_unknown"]
-    assert pages[0]["reason"] == "gc_summary_errors" and pages[0]["phase_error_count"] == 1
-    assert "1 phase errors" in posted[0]["summary"]
 
 
-def test_critical_mount_with_fresh_gc_reclaiming_nothing_pages_once_not_twice(tmp_path, monkeypatch):
-    pages, _posted = _gc_run(tmp_path, monkeypatch, free_gib=22.0, now=1_000.0)
-    assert [row["code"] for row in pages] == ["reclaim_ineffective"]
 
 
-def test_healthy_mount_with_stale_gc_summary_does_not_page(tmp_path, monkeypatch):
-    pages, posted = _gc_run(tmp_path, monkeypatch, free_gib=120.0, now=900.0 + 3 * 3600)
-    assert pages == []
-    assert all(payload["page"] is False for payload in posted)
 
 
-def test_reclaim_state_unknown_clears_when_the_summary_is_fresh_again():
-    from blueprint_pipeline.control_plane_storage_gc_reasons import build_storage_gc_summary
-
-    summary = build_storage_gc_summary({"observed_at_epoch": 900.0, "status": "applied", "opt_in": {}})
-    assert cap._reclaim_state_unknown(None, now=1_000.0) == {"reason": "gc_summary_missing"}
-    assert cap._reclaim_state_unknown(summary, now=900.0 + 2 * 3600 + 1)["reason"] == "gc_summary_stale"
-    assert cap._reclaim_state_unknown(summary, now=1_000.0) is None

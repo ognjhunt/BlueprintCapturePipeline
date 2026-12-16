@@ -36,37 +36,20 @@ evidence, the B2 offload and the scene workspace archive kept every byte.
   (``website_withdrawal_site_index.lookup``, ``older_than_site``);
 - every B2 object those pointers and the bound runs' registered remote result
   artifacts name, with each object version and delete marker listed through
-  the existing artifact store client, every archived Atlas preview of the
-  site's walkthrough and every published web-sized scene preview the site's job
-  page showed (``website_scene_preview``), every silent company clip of its
-  video (``website_company_clip``) and every simulation package deployment
-  companies download (``website_company_simulation``) and every archive of its
-  slimmed Atlas files (``website_scene_workspace_slimming``), each found by its
-  name, so also after workspace retirement;
-- every beta policy screening attempt of a campaign bound to the site by the
-  screening ledger, and the provider output archives its promotion receipts name
-  (``website_capture_withdrawal_screening``): one whose money is final and whose
-  staged objects are proven absent is deleted; one still active, reserved,
-  unsettled or with unproven staged objects is deferred with a typed reason until
-  a later run. Ledger rows, and so the site budget, are never touched;
-- the service's own G1 site registration row and status, and the ``native-g1/``
-  scene packets prepared from the site's team scene halves
-  (``website_capture_withdrawal_native_g1``);
-- the site's compiled team scene halves and every record pointing at them: the
-  team registry's derived-profile rows, the team scene packet queue's requests
-  and statuses, and the rigid probe queue's entries
-  (``website_capture_withdrawal_team_scene``). A probe job's bundles, probe
-  inputs and run outputs are deleted once its money is final, and its money
-  records stay (``website_capture_withdrawal_rigid_probe``); a job still waiting
-  on its money is named as remaining;
+  the existing artifact store client, every archived preview bundle and scene preview of the
+  site's walkthrough from lanes since deleted, every silent company clip of its
+  video (``website_company_clip``), every simulation package deployment
+  companies download (``website_company_simulation_store``) and every archive of its
+  slimmed workspace files, each found by its name, so also after workspace retirement;
+- the copies lanes since deleted left on this host (beta policy screening, G1 packets, team scene halves and
+  their registry rows and queues, the robot-free probe), found by what their records name rather than by lane
+  code (``website_capture_withdrawal_retired_lanes``); each one's money records stay;
 - every file under ``scenes/site-<id>/`` through the existing local cleanup. For a
   navigation job (a scene kept as filmed) that is everything its handoff writes in the
   capture's workspace: ``navigation_task_spec.json``, ``navigation_scene_assets.json``
   with its authored appearance and collision USDs, and the scene-inputs record's root
   with its packet, staged scene and G1 USD copies, robot-free probe receipt, and the
-  website navigation intake's outbox and intake receipt (``website_navigation_intake``). The
-  team registry's derived row naming that record is the team scene section's, which
-  refuses a row whose record lies outside the site directory;
+  website navigation intake's outbox and intake receipt (``website_navigation_intake``);
 - with a source bucket, the existing exact GCS plan for ``scenes/site-<id>/``.
 
 The plan reads every run's JSON records once (streamed, any size), so it runs on a
@@ -102,10 +85,8 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from . import website_capture_withdrawal as withdrawal
-from . import website_capture_withdrawal_native_g1 as native_g1
-from . import website_capture_withdrawal_screening as screening
-from . import website_capture_withdrawal_team_scene as team_scene
 from . import website_capture_withdrawal_provider_copies as provider_copy
+from . import website_capture_withdrawal_retired_lanes as retired_lanes
 from . import website_capture_withdrawal_unclaimed as unclaimed
 from . import website_withdrawal_site_index as site_index
 from .control_plane_storage_roots import roots_of_class
@@ -691,89 +672,39 @@ def _scene_workspace(site: Path, identity: Mapping[str, str], unresolved: list[d
 MOVED_ASIDE_RETIREMENT_RECEIPT_REASON = "website_withdrawal_deletion_moved_aside_retirement_receipt"
 
 
-def _atlas_preview_uris(object_store: Any, identity: Mapping[str, str],
-                        unresolved: list[dict[str, Any]]) -> list[str]:
-    """Original and same-job revision previews, including after workspace retirement."""
-    from .task_evaluation_configured_scene_object_keys import LARGE_ARTIFACT_KEY_PREFIX
-    from .website_atlas_preview_store import ARTIFACT_KIND, bundle_filename
-    prefix = f"{LARGE_ARTIFACT_KEY_PREFIX}/{ARTIFACT_KIND}/sha256/"
-    if object_store is None:
-        unresolved.append({"prefix": prefix, "reason": "website_withdrawal_deletion_object_store_unconfigured"})
-        return []
-    try:
-        return object_store.named(prefix, bundle_filename(identity["capture_id"]),
-                                  continuation_request_id=identity["request_id"])
-    except WithdrawalDeletionError as error:
-        unresolved.append({"prefix": prefix, "reason": str(error)})
-        return []
+def _artifact_uris(object_store: Any, identity: Mapping[str, str], unresolved: list[dict[str, Any]]) -> list[str]:
+    """Every archived object the site's job ever put in the artifact store, found by the capture's name.
 
-
-def _scene_preview_uris(object_store: Any, identity: Mapping[str, str],
-                        unresolved: list[dict[str, Any]]) -> list[str]:
-    """Every published scene preview of the walkthrough and its same-job updates, by name."""
-    from .task_evaluation_configured_scene_object_keys import LARGE_ARTIFACT_KEY_PREFIX
-    from .website_scene_preview import ARTIFACT_KIND, preview_filename
-    prefix = f"{LARGE_ARTIFACT_KEY_PREFIX}/{ARTIFACT_KIND}/sha256/"
-    if object_store is None:
-        unresolved.append({"prefix": prefix, "reason": "website_withdrawal_deletion_object_store_unconfigured"})
-        return []
-    try:
-        return object_store.named(prefix, preview_filename(identity["capture_id"], identity["request_id"]),
-                                  continuation_request_id=identity["request_id"], suffix=".ply")
-    except WithdrawalDeletionError as error:
-        unresolved.append({"prefix": prefix, "reason": str(error)})
-        return []
-
-
-def _company_clip_uris(object_store: Any, identity: Mapping[str, str],
-                       unresolved: list[dict[str, Any]]) -> list[str]:
-    """Every archived company clip of the walkthrough and its same-job supplements, by name."""
-    from .task_evaluation_configured_scene_object_keys import LARGE_ARTIFACT_KEY_PREFIX
-    from .website_company_clip import ARTIFACT_KIND, clip_filename
-    prefix = f"{LARGE_ARTIFACT_KEY_PREFIX}/{ARTIFACT_KIND}/sha256/"
-    if object_store is None:
-        unresolved.append({"prefix": prefix, "reason": "website_withdrawal_deletion_object_store_unconfigured"})
-        return []
-    try:
-        return object_store.named(prefix, clip_filename(identity["capture_id"], identity["request_id"]),
-                                  continuation_request_id=identity["request_id"], suffix=".mp4")
-    except WithdrawalDeletionError as error:
-        unresolved.append({"prefix": prefix, "reason": str(error)})
-        return []
-
-
-def _company_simulation_uris(object_store: Any, identity: Mapping[str, str],
-                             unresolved: list[dict[str, Any]]) -> list[str]:
-    """Every archived simulation package of the walkthrough and its same-job supplements, by name."""
-    from .task_evaluation_configured_scene_object_keys import LARGE_ARTIFACT_KEY_PREFIX
-    from .website_company_simulation import ARTIFACT_KIND, package_filename
-    prefix = f"{LARGE_ARTIFACT_KEY_PREFIX}/{ARTIFACT_KIND}/sha256/"
-    if object_store is None:
-        unresolved.append({"prefix": prefix, "reason": "website_withdrawal_deletion_object_store_unconfigured"})
-        return []
-    try:
-        return object_store.named(prefix, package_filename(identity["capture_id"], identity["request_id"]),
-                                  continuation_request_id=identity["request_id"], suffix=".zip")
-    except WithdrawalDeletionError as error:
-        unresolved.append({"prefix": prefix, "reason": str(error)})
-        return []
-
-
-def _workspace_slim_uris(object_store: Any, identity: Mapping[str, str],
-                         unresolved: list[dict[str, Any]]) -> list[str]:
-    """Every archive of the walkthrough's slimmed Atlas files (``website_scene_workspace_slimming``), by name."""
-    from .task_evaluation_configured_scene_object_keys import LARGE_ARTIFACT_KEY_PREFIX
-    from .website_scene_workspace_slimming import ARTIFACT_KIND, archive_filename
-    prefix = f"{LARGE_ARTIFACT_KEY_PREFIX}/{ARTIFACT_KIND}/sha256/"
-    if object_store is None:
-        unresolved.append({"prefix": prefix, "reason": "website_withdrawal_deletion_object_store_unconfigured"})
-        return []
-    try:
-        return object_store.named(prefix, archive_filename(identity["capture_id"], identity["request_id"]),
-                                  continuation_request_id=identity["request_id"], suffix=".tar")
-    except WithdrawalDeletionError as error:
-        unresolved.append({"prefix": prefix, "reason": str(error)})
-        return []
+    Each kind names its file after the capture (and the job for a supplement), so every version is found by
+    name also after the workspace is gone. Kinds the Pipeline no longer writes stay listed: older jobs have them.
+    """
+    from .artifact_object_store import LARGE_ARTIFACT_KEY_PREFIX
+    from .website_company_clip import ARTIFACT_KIND as CLIP_KIND, clip_filename
+    from .website_company_simulation_store import (
+        ARTIFACT_KIND as SIMULATION_KIND, VIEWER_ARTIFACT_KIND, package_filename, viewer_filename,
+    )
+    capture, request = identity["capture_id"], identity["request_id"]
+    scoped = capture if capture.startswith("walkthrough-") else f"{request}-{capture}"
+    kinds = (  # (kind, file name, suffix)
+        (CLIP_KIND, clip_filename(capture, request), ".mp4"),
+        (SIMULATION_KIND, package_filename(capture, request), ".zip"),
+        (VIEWER_ARTIFACT_KIND, viewer_filename(capture, request), ".glb"),
+        ("atlas-scene-bundle", f"{scoped}.zip", None),  # World Labs preview bundles
+        ("website-scene-preview", f"{scoped}.ply", ".ply"),
+        ("website-scene-workspace-slim", f"{scoped}.tar", ".tar"),
+    )
+    found: list[str] = []
+    for kind, name, suffix in kinds:
+        prefix = f"{LARGE_ARTIFACT_KEY_PREFIX}/{kind}/sha256/"
+        if object_store is None:
+            unresolved.append({"prefix": prefix, "reason": "website_withdrawal_deletion_object_store_unconfigured"})
+            continue
+        try:
+            found.extend(object_store.named(prefix, name, continuation_request_id=request,
+                                            **({"suffix": suffix} if suffix else {})))
+        except WithdrawalDeletionError as error:
+            unresolved.append({"prefix": prefix, "reason": str(error)})
+    return found
 
 
 def plan_withdrawal_deletion(*, capture_root: Path, run_roots: Sequence[Path] = DEFAULT_RUN_ROOTS,
@@ -781,14 +712,8 @@ def plan_withdrawal_deletion(*, capture_root: Path, run_roots: Sequence[Path] = 
                              binding_root: Path | None = DEFAULT_BINDING_ROOT, object_store: Any = None,
                              cloud_storage: Any = None, scan_offloaded_archives: bool = False,
                              uncovered_roots: Sequence[Path] = UNCOVERED_ROOTS,
-                             screening_queue_root: Path | None = screening.DEFAULT_QUEUE_ROOT,
-                             screening_work_root: Path | None = screening.DEFAULT_WORK_ROOT,
-                             native_g1_registration_root: Path | None = native_g1.DEFAULT_REGISTRATION_ROOT,
-                             team_scene_halves_root: Path | None = native_g1.DEFAULT_HALVES_ROOT,
-                             team_registry: Path | None = team_scene.DEFAULT_REGISTRY,
-                             team_scene_packet_queue_root: Path | None = team_scene.DEFAULT_PACKET_QUEUE_ROOT,
-                             rigid_probe_queue_root: Path | None = team_scene.DEFAULT_PROBE_QUEUE_ROOT,
-                             rigid_probe_work_root: Path | None = team_scene.DEFAULT_PROBE_WORK_ROOT,
+                             retired_lane_roots: Sequence[tuple[str, Path, int]] | None = None,
+                             team_registry: Path | str = retired_lanes.TEAM_REGISTRY,
                              unclaimed_handoff_root: Path | None = None,
                              site_index_root: Path | None = None, provider_copies: bool = False,
                              provider_deleters: Mapping[str, Any] | None = None,
@@ -879,29 +804,17 @@ def plan_withdrawal_deletion(*, capture_root: Path, run_roots: Sequence[Path] = 
                      "leftovers": [str(path) for path in unit["leftovers"]], "object_uris": uris,
                      "judged_by": unit["judged_by"]})
     workspace = _scene_workspace(site, identity, unresolved)
-    screened, foreign_uris = screening.plan_screening(identity, lineage["intents"], queue_root=screening_queue_root,
-                                                      work_root=screening_work_root, unresolved=unresolved,
-                                                      site_root=site)
-    g1 = native_g1.plan_native_g1(identity, lineage["intents"], site=site, unresolved=unresolved,
-                                  registration_root=native_g1_registration_root, halves_root=team_scene_halves_root)
-    team = team_scene.plan_team_scene(
-        identity, lineage["intents"], capture_ids=native_g1._site_capture_ids(site, identity),
-        capture_keys=native_g1._site_capture_keys(site, identity), native_g1=g1, halves_root=team_scene_halves_root,
-        registry=team_registry, packet_queue_root=team_scene_packet_queue_root,
-        probe_queue_root=rigid_probe_queue_root, probe_work_root=rigid_probe_work_root, unresolved=unresolved,
-        site_root=site)
+    retired = retired_lanes.plan_retired_lanes(
+        identity, lineage["intents"], site=site, unresolved=unresolved, roots=retired_lane_roots,
+        registry=team_registry, bucket=getattr(object_store, "bucket", None))
     # Handoffs no run has claimed yet (the preparation retry's store): identifiers only, matched by scene and capture.
     unclaimed_section = unclaimed.plan_unclaimed(identity, root=unclaimed_handoff_root, unresolved=unresolved)
     uris = sorted({uri for run in runs for uri in run["object_uris"]}
-                  | {uri for attempt in screened["attempts"] for uri in attempt["object_uris"]}
+                  | set(retired["object_uris"])
                   | ({workspace["archive_uri"]} if workspace["archive_uri"] else set())
-                  | set(_atlas_preview_uris(object_store, identity, unresolved))
-                  | set(_scene_preview_uris(object_store, identity, unresolved))
-                  | set(_company_clip_uris(object_store, identity, unresolved))
-                  | set(_company_simulation_uris(object_store, identity, unresolved))
-                  | set(_workspace_slim_uris(object_store, identity, unresolved)))
+                  | set(_artifact_uris(object_store, identity, unresolved)))
     # A content-addressed object an unbound run also names is not this site's to delete.
-    unbound_uris = set(foreign_uris)
+    unbound_uris: set[str] = set()
     for key, unit in units.items():
         if key not in bound:
             unbound_uris.update(filter(None, map(_pointer_uri, unit["pointer_values"])))
@@ -953,7 +866,7 @@ def plan_withdrawal_deletion(*, capture_root: Path, run_roots: Sequence[Path] = 
         "legal_hold": identity["legal_hold"], "site_root": str(site),
         "scene_files": {"count": len(local), "digest": canonical_digest({"rows": [
             [row["path"], row["size"], row["inode"], row["mtime_ns"]] for row in local]})},
-        "scene_workspace": workspace, "runs": runs, "screening": screened, "native_g1": g1, "team_scene": team,
+        "scene_workspace": workspace, "runs": runs, "retired_lanes": retired,
         "unclaimed_handoffs": unclaimed_section,
         "objects": objects,
         "object_bucket": getattr(object_store, "bucket", None),
@@ -1006,9 +919,7 @@ def _remaining(plan: Mapping[str, Any], cloud_deleted: bool) -> list[dict[str, A
                       "intents": plan["lineage"]["intents"],
                       "reason": "the withdrawal journal and source registrations/intents carry identifiers, "
                                 "not capture bytes, and stay as audit"})
-    remaining.extend(screening.remaining(plan["screening"]))
-    remaining.extend(native_g1.remaining(plan["native_g1"]))
-    remaining.extend(team_scene.remaining(plan["team_scene"]))
+    remaining.extend(retired_lanes.remaining(plan["retired_lanes"]))
     remaining.extend(unclaimed.remaining(plan.get("unclaimed_handoffs") or {"root": None}))
     return remaining
 
@@ -1047,94 +958,32 @@ def apply_withdrawal_deletion(*, capture_root: Path, expected_plan_digest: str,
     automatic pass (``website_capture_withdrawal_automatic``) names the owner's standing approval
     and its digest there. It never replaces ``authorize_complete_deletion`` or any refusal below.
 
-    It holds every same-site Atlas preview lock throughout, so no preview step can
-    publish a new copy between this plan's object listing and its deletion; a step
-    in progress refuses (``atlas_preview_busy``) and the operator retries. Each
-    capture's scene preview lock is held the same way (``scene_preview_busy``). It holds
-    each capture's screening review-video retention lock the same way
-    (``review_videos_busy``), so no video is copied in while the site is deleted,
-    and the team scene packet queue's lock (``team_scene_packets_busy``), so no
-    worker run compiles a half or writes a derived row or status meanwhile.
-    The screening deletes come first, after their re-plan under the screening
-    coordinator's ledger lock, which is released before any of them
-    (``website_capture_withdrawal_screening.apply_screening``).
+    It holds each capture's company clip and company simulation lock throughout, so no step can publish a
+    new copy between this plan's object listing and its deletion (``company_clip_busy``,
+    ``company_simulation_busy``).
     """
 
     _require(authorize_complete_deletion is True, "explicit_authorization_required")
-    from .website_atlas_preview_store import JOB_FILE, LOCK_FILE
     site = withdrawal._site(Path(capture_root))
-    jobs = {path.parent for name in (JOB_FILE, LOCK_FILE)
-            for path in site.glob(f"captures/*/pipeline/atlas/{name}")}
+    from .website_company_clip import DIRECTORY as CLIP_DIRECTORY, LOCK_FILE as CLIP_LOCK
+    from .website_company_simulation_store import DIRECTORY as SIMULATION_DIRECTORY, LOCK_FILE as SIMULATION_LOCK
     with ExitStack() as locks:
-        for job_dir in sorted(jobs):
-            _require(not any(path.is_symlink() for path in (job_dir, *job_dir.parents)), "unsafe_entry")
-            try:
-                descriptor = os.open(job_dir / LOCK_FILE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            except FileNotFoundError:
-                _require(not (job_dir / JOB_FILE).exists(), "atlas_preview_lock_missing")
-                continue
-            except OSError:
-                raise WithdrawalDeletionError("website_withdrawal_deletion_atlas_preview_lock_unsafe") from None
-            lock = locks.enter_context(os.fdopen(descriptor, "rb"))
-            _require(stat.S_ISREG(os.fstat(lock.fileno()).st_mode), "atlas_preview_lock_unsafe")
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise WithdrawalDeletionError("website_withdrawal_deletion_atlas_preview_busy") from None
-        from .website_scene_preview import DIRECTORY as SCENE_PREVIEW_DIRECTORY, LOCK_FILE as SCENE_PREVIEW_LOCK
-        for path in sorted(site.glob(f"captures/*/{'/'.join(SCENE_PREVIEW_DIRECTORY)}/{SCENE_PREVIEW_LOCK}")):
-            _require(not any(item.is_symlink() for item in (path, *path.parents)), "unsafe_entry")
-            try:
-                descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            except OSError:
-                raise WithdrawalDeletionError("website_withdrawal_deletion_scene_preview_lock_unsafe") from None
-            lock = locks.enter_context(os.fdopen(descriptor, "rb"))
-            _require(stat.S_ISREG(os.fstat(lock.fileno()).st_mode), "scene_preview_lock_unsafe")
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise WithdrawalDeletionError("website_withdrawal_deletion_scene_preview_busy") from None
-        from .website_company_clip import DIRECTORY as CLIP_DIRECTORY, LOCK_FILE as CLIP_LOCK
-        for path in sorted(site.glob(f"captures/*/{'/'.join(CLIP_DIRECTORY)}/{CLIP_LOCK}")):
-            _require(not any(item.is_symlink() for item in (path, *path.parents)), "unsafe_entry")
-            try:
-                descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            except OSError:
-                raise WithdrawalDeletionError("website_withdrawal_deletion_company_clip_lock_unsafe") from None
-            lock = locks.enter_context(os.fdopen(descriptor, "rb"))
-            _require(stat.S_ISREG(os.fstat(lock.fileno()).st_mode), "company_clip_lock_unsafe")
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise WithdrawalDeletionError("website_withdrawal_deletion_company_clip_busy") from None
-        from .website_company_simulation import DIRECTORY as SIMULATION_DIRECTORY, LOCK_FILE as SIMULATION_LOCK
-        for path in sorted(site.glob(f"captures/*/{'/'.join(SIMULATION_DIRECTORY)}/{SIMULATION_LOCK}")):
-            _require(not any(item.is_symlink() for item in (path, *path.parents)), "unsafe_entry")
-            try:
-                descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            except OSError:
-                raise WithdrawalDeletionError("website_withdrawal_deletion_company_simulation_lock_unsafe") from None
-            lock = locks.enter_context(os.fdopen(descriptor, "rb"))
-            _require(stat.S_ISREG(os.fstat(lock.fileno()).st_mode), "company_simulation_lock_unsafe")
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise WithdrawalDeletionError("website_withdrawal_deletion_company_simulation_busy") from None
-        from .screening_retained_ledger import REVIEW_VIDEOS_DIRNAME as REVIEW_VIDEOS, REVIEW_VIDEOS_LOCK_NAME as REVIEW_LOCK
-        for path in sorted(site.glob(f"captures/*/pipeline/{REVIEW_VIDEOS}/{REVIEW_LOCK}")):
-            _require(not any(item.is_symlink() for item in (path, *path.parents)), "unsafe_entry")
-            try:
-                descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            except OSError:
-                raise WithdrawalDeletionError("website_withdrawal_deletion_review_videos_lock_unsafe") from None
-            lock = locks.enter_context(os.fdopen(descriptor, "rb"))
-            _require(stat.S_ISREG(os.fstat(lock.fileno()).st_mode), "review_videos_lock_unsafe")
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise WithdrawalDeletionError("website_withdrawal_deletion_review_videos_busy") from None
-        team_scene.hold_packet_queue(locks, resolution.get("team_scene_packet_queue_root",
-                                                           team_scene.DEFAULT_PACKET_QUEUE_ROOT))
+        # Each capture's clip and simulation lock is held throughout, so no step can publish a new copy
+        # between this plan's object listing and its deletion; a step in progress refuses and the operator retries.
+        for directory, lock_file, label in ((CLIP_DIRECTORY, CLIP_LOCK, "company_clip"),
+                                            (SIMULATION_DIRECTORY, SIMULATION_LOCK, "company_simulation")):
+            for path in sorted(site.glob(f"captures/*/{'/'.join(directory)}/{lock_file}")):
+                _require(not any(item.is_symlink() for item in (path, *path.parents)), "unsafe_entry")
+                try:
+                    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                except OSError:
+                    raise WithdrawalDeletionError(f"website_withdrawal_deletion_{label}_lock_unsafe") from None
+                lock = locks.enter_context(os.fdopen(descriptor, "rb"))
+                _require(stat.S_ISREG(os.fstat(lock.fileno()).st_mode), f"{label}_lock_unsafe")
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise WithdrawalDeletionError(f"website_withdrawal_deletion_{label}_busy") from None
         return _apply_withdrawal_deletion(capture_root=capture_root, expected_plan_digest=expected_plan_digest,
                                           authorization=authorization, **resolution)
 
@@ -1154,19 +1003,7 @@ def _apply_withdrawal_deletion(*, capture_root: Path, expected_plan_digest: str,
         missing = cloud_storage.missing_permissions()
         _require(not missing, "capture_source_bucket_permission_missing:" + ",".join(missing))
     store, deleted = resolution.get("object_store"), {"objects": [], "runs": [], "files": []}
-    # Screening first: if its attempts changed since the plan, nothing at all is deleted.
-    screened = {uri for attempt in plan["screening"]["attempts"] for uri in attempt["object_uris"]}
-    identity = {key: plan[key] for key in ("request_id", "scene_id", "capture_id")}
-    removed, screening_objects = screening.apply_screening(
-        plan["screening"], [row for row in plan["objects"] if row["uri"] in screened], store,
-        lambda unresolved: screening.plan_screening(
-            identity, plan["lineage"]["intents"], unresolved=unresolved, site_root=Path(plan["site_root"]),
-            **{f"{name}_root": Path(plan["screening"][f"{name}_root"]) if plan["screening"][f"{name}_root"] else None
-               for name in ("queue", "work")}))
-    deleted["objects"].extend(screening_objects)
     for row in plan["objects"]:
-        if row["uri"] in screened:
-            continue
         for key, version in row["versions"]:
             store.delete(key, version)
         _require(store.versions(row["uri"]) == [], "object_versions_remaining")
@@ -1192,9 +1029,7 @@ def _apply_withdrawal_deletion(*, capture_root: Path, expected_plan_digest: str,
             else:
                 target.unlink(missing_ok=True)
             deleted["files"].append(path)
-    g1_deleted = native_g1.apply_native_g1(plan["native_g1"])
-    # After the G1 namespaces inside them: each half is then checked whole before it goes.
-    team_deleted = team_scene.apply_team_scene(plan["team_scene"])
+    retired_deleted = retired_lanes.apply_retired_lanes(plan["retired_lanes"])
     deleted["unclaimed_handoffs"] = unclaimed.apply_unclaimed(plan["unclaimed_handoffs"])
     indexed_result = _apply_indexed(
         plan.get("indexed_roots") or [],
@@ -1264,18 +1099,13 @@ def _apply_withdrawal_deletion(*, capture_root: Path, expected_plan_digest: str,
         "deleted": {**deleted, "scene_files": len(local_plan["files"]),
                     "scene_local_cleanup_receipt_digest": local["local_cleanup_receipt_digest"],
                     "capture_source_bucket_prefix": f"scenes/{plan['scene_id']}/" if cloud_storage else None,
-                    "beta_screening": screening.receipt_section(plan["screening"], removed, store,
-                                                                screening_objects),
-                    "native_g1": g1_deleted, "team_scene": team_deleted},
+                    "retired_lanes": retired_deleted},
         "remaining": remaining,
         "policy_copy_classes": policy_copy_classes(plan, cloud_deleted=cloud_storage is not None, applied=True,
                                                    cloud_retained=cloud_retained),
-        # A deferred screening attempt is covered but not yet deleted.
-        "covered_copies_deleted": not plan["screening"]["deferred"],
+        "covered_copies_deleted": True,
         "pipeline_controlled_deletion_complete": (not plan["uncovered_pipeline_roots"] and cloud_storage is not None
-                                                  and not screening.incomplete(plan["screening"])
-                                                  and not native_g1.incomplete(plan["native_g1"])
-                                                  and not team_scene.incomplete(plan["team_scene"])
+                                                  and not retired_lanes.incomplete(plan["retired_lanes"])
                                                   and not unclaimed.remaining(plan["unclaimed_handoffs"])),
         "provider_copies_deleted": False, "physical_erasure_proven": False,
         "applied_at_iso": datetime.now(timezone.utc).isoformat(),
@@ -1418,10 +1248,8 @@ def completion_blockers(plan: Mapping[str, Any], *, cloud_deleted: bool,
         rows.extend(site_index.blocking(plan["indexed_roots"]))
     if not cloud_deleted:
         rows.append({"holder": "capture_source_bucket", "reason": "no source bucket was named for this deletion"})
-    for name, module in (("screening", screening), ("native_g1", native_g1), ("team_scene", team_scene)):
-        if module.incomplete(plan[name]):
-            rows.append({"holder": "beta_screening" if name == "screening" else name,
-                         "reason": "copies may remain; see remaining"})
+    if retired_lanes.incomplete(plan["retired_lanes"]):
+        rows.append({"holder": "retired_lanes", "reason": "copies may remain; see remaining"})
     rows.extend(unclaimed.remaining(plan.get("unclaimed_handoffs") or {"root": None}))
     if plan.get("provider_copies") is None:
         rows.append({"holder": "provider_copies_not_checked", "reason": "provider copies were not looked up"})
@@ -1438,12 +1266,7 @@ def run_cli(args: Any) -> dict[str, Any]:
     resolution = {"run_roots": tuple(args.run_root or DEFAULT_RUN_ROOTS), "intent_root": args.intent_root,
                   "binding_root": args.binding_root, "object_store": store, "cloud_storage": cloud,
                   "scan_offloaded_archives": args.scan_offloaded_archives,
-                  "screening_queue_root": args.screening_queue_root, "screening_work_root": args.screening_work_root,
-                  "native_g1_registration_root": args.native_g1_registration_root,
-                  "team_scene_halves_root": args.team_scene_halves_root, "team_registry": args.team_registry,
-                  "team_scene_packet_queue_root": args.team_scene_packet_queue_root,
-                  "rigid_probe_queue_root": args.rigid_probe_queue_root,
-                  "rigid_probe_work_root": args.rigid_probe_work_root,
+                  "team_registry": args.team_registry,
                   "unclaimed_handoff_root": args.unclaimed_handoff_root,
                   "site_index_root": args.site_index_root, "provider_copies": args.provider_copies,
                   "provider_deleters": provider_copy.production_deleters() if args.provider_copies else None}
@@ -1461,22 +1284,8 @@ def add_cli_arguments(parser: Any) -> None:
     parser.add_argument("--binding-root", type=Path, default=DEFAULT_BINDING_ROOT)
     parser.add_argument("--object-store", action="store_true",
                         help="Use the configured B2 artifact store client to list and delete object versions")
-    parser.add_argument("--screening-queue-root", type=Path, default=screening.DEFAULT_QUEUE_ROOT,
-                        help="Beta screening queue root holding the ledger and plans")
-    parser.add_argument("--screening-work-root", type=Path, default=screening.DEFAULT_WORK_ROOT,
-                        help="Beta screening work root holding attempt directories")
-    parser.add_argument("--native-g1-registration-root", type=Path, default=native_g1.DEFAULT_REGISTRATION_ROOT,
-                        help="The screening service's G1 site registration rows and their status")
-    parser.add_argument("--team-scene-halves-root", type=Path, default=native_g1.DEFAULT_HALVES_ROOT,
-                        help="Compiled team scene halves (each with its native-g1 G1 packets)")
-    parser.add_argument("--team-registry", type=Path, default=team_scene.DEFAULT_REGISTRY,
-                        help="The operator team registry whose derived_profiles.root holds the rows naming each half")
-    parser.add_argument("--team-scene-packet-queue-root", type=Path, default=team_scene.DEFAULT_PACKET_QUEUE_ROOT,
-                        help="The team scene packet queue holding each capture's requests and statuses")
-    parser.add_argument("--rigid-probe-queue-root", type=Path, default=team_scene.DEFAULT_PROBE_QUEUE_ROOT,
-                        help="The rigid robot-free probe queue holding each capture's probe entries and jobs")
-    parser.add_argument("--rigid-probe-work-root", type=Path, default=team_scene.DEFAULT_PROBE_WORK_ROOT,
-                        help="The rigid robot-free probe bulk volume holding each attempt's bundle and run output")
+    parser.add_argument("--team-registry", type=Path, default=retired_lanes.TEAM_REGISTRY,
+                        help="The retired team registry whose derived_profiles.root holds rows naming each half")
     parser.add_argument("--site-index-root", type=Path,
                         help="The ownership index of the roots with no per-site binding (the hourly unit keeps it "
                              "under its report root, site-index/)")
@@ -1495,7 +1304,7 @@ def main(argv: Any = None) -> None:
     """``python -m blueprint_pipeline.website_capture_withdrawal_deletion``: a dry run unless ``--apply``.
 
     Its own command, so the intake's withdrawal route (``website_capture_withdrawal``) never imports
-    this module, which reaches the screening ledger and the paid launch path.
+    this module, which reaches the artifact store and every retained root.
     """
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)

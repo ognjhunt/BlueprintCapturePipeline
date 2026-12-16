@@ -1,8 +1,7 @@
 """Clock replays of native GCP budget freshness across slow fleet reconciliation."""
 import base64
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 import json
-from pathlib import Path
 
 import pytest
 
@@ -109,69 +108,9 @@ def slow_reconciliation(policy, tmp_path, monkeypatch):
     return clock, events, client, ["--output-root", str(tmp_path)]
 
 
-def test_native_refresh_after_slow_reconciliation_restores_real_admission(policy, slow_reconciliation):
-    _clock, events, _client, args = slow_reconciliation
-    assert fleet.main(args) == 0
-    assert [event for event in events if event[0] == "monthly"] == [("monthly", START), ("monthly", FINISH)]
-    # No RunPod key here: RunPod is retired, so its inventory is not queried.
-    assert [event[0] for event in events] == ["monthly", "vast", "digitalocean", "gcp", "monthly"]
-    report = json.loads(Path(policy["report_path"]).read_text())
-    assert report["generated_at"] == FINISH.isoformat()
-    assert report["observed_cost_usd"] == "114.61"
-    assert report["provider_observed_at"] == "2026-10-28T01:01:31.631000+00:00"
-    assert report["limit_usd"] == "125" and report["base_limit_usd"] == "100"
-    assert admission.admission_blockers(now=ATTEMPT) == []
-    assert admission.admission_blockers(now=FINISH + timedelta(seconds=301)) == ["gcp_monthly_budget_admission_blocked"]
 
 
-@pytest.mark.parametrize("mode", ["dry-run", "reap"])
-def test_completion_refresh_also_follows_orphan_handling(policy, slow_reconciliation, monkeypatch, mode):
-    clock, events, _client, args = slow_reconciliation
-    orphan = fleet.GpuInstance(provider="vast", id="fixture-orphan", name="fixture", state="loading", booted=False,
-                               live=True, age_seconds=1000, cost_per_hr=0)
-    monkeypatch.setattr(fleet, "collect_instances", lambda **_kwargs: [orphan])
-    def terminate(*_args, **_kwargs):
-        events.append(("terminate", clock["now"]))
-        return {"status": "terminated", "http": 200}
-    monkeypatch.setattr(fleet, "terminate_instance", terminate)
-    assert fleet.main(args + (["--reap"] if mode == "reap" else [])) == 0
-    assert [event[0] for event in events].count("monthly") == 2
-    assert events[-1] == ("monthly", FINISH)
-    if mode == "reap":
-        assert events[-2][0] == "terminate"
 
 
-def test_failed_completion_refresh_never_rewrites_a_positive_timestamp(policy, slow_reconciliation, monkeypatch, capsys):
-    clock, _events, client, args = slow_reconciliation
-    def refresh():
-        if clock["now"] != START:
-            raise RuntimeError("private provider error must not be printed")
-        return monthly.run_guard(policy, client=client, now=START)
-    monkeypatch.setattr(monthly, "run_configured_guard", refresh)
-    assert fleet.main(args) == 0  # Other providers' independent checks still run.
-    assert json.loads(Path(policy["report_path"]).read_text())["generated_at"] == START.isoformat()
-    assert admission.admission_blockers(now=ATTEMPT) == ["gcp_monthly_budget_admission_blocked"]
-    error = capsys.readouterr().err
-    assert "RuntimeError" in error and "private provider error" not in error
 
 
-@pytest.mark.parametrize("refusal", ["exhausted", "new-month"])
-def test_completion_refresh_keeps_native_cutoff_and_month_rollover_closed(policy, slow_reconciliation, monkeypatch, refusal):
-    clock, _events, client, args = slow_reconciliation
-    def refresh():
-        if clock["now"] != START and refusal == "exhausted":
-            client.observe("130")
-        return monthly.run_guard(policy, client=client, now=clock["now"])
-    monkeypatch.setattr(monthly, "run_configured_guard", refresh)
-    if refusal == "new-month":
-        clock["finish"] = datetime(2026, 11, 1, 9, tzinfo=timezone.utc)
-    assert fleet.main(args) == 0
-    report = json.loads(Path(policy["report_path"]).read_text())
-    assert report["admission_allowed"] is False
-    assert admission.admission_blockers(now=clock["finish"]) == ["gcp_monthly_budget_admission_blocked"]
-    if refusal == "exhausted":
-        assert report["observed_cost_usd"] == "130"
-        assert report["native_cutoff_verified"] is True and client.enabled is False
-    else:
-        assert report["period"] == "2026-11" and report["limit_usd"] == "100"
-        assert report.get("observed_cost_usd") is None

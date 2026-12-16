@@ -100,7 +100,6 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from .launch_proof_policy import production_launch_mode
 from .paid_spend_meter import (NEAR_CAP_GAP, JournalUnreadable, admitted_since, meter_root, money, month_of, month_start,
                                usd)
 
@@ -127,7 +126,9 @@ OBSERVATION_MAX_AGE_SECONDS = 30 * 60
 #: The spend admission lock refuses billing evidence older than this.
 BILLING_MAX_AGE_SECONDS = 24 * 60 * 60
 ALERT_PERCENTS = (50, 80, 100)
-ACCOUNT_PROVIDERS = ("digitalocean", "gcp", "openai", "vast", "world_labs")
+#: ``spaitial`` is the one reconstruction and simulation provider now (``config/spaitial_provider.v1.json``). The
+#: others bill older jobs and the host until their accounts close, so their rows stay in the report.
+ACCOUNT_PROVIDERS = ("digitalocean", "gcp", "openai", "spaitial", "vast", "world_labs")
 LIMIT_REACHED = "account_monthly_spend_limit_reached"
 #: No limit file on the production control plane: new spend is refused until one is installed.
 LIMIT_NOT_CONFIGURED = "account_monthly_spend_limit_not_configured"
@@ -258,8 +259,7 @@ def limit_required(environ: Mapping[str, str] | None = None) -> bool:
     """Whether this process is the production control plane, where the limit must exist.
 
     Two signs, either one enough: the environment the production units run
-    with (``BLUEPRINT_LAUNCH_PROOF_MODE=production``, read by
-    ``launch_proof_policy``), and the host's installed environment file
+    with (``BLUEPRINT_LAUNCH_PROOF_MODE=production``), and the host's installed environment file
     (``HOST_ENVIRONMENT_FILE``), which covers a host process started without
     that environment. The state directory is deliberately not a sign: any
     process that runs with the default roots creates it, so a test run as
@@ -269,7 +269,7 @@ def limit_required(environ: Mapping[str, str] | None = None) -> bool:
     """
 
     env = os.environ if environ is None else environ
-    if production_launch_mode(env):
+    if str(env.get("BLUEPRINT_LAUNCH_PROOF_MODE") or "").strip().lower() == "production":
         return True
     try:
         return HOST_ENVIRONMENT_FILE.is_file()
@@ -329,7 +329,7 @@ def _write_public(path: Path, value: Mapping[str, Any]) -> None:
 
 
 def persist_provider_observation(observation: Mapping[str, Any], *, environ: Mapping[str, str] | None = None) -> bool:
-    """Leave the capacity tick's OpenAI, World Labs and WebApp overhead readings where the spend guard reads them."""
+    """Leave the capacity tick's WebApp overhead reading where the spend guard reads them."""
 
     try:
         root = account_root(environ)
@@ -341,7 +341,7 @@ def persist_provider_observation(observation: Mapping[str, Any], *, environ: Map
         value = {"schema_version": OBSERVATION_SCHEMA, "observed_at_epoch": observation.get("observed_at_epoch"),
                  "providers": {name: {key: row[key] for key in keep if key in row}
                                for name, row in providers.items()
-                               if name in {"openai", "world_labs", "webapp_overhead"} and isinstance(row, Mapping)}}
+                               if name in {"webapp_overhead"} and isinstance(row, Mapping)}}
         _write_public(root / OBSERVATION_FILENAME, value)
         return True
     except Exception:  # noqa: BLE001 - visibility only; the guard flags a missing observation

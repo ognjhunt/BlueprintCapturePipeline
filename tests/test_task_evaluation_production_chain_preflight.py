@@ -6,9 +6,7 @@ import json
 import hashlib
 import os
 import shlex
-import stat
 import sys
-import textwrap
 from collections import namedtuple
 from pathlib import Path
 
@@ -235,47 +233,8 @@ def test_disk_admission_projection_shares_the_ledgers_floor_footprints_and_liven
     assert finding["required_workspace_basis"] == "measured_p95"
 
 
-def test_handoff_checks_name_a_held_launch_dispatcher(tmp_path: Path) -> None:
-    dispatcher = "blueprint-task-evaluation-launch-dispatcher.service"
-    units = {
-        dispatcher: {"effective_environment": {"BLUEPRINT_TASK_EVALUATION_LAUNCH_EXECUTE": "0"}},
-    }
-
-    findings = preflight.handoff_checks(units, (os.getuid(), os.getgid()))
-    codes = sorted(f["code"] for f in findings if f["severity"] == "blocker")
-
-    assert codes == ["launch_dispatcher_execution_hold_present"]
-    # The empty per-launch id is the hands-off state (standing authorization admits): recorded, not blocking.
-    assert [f["code"] for f in findings if f["severity"] == "info"] == ["launch_dispatcher_execute_id_unset"]
-    units[dispatcher]["effective_environment"] = {"BLUEPRINT_TASK_EVALUATION_LAUNCH_EXECUTE": "1"}
-    assert [f["code"] for f in preflight.handoff_checks(units, (os.getuid(), os.getgid())) if f["severity"] == "blocker"] == []
 
 
-def test_execution_holds_are_named_with_their_source(tmp_path: Path) -> None:
-    """2026-09-05: the construction launch was held by LAUNCH_EXECUTE=false in a per-scene
-    EnvironmentFile and the canary dispatcher by an ExecCondition=/usr/bin/false drop-in;
-    both are operator holds that stall a hands-off run without queue evidence."""
-
-    hold = tmp_path / "scene.env"
-    hold.write_text("BLUEPRINT_TASK_EVALUATION_LAUNCH_EXECUTE=false\n", encoding="utf-8")
-    dispatcher = "blueprint-task-evaluation-launch-dispatcher.service"
-    units = {dispatcher: {
-        "effective_environment": {"BLUEPRINT_TASK_EVALUATION_LAUNCH_EXECUTE": "false"},
-        "properties": {"EnvironmentFiles": [f"{hold} (ignore_errors=yes)"]},
-    }}
-
-    [finding] = [f for f in preflight.handoff_checks(units, (os.getuid(), os.getgid())) if f["code"] == "launch_dispatcher_execution_hold_present"]
-    assert finding["held_by"] == [str(hold)]
-
-    canary = "blueprint-task-evaluation-policy-canary-dispatcher.service"
-    health = preflight.unit_health_checks({canary: {"properties": {
-        "ActiveState": ["inactive"], "Result": ["exec-condition"], "LoadState": ["loaded"], "TriggeredBy": [""],
-        "ExecCondition": ["{ path=/usr/bin/false ; argv[]=/usr/bin/false ; ignore_errors=no ; code=exited ; status=1 }"],
-        "DropInPaths": ["/etc/systemd/system/blueprint-task-evaluation-policy-canary-dispatcher.service.d/99-no-dispatch-hold.conf"],
-    }}})
-    [hold_finding] = [f for f in health if f["code"] == "unit_execution_hold_present"]
-    assert hold_finding["severity"] == "blocker"
-    assert hold_finding["drop_ins"] == ["/etc/systemd/system/blueprint-task-evaluation-policy-canary-dispatcher.service.d/99-no-dispatch-hold.conf"]
 
 
 def test_probe_imports_from_the_release_src_root_not_the_package_directory(tmp_path: Path, monkeypatch) -> None:
@@ -328,73 +287,10 @@ def test_probe_reports_roots_the_closure_names_with_their_writability(tmp_path: 
     assert json.dumps(report, default=str)
 
 
-def test_intent_checks_require_an_activation_intent_at_the_active_release(tmp_path: Path, monkeypatch) -> None:
-    activation = tmp_path / "activation-intents"
-    activation.mkdir()
-    monkeypatch.setattr(preflight, "ACTIVATION_INTENT_ROOT", activation)
-    (activation / "old.json").write_text(json.dumps({"expected_production_commit": "b" * 40}), encoding="utf-8")
-    ids = (os.getuid(), os.getgid())
-
-    codes = [f["code"] for f in preflight.intent_checks("a" * 40, ids)]
-
-    assert "activation_intent_bound_to_other_release" in codes
-    assert "activation_intent_missing_for_active_release" in codes
-    (activation / "live.json").write_text(json.dumps({"expected_production_commit": "a" * 40}), encoding="utf-8")
-    codes = [f["code"] for f in preflight.intent_checks("a" * 40, ids)]
-    assert "activation_intent_missing_for_active_release" not in codes
-    st = (activation / "live.json").stat()
-    assert stat.S_ISREG(st.st_mode)
 
 
-def test_intent_checks_do_not_report_the_retired_configured_controls_registry(tmp_path: Path, monkeypatch) -> None:
-    """Retired with control search (owner, 2026-12-09): the registry's old files are not findings."""
-    activation = tmp_path / "activation-intents"
-    activation.mkdir()
-    (activation / "live.json").write_text(json.dumps({"expected_production_commit": "a" * 40}), encoding="utf-8")
-    monkeypatch.setattr(preflight, "ACTIVATION_INTENT_ROOT", activation)
-
-    codes = [f["code"] for f in preflight.intent_checks("a" * 40, (os.getuid(), os.getgid()))]
-
-    assert [code for code in codes if code.startswith("controls_")] == []
-    assert "activation_intents_at_active_release" in codes
 
 
-def test_sam31_provider_profile_from_another_release_is_a_blocker_before_submission(tmp_path: Path) -> None:
-    """Scene 841757's hardware profile referenced scene 840920's provider profile from
-    three weeks earlier; the launch-packet validator refused it after a paid render."""
-    stack = tmp_path / "worker-stack.json"
-    stack.write_text(json.dumps({"source_commit_sha": "b" * 40}), encoding="utf-8")
-    provider = tmp_path / "sam31_provider_profile.v1.json"
-    provider.write_text(
-        json.dumps({"source_commit_sha": "b" * 40, "worker_stack_manifest": {"path": str(stack)}}), encoding="utf-8"
-    )
-    hardware = tmp_path / "sam31_preparation_profile.v1.json"
-    hardware.write_text(
-        json.dumps({"artifact_references": {"sam31_provider_profile": {"path": str(provider)}}}), encoding="utf-8"
-    )
-
-    findings = preflight._sam31_provider_profile_findings(hardware, "sam.service", "a" * 40)
-
-    [finding] = findings
-    assert finding["severity"] == "blocker"
-    assert finding["code"] == "sam31_provider_profile_bound_to_other_release"
-    # #1669: only the provider profile itself must carry the active release; the worker stack
-    # manifest and runtime image build receipt need a valid commit, not the active one.
-    assert finding["bound"] == {"provider_profile": "b" * 12}
-    assert finding["records"] == {"provider_profile": "b" * 12, "worker_stack_manifest": "b" * 12}
-
-    provider.write_text(
-        json.dumps({"source_commit_sha": "a" * 40, "worker_stack_manifest": {"path": str(stack)}}), encoding="utf-8"
-    )
-    [current] = preflight._sam31_provider_profile_findings(hardware, "sam.service", "a" * 40)
-    assert current["code"] == "sam31_provider_profile_bound_to_active_release"
-    assert current["severity"] != "blocker"
-    stack.write_text(json.dumps({"source_commit_sha": "a" * 40}), encoding="utf-8")
-    [current] = preflight._sam31_provider_profile_findings(hardware, "sam.service", "a" * 40)
-    assert current["code"] == "sam31_provider_profile_bound_to_active_release"
-    hardware.write_text(json.dumps({"artifact_references": {}}), encoding="utf-8")
-    [missing] = preflight._sam31_provider_profile_findings(hardware, "sam.service", "a" * 40)
-    assert missing["code"] == "sam31_provider_profile_reference_missing"
 
 
 def test_history_records_one_bounded_line_per_run(tmp_path: Path) -> None:
@@ -409,150 +305,12 @@ def test_history_records_one_bounded_line_per_run(tmp_path: Path) -> None:
     assert json.loads(lines[1])["blocker_count"] == 0
 
 
-def test_installation_receipt_from_another_release_is_provenance_not_a_blocker(tmp_path: Path) -> None:
-    """Installed sources are bound by content identity (#1653); before that change the
-    per-release re-installation was the first production blocker of the day."""
-    import hashlib
-
-    receipt = tmp_path / "public_scene_host_input_installation_receipt.v1.json"
-    receipt.write_text(json.dumps({"source_commit_sha": "b" * 40}), encoding="utf-8")
-    intake = tmp_path / "publisher_intake.v1.json"
-    intake.write_bytes(b'{"scene_id": "841757"}')
-    digest = "sha256:" + hashlib.sha256(intake.read_bytes()).hexdigest()
-    binding = json.dumps([{"installation_receipt_path": str(receipt), "publisher_intake_path": str(intake), "publisher_intake_sha256": digest}])
-    units = {
-        "blueprint-task-evaluation-launch-preparation.service": {
-            "effective_environment": {"BLUEPRINT_TASK_EVALUATION_INSTALLED_SOURCE_BINDINGS_JSON": binding, "BLUEPRINT_TASK_EVALUATION_SAM31_PREPARATION_PROFILE_FILE": ""},
-            "environment_files": [],
-        },
-        "blueprint-task-evaluation-sam31-preparation-execution.service": {"effective_environment": {}, "environment_files": []},
-    }
-
-    findings = preflight.binding_checks(units, "a" * 40, (os.getuid(), os.getgid()))
-
-    codes = {f["code"]: f["severity"] for f in findings}
-    assert codes["installation_receipt_installed_by_other_release"] == "info"
-    assert "installation_receipt_bound_to_other_release" not in codes
-    assert codes["sam31_profile_unbound"] == "blocker"
-    receipt.write_text(json.dumps({"source_commit_sha": "nope"}), encoding="utf-8")
-    codes = {f["code"]: f["severity"] for f in preflight.binding_checks(units, "a" * 40, (os.getuid(), os.getgid()))}
-    assert codes["installation_receipt_commit_invalid"] == "blocker"
 
 
-def test_probe_replays_the_paid_admission_identity_gate_from_the_release(tmp_path: Path) -> None:
-    """Submission #8 (2026-09-05): every static check was clean and the paid
-    allocator refused the release at admission because main had moved after the
-    deploy.  The probe now runs that gate from the release tree, so the refusal
-    is a pre-submission finding, and it reports the evidence grade the release
-    will stamp on its runs."""
-    src = _package(tmp_path)
-    package = src / "blueprint_pipeline"
-    (package / "paid_resource_allocator.py").write_text(
-        textwrap.dedent(
-            """
-            def _source_checkout_blockers(expected, *, allow_pushed_branch_diagnostic=False):
-                return (["gpu_canary_checkout_not_remote_main"], expected)
 
 
-            def _control_plane_checkout_blockers():
-                return ([], {"release_promotion_eligible": False, "evidence_grade_ceiling": "development_only"})
-            """
-        ),
-        encoding="utf-8",
-    )
-    # The SAM child reaches the allocator by module name on an argv, not by import.
-    (package / "admitter.py").write_text(
-        'ARGV = ["python", "-m", "blueprint_pipeline.paid_resource_allocator", "gpu-canary"]\n', encoding="utf-8"
-    )
-    args = preflight.argparse.Namespace(
-        unit="blueprint-task-evaluation-sam31-preparation-execution.service",
-        module="blueprint_pipeline.admitter",
-        release=str(tmp_path / "release"),
-        active_sha="a" * 40,
-        read_write_paths="",
-        read_only_paths="",
-    )
-
-    report = preflight.run_probe(args)
-
-    findings = {(row["code"], row.get("blocker")) for row in report["findings"]}
-    assert ("paid_admission_checkout_identity_refused", "gpu_canary_checkout_not_remote_main") in findings
-    assert ("release_evidence_grade_development_only", None) in findings
-    assert report["paid_admission_identity"]["observed_commit"] == "a" * 40
-    assert not any(row["code"] == "paid_admission_identity_probe_failed" for row in report["findings"])
 
 
-def test_preflight_refuses_a_paid_unit_without_the_credit_guard_and_reads_the_credit_once(tmp_path: Path) -> None:
-    """A paid unit that leaves BLUEPRINT_VAST_CREDIT_GUARD_ENABLED off would let an attempt start on credit
-    Vast tears down mid-run; the preflight also reads the credit once ($0) so a thin account is named before
-    a submission rather than at the guard."""
-
-    from blueprint_pipeline import provider_credit_admission as credit
-
-    key_file = tmp_path / "vast_api_key"
-    key_file.write_text("k\n")
-    dispatcher = "blueprint-task-evaluation-launch-dispatcher.service"
-    canary = "blueprint-pubsub-handoff-listener.service"
-    units = {
-        dispatcher: {"effective_environment": {"VAST_API_KEY_FILE": str(key_file), credit.ENABLED_ENV: "true"}},
-        canary: {"effective_environment": {"VAST_API_KEY_FILE": str(key_file)}},
-    }
-    seen: list = []
-
-    def observer(*, api_key, credit_usd=4.67):
-        seen.append(api_key)
-        return credit.observe_vast_credit(api_key=api_key, request=lambda **_kw: (200, {"credit": credit_usd}))
-
-    findings = preflight.provider_credit_check(units, observer=observer)
-
-    assert seen == ["k"]
-    assert findings[0] == preflight._finding(
-        "blocker", "provider_credit_guard_disabled", unit=canary, env=credit.ENABLED_ENV, value=None
-    )
-    assert findings[1]["severity"] == "warning" and findings[1]["code"] == "provider_credit_low"
-    assert findings[1]["credit_usd"] == 4.67 and findings[1]["warning_usd"] == 5.0
-
-    units[canary]["effective_environment"][credit.ENABLED_ENV] = "true"
-    [fine] = preflight.provider_credit_check(units, observer=lambda *, api_key: observer(api_key=api_key, credit_usd=20.6))
-    assert fine["severity"] == "info" and fine["code"] == "provider_credit_available" and fine["credit_usd"] == 20.6
-    [exhausted] = preflight.provider_credit_check(units, observer=lambda *, api_key: observer(api_key=api_key, credit_usd=0.2))
-    assert exhausted["severity"] == "blocker" and exhausted["code"] == "provider_credit_exhausted"
-    [unknown] = preflight.provider_credit_check(
-        units, observer=lambda *, api_key: credit.observe_vast_credit(api_key=api_key, request=lambda **_kw: (503, {}))
-    )
-    assert unknown["severity"] == "warning" and unknown["code"] == "provider_credit_unverifiable"
-    assert unknown["blockers"] == ["provider_credit_unverifiable"] and unknown["http_status"] == 503
-    assert preflight.provider_credit_check({"other.service": {"effective_environment": {}}}, observer=observer) == [
-        preflight._finding("warning", "provider_credit_key_file_unset")
-    ]
-
-
-def test_the_beta_rigid_lane_refuses_a_probe_or_listener_unit_without_the_credit_guard(tmp_path: Path) -> None:
-    """Both paid beta lanes reach the Vast adapter; the beta_rigid lane observes them, so each is checked."""
-
-    from blueprint_pipeline import provider_credit_admission as credit
-    from blueprint_pipeline.production_preflight_routes import BETA_RIGID_UNITS
-
-    key_file = tmp_path / "vast_api_key"
-    key_file.write_text("k\n")
-    probe = "blueprint-rigid-robot-free-probe-runner.service"
-    screening = "blueprint-pubsub-handoff-listener.service"
-    assert {probe, screening} <= set(BETA_RIGID_UNITS) & set(preflight.PAID_ALLOCATION_UNITS)
-    units = {probe: {"effective_environment": {"VAST_API_KEY_FILE": str(key_file)}},
-             screening: {"effective_environment": {"VAST_API_KEY_FILE": str(key_file), credit.ENABLED_ENV: "false"}}}
-    findings = preflight.provider_credit_check(
-        units, observer=lambda *, api_key: credit.observe_vast_credit(
-            api_key=api_key, request=lambda **_kw: (200, {"credit": 20.6})))
-    assert [row for row in findings if row["code"] == "provider_credit_guard_disabled"] == [
-        preflight._finding("blocker", "provider_credit_guard_disabled", unit=probe, env=credit.ENABLED_ENV, value=None),
-        preflight._finding("blocker", "provider_credit_guard_disabled", unit=screening, env=credit.ENABLED_ENV,
-                           value="false"),
-    ]
-    for unit in units.values():
-        unit["effective_environment"][credit.ENABLED_ENV] = "true"
-    assert [row["code"] for row in preflight.provider_credit_check(
-        units, observer=lambda *, api_key: credit.observe_vast_credit(
-            api_key=api_key, request=lambda **_kw: (200, {"credit": 20.6})))] == ["provider_credit_available"]
 
 
 def _probe_argv(command: list[str]) -> list[str]:
@@ -701,63 +459,10 @@ def test_probe_reclassifies_safe_directory_release_waiver_but_keeps_real_binding
 
 # --- 2026-09-12 seams: queue routing, robot binding, spend-refresh lock, camera calibration ---
 
-def _controls_fixture(tmp_path, monkeypatch, *, robot_binding_id=None):
-    import json
-    from blueprint_pipeline import task_evaluation_scene_intake as intake
-    from tests.test_task_evaluation_controls_autoprovision import setup as controls_setup
-    monkeypatch.setenv(intake.CLIENTS_ENV, "webapp")
-    kwargs = controls_setup(tmp_path, robot_binding_id=robot_binding_id)
-    catalog_path = tmp_path / "catalog.json"
-    catalog_path.write_text(json.dumps(kwargs["catalog"]), encoding="utf-8")
-    for key in ("controls_root", "intent_root", "profile_dir"):
-        Path(kwargs[key]).mkdir(parents=True, exist_ok=True)
-    cfg = {"scene_root": str(kwargs["scene_root"]), "preparation_queue_root": str(kwargs["preparation_queue_root"]),
-           "controls_root": str(kwargs["controls_root"]), "intent_root": str(kwargs["intent_root"]),
-           "profile_dir": str(kwargs["profile_dir"]), "robot_catalog_path": str(catalog_path),
-           "trusted_clients": ["webapp"]}
-    cfg_path = tmp_path / "controls-autoprovision.json"
-    cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
-    progression_path = tmp_path / "scene-progression.json"
-    progression_path.write_text(json.dumps({"preparation_queue_root": str(kwargs["preparation_queue_root"]),
-                                            "intent_root": str(kwargs["scene_root"])}), encoding="utf-8")
-    monkeypatch.setattr(preflight, "SCENE_PROGRESSION_CONFIG_PATH", progression_path)
-    directory = kwargs["link_path"].parent
-    intent = intake._read(directory / "intent.json", "intent_digest")
-    return kwargs, cfg, cfg_path, progression_path, directory, intent
 
 
-def test_scene_readiness_names_the_unassigned_robot_until_the_owner_choice_is_recorded(tmp_path, monkeypatch):
-    from blueprint_pipeline import task_evaluation_scene_robot_assignment as assignment
-    from tests.test_scene_robot_assignment import authorize
-    kwargs, cfg, _, _, directory, intent = _controls_fixture(tmp_path, monkeypatch)
-    ids = (os.getuid(), os.getgid())
-    findings = preflight._controls_scene_readiness_findings(cfg, kwargs["catalog"], {}, ids, now=kwargs["now"])
-    blockers = [f for f in findings if f["severity"] == "blocker"]
-    assert [(f["code"], f["intent_id"], f["reason"]) for f in blockers] == [
-        ("controls_robot_binding_unresolvable", directory.name, "scene_robot_assignment_missing")]
-    assert [f for f in findings if f["severity"] == "info"][0]["resolved"] == 0
-    assignment.assign_scene_robot(queue_root=kwargs["scene_root"], intent_id=intent["intent_id"],
-        intent_digest=intent["intent_digest"], owner=intent["request"]["owner"], authenticated_client="webapp",
-        trusted_clients={"webapp"}, robot_catalog_path=Path(cfg["robot_catalog_path"]), robot_binding_id="franka-droid",
-        authorization_reference=authorize(tmp_path, intent, kwargs["catalog"]), ack=assignment.ACK, now=kwargs["now"])
-    findings = preflight._controls_scene_readiness_findings(cfg, kwargs["catalog"], {}, ids, now=kwargs["now"])
-    assert [(f["code"], f["resolved"]) for f in findings] == [("controls_scene_robot_bindings_resolved", 1)]
-    # An owner whose window has closed is not a blocker: that scene never advances anyway.
-    findings = preflight._controls_scene_readiness_findings(cfg, kwargs["catalog"], {}, ids, now=kwargs["now"] + 10_000)
-    assert [(f["code"], f["inactive_owners_skipped"]) for f in findings] == [("controls_scene_robot_bindings_resolved", 1)]
 
 
-def test_queue_agreement_names_a_controls_queue_the_scene_progression_never_writes(tmp_path, monkeypatch):
-    kwargs, cfg, _, progression_path, _, _ = _controls_fixture(tmp_path, monkeypatch, robot_binding_id="franka-droid")
-    assert preflight._controls_queue_agreement_findings(cfg) == []
-    other = dict(cfg, preparation_queue_root=str(tmp_path / "some-other-queue"))
-    [finding] = preflight._controls_queue_agreement_findings(other)
-    assert finding["severity"] == "blocker"
-    assert finding["code"] == "controls_autoprovision_queue_root_disagrees_with_scene_progression"
-    assert finding["scene_progression_queue_root"] == str(kwargs["preparation_queue_root"])
-    assert finding["controls_queue_root"] == str(tmp_path / "some-other-queue")
-    progression_path.unlink()
-    assert preflight._controls_queue_agreement_findings(other) == []
 
 
 def _calibration(root: Path, robot_sha: str, tmp_path: Path, *, tamper: bool = False) -> Path:
@@ -783,72 +488,10 @@ def _calibration(root: Path, robot_sha: str, tmp_path: Path, *, tamper: bool = F
     return path
 
 
-def test_omitted_controls_scene_needs_the_robot_camera_calibration_before_policy_start(tmp_path, monkeypatch):
-    from blueprint_pipeline import task_evaluation_scene_control_omission as omission
-    kwargs, cfg, _, _, directory, _ = _controls_fixture(tmp_path, monkeypatch, robot_binding_id="franka-droid")
-    ids = (os.getuid(), os.getgid())
-    omissions, calibrations = tmp_path / "omissions", tmp_path / "calibrations"
-    omissions.mkdir()
-    env = {omission.ROOT_ENV: str(omissions), preflight.CAMERA_CALIBRATION_ROOT_ENV: str(calibrations)}
-
-    def codes():
-        return [f["code"] for f in preflight._controls_scene_readiness_findings(
-            cfg, kwargs["catalog"], env, ids, now=kwargs["now"]) if f["severity"] == "blocker"]
-
-    assert codes() == []  # no directive: strict controls run, nothing extra to check
-    directive = omissions / (directory.name + ".json")
-    directive.write_text("{}", encoding="utf-8")
-    directive.chmod(0o640)
-    robot_sha = kwargs["catalog"]["bindings"]["franka-droid"]["robot_asset_usd"]["digest"]
-    [missing] = [f for f in preflight._controls_scene_readiness_findings(cfg, kwargs["catalog"], env, ids, now=kwargs["now"])
-                 if f["severity"] == "blocker"]
-    assert missing["code"] == "omitted_controls_camera_calibration_missing"
-    assert missing["robot_asset_sha256"] == robot_sha and missing["intent_id"] == directory.name
-    _calibration(calibrations, robot_sha, tmp_path)
-    assert codes() == []
-    _calibration(calibrations, robot_sha, tmp_path, tamper=True)
-    [changed] = [f for f in preflight._controls_scene_readiness_findings(cfg, kwargs["catalog"], env, ids, now=kwargs["now"])
-                 if f["severity"] == "blocker"]
-    assert changed["code"] == "omitted_controls_camera_calibration_reference_changed"
-    assert changed["reference"] == "native_reference_gate"
 
 
-def test_controls_autoprovision_findings_carry_the_scene_and_queue_predicates(tmp_path, monkeypatch):
-    kwargs, cfg, cfg_path, progression_path, directory, _ = _controls_fixture(tmp_path, monkeypatch)
-    import json
-    progression_path.write_text(json.dumps({"preparation_queue_root": str(tmp_path / "elsewhere"),
-                                            "intent_root": str(kwargs["scene_root"])}), encoding="utf-8")
-    monkeypatch.setattr(preflight, "active_release", lambda: (None, kwargs["expected_production_commit"], []))
-    units = {preflight.CONTROLS_PROGRESSION_UNIT: {"effective_environment": {
-        "BLUEPRINT_TASK_EVALUATION_DISPATCH_OWNER_SCOPE": "persistent_owner_only",
-        "BLUEPRINT_TASK_EVALUATION_CONTROLS_AUTOPROVISION_CONFIG": str(cfg_path)}}}
-    findings = preflight._controls_autoprovision_findings(units, (os.getuid(), os.getgid()), now=kwargs["now"])
-    blockers = sorted(f["code"] for f in findings if f["severity"] == "blocker")
-    assert blockers == ["controls_autoprovision_queue_root_disagrees_with_scene_progression",
-                        "controls_robot_binding_unresolvable"]
-    assert [f["intent_id"] for f in findings if f["code"] == "controls_robot_binding_unresolvable"] == [directory.name]
 
 
-def test_spend_refresh_sandbox_must_allow_the_intake_reservation_lock(tmp_path, monkeypatch):
-    import json
-    intents = "/var/lib/blueprint/pipeline-control-plane/task-evaluation-scene-intents"
-    progression_path = tmp_path / "scene-progression.json"
-    progression_path.write_text(json.dumps({"intent_root": intents}), encoding="utf-8")
-    monkeypatch.setattr(preflight, "SCENE_PROGRESSION_CONFIG_PATH", progression_path)
-    unit = preflight.SPEND_REFRESH_UNIT
-    assert unit in preflight.CHAIN_UNITS and preflight.SCENE_PROGRESSION_UNIT in preflight.CHAIN_UNITS
-    units = {unit: {"read_write_paths": ["/var/lib/blueprint/pipeline-control-plane/scene-project-spend"]}}
-    [finding] = preflight.spend_refresh_sandbox_checks(units)
-    assert finding["severity"] == "blocker" and finding["code"] == "scene_project_spend_refresh_lock_not_writable"
-    assert finding["path"] == intents + "/.lock"
-    units[unit]["read_write_paths"].append(intents + "/.lock")
-    assert preflight.spend_refresh_sandbox_checks(units) == []
-    assert preflight.spend_refresh_sandbox_checks({unit: {"read_write_paths": []}}) == []
-    assert preflight.spend_refresh_sandbox_checks({}) == []
-    # The deployed unit file must satisfy the predicate the preflight now enforces.
-    unit_file = Path(__file__).resolve().parents[1] / "deploy/systemd/blueprint-scene-project-spend-refresh.service"
-    declared = next(line for line in unit_file.read_text().splitlines() if line.startswith("ReadWritePaths=")).split("=", 1)[1].split()
-    assert preflight.spend_refresh_sandbox_checks({unit: {"read_write_paths": declared}}) == []
 
 
 def test_disk_admission_projection_refuses_an_unreadable_reservation_ledger(tmp_path: Path, monkeypatch) -> None:

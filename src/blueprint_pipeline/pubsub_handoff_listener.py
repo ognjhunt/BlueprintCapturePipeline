@@ -1,7 +1,14 @@
-"""Pull BlueprintCapture bridge handoffs from Pub/Sub and run the pipeline."""
+"""Pull website capture hand-offs from Pub/Sub and stage them for the job.
+
+A hand-off is accepted only for a website capture. The listener stages the
+capture's raw video, keeps the job ledger and its lease, fetches and keeps the
+job's task context from the WebApp, and then stops as a completed stage that
+waits (``awaiting_simulation_request``): a company's request for the
+simulation starts the next step (``website_simulation_request``). A hand-off
+that is not a website capture ends as ``device_capture_pipeline_removed``.
+"""
 
 from __future__ import annotations
-from .task_evaluation_scene_retirement_access import scene_participant
 
 import argparse
 import fcntl
@@ -17,7 +24,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Sequence
 
 import google.auth
@@ -41,17 +48,14 @@ from .handoff_job_state import (  # noqa: F401 - compatibility exports and share
     _existing_job_ledger_lock,
     _output_commit,
     _read_job_ledger,
-    _retained_required_stage_blockers,
-    required_stage_result_blocker,
 )
 from .core.security_controls import (
     SecurityValidationError,
     contained_path,
-    prove_path_contained,
     strict_gcs_bucket,
     strict_identifier,
 )
-from .website_capture_entry import is_website_capture_manifest
+from .website_capture_entry import is_website_capture_identity
 
 logger = logging.getLogger(__name__)
 #: The ``extra`` fields a listener log line prints (``main``): identifiers, codes, counts and the
@@ -95,21 +99,6 @@ def _install_log_fields() -> None:
         package.addHandler(handler)
 
 
-def run_end_to_end(*args: Any, **kwargs: Any) -> dict[str, Any]:
-    """Run the pipeline entrypoint, importing it on first use.
-
-    The listener starts every minute and almost always acknowledges nothing,
-    yet importing ``run_e2e`` at module load (the capture orchestrator, trimesh
-    and scipy: about 2.5 s of CPU, compiled from source, per start) was most of
-    an idle tick's own cost. The runtime env guard imports
-    ``blueprint_pipeline.run_e2e`` at unit start, so a broken install still
-    stops the unit before any handoff is pulled.
-    """
-    from .run_e2e import run_end_to_end as run
-
-    return run(*args, **kwargs)
-
-
 @dataclass(frozen=True)
 class HandoffMessage:
     bucket: str
@@ -117,13 +106,6 @@ class HandoffMessage:
     capture_id: str
     raw_prefix_uri: str
     pipeline_handoff_uri: str | None
-    robot_eval_job_request_uri: str | None = None
-    robot_eval_request_inbox_uri: str | None = None
-    robot_eval_job_id: str | None = None
-    robot_eval_provisioner: str | None = None
-    robot_eval_simulator: str | None = None
-    robot_eval_evaluation_substrate: str | None = None
-    robot_eval_budget_usd: float | None = None
     source_finalize: Mapping[str, str] | None = None
     source_membership_selector: Mapping[str, Any] | None = None
 
@@ -153,12 +135,6 @@ def parse_handoff_payload(payload: bytes | str | Mapping[str, Any]) -> HandoffMe
             _required_string(data, "capture_id"),
             field="capture_id",
         )
-        robot_eval_job_id = _optional_string(data, "robot_eval_job_id")
-        if robot_eval_job_id:
-            robot_eval_job_id = strict_identifier(
-                robot_eval_job_id,
-                field="robot_eval_job_id",
-            )
     except SecurityValidationError as exc:
         raise PipelineError(f"Invalid Pub/Sub handoff identity: {exc}") from exc
     raw_prefix_uri = _required_string(data, "raw_prefix_uri")
@@ -224,136 +200,15 @@ def parse_handoff_payload(payload: bytes | str | Mapping[str, Any]) -> HandoffMe
             "Pub/Sub handoff pipeline_handoff_uri does not match bucket/scene/capture identity."
         )
 
-    robot_eval_job_request_uri = _optional_string(
-        data,
-        "robot_eval_job_request_uri",
-        "robot_eval_job_request_path",
-    )
-    robot_eval_request_inbox_uri = _optional_string(
-        data,
-        "robot_eval_request_inbox_uri",
-        "robot_eval_request_inbox_path",
-    )
-    robot_eval_budget_usd = _optional_number(data, "robot_eval_budget_usd")
-
     return HandoffMessage(
         bucket=bucket,
         scene_id=scene_id,
         capture_id=capture_id,
         raw_prefix_uri=raw_prefix_uri,
         pipeline_handoff_uri=pipeline_handoff_uri,
-        robot_eval_job_request_uri=robot_eval_job_request_uri,
-        robot_eval_request_inbox_uri=robot_eval_request_inbox_uri,
-        robot_eval_job_id=robot_eval_job_id,
-        robot_eval_provisioner=_optional_string(data, "robot_eval_provisioner"),
-        robot_eval_simulator=_optional_string(data, "robot_eval_simulator"),
-        robot_eval_evaluation_substrate=_optional_string(
-            data,
-            "robot_eval_evaluation_substrate",
-        ),
-        robot_eval_budget_usd=robot_eval_budget_usd,
         source_finalize=source_finalize,
         source_membership_selector=source_membership_selector,
     )
-
-
-@scene_participant('storage_root')
-def stage_handoff_capture(handoff: HandoffMessage, *, storage_root: Path, storage_client: storage.Client | None=None, expected_purpose: str | None=None) -> Path:
-    import sys
-    from .pubsub_handoff_scene_operations import _stage_handoff_capture_body
-    return _stage_handoff_capture_body(sys.modules[__name__], handoff, storage_root=storage_root, storage_client=storage_client, **({"expected_purpose": expected_purpose} if expected_purpose else {}))
-
-
-def _previous_staging_rows(capture_root: Path, *, handoff: HandoffMessage) -> dict[str, dict[str, Any]]:
-    """Rows of this capture's last staging manifest, keyed by object name.
-
-    A manifest for another bucket or prefix, or one that is unreadable, proves
-    nothing, so every object downloads again.
-    """
-
-    manifest = _read_optional_json_object(capture_root / STAGING_MANIFEST_FILENAME)
-    objects = manifest.get("objects")
-    if (
-        manifest.get("schema_version") != STAGING_MANIFEST_SCHEMA_VERSION
-        or manifest.get("bucket") != handoff.bucket
-        or manifest.get("prefix") != f"{handoff.capture_prefix}/"
-        or not isinstance(objects, list)
-    ):
-        return {}
-    return {
-        row["name"]: dict(row)
-        for row in objects
-        if isinstance(row, Mapping) and isinstance(row.get("name"), str)
-    }
-
-
-def _staged_copy_is_current(
-    previous: Mapping[str, Any],
-    current: Mapping[str, Any],
-    destination: Path,
-) -> bool:
-    """Whether the object is unchanged since it was staged and its local copy is intact.
-
-    Unchanged means the listing still reports the generation and size recorded
-    at the last successful staging. An object whose generation or size is
-    unknown is never assumed unchanged.
-
-    The local copy counts as intact when it is a regular file of that same
-    size; its bytes are not hashed. A local edit that keeps the size is
-    therefore not undone by restaging. Staging's consumers catch that case:
-    run_e2e always reruns materialization, which rebuilds the descriptor and
-    QA projections, and the raw verifier checks raw bytes against
-    raw/hashes.json.
-    """
-
-    generation = current.get("generation")
-    size = current.get("size")
-    if generation is None or size is None:
-        return False
-    previous_size = previous.get("size")
-    if (
-        previous.get("generation") != generation
-        or not isinstance(previous_size, int)
-        or isinstance(previous_size, bool)
-        or previous_size != size
-    ):
-        return False
-    try:
-        return destination.is_file() and destination.stat().st_size == size
-    except OSError:
-        return False
-
-
-def _preserve_local_website_derivatives(capture_root: Path, uploaded_names: set[str], prefix: str) -> None:
-    """Recover the legacy SAM helper's local-only frames without relaxing raw checks.
-
-    GCS is the completed upload authority. Never move an uploaded member or a
-    symlink; retain displaced local artifacts and their hashes under pipeline/.
-    Called only by staging under the existing job lease.
-    """
-    if not is_website_capture_manifest(_read_optional_json_object(capture_root / "raw/manifest.json")):
-        return
-    source = capture_root / "raw/object_index_artifacts"
-    if not source.exists() and not source.is_symlink():
-        return
-    cloud_prefix = f"{prefix}/raw/object_index_artifacts"
-    if any(name == cloud_prefix or name.startswith(cloud_prefix + "/") for name in uploaded_names):
-        return  # Canonical upload violations still fail the raw verifier.
-    if source.is_symlink() or not source.is_dir() or any(p.is_symlink() for p in source.rglob("*")):
-        raise PipelineError("website_local_derivative_recovery_unsafe")
-    members = {p.relative_to(source).as_posix(): sha256(p.read_bytes()).hexdigest()
-               for p in sorted(source.rglob("*")) if p.is_file()}
-    archive = contained_path(capture_root, "pipeline", "recovered_raw_derivatives",
-                             field="website derivative recovery archive")
-    archive.mkdir(parents=True, exist_ok=True)
-    recovery = Path(tempfile.mkdtemp(prefix="sam3-", dir=archive))
-    write_json(recovery / "receipt.json", {
-        "schema_version": "website_local_derivative_recovery.v1",
-        "source": "raw/object_index_artifacts", "reason": "legacy_sam_helper_local_outputs",
-        "not_present_in_completed_upload": True, "member_sha256": members,
-        "claim_ceiling": "development_only", "recovered_at": utc_now_iso(),
-    })
-    source.rename(recovery / "object_index_artifacts")
 
 
 def _read_optional_json_object(path: Path) -> dict[str, Any]:
@@ -388,126 +243,6 @@ def _set_aside(path: Path, label: str) -> Path:
     return target
 
 
-def _first_non_empty(*sources: Mapping[str, Any], keys: Sequence[str]) -> str | None:
-    for source in sources:
-        for key in keys:
-            value = source.get(key)
-            if isinstance(value, str) and value.strip():
-                return value.strip()
-    return None
-
-
-def _first_bool(*sources: Mapping[str, Any], keys: Sequence[str]) -> bool | None:
-    for source in sources:
-        for key in keys:
-            value = source.get(key)
-            if isinstance(value, bool):
-                return value
-    return None
-
-
-def _first_list(*sources: Mapping[str, Any], keys: Sequence[str]) -> list[Any]:
-    for source in sources:
-        for key in keys:
-            value = source.get(key)
-            if isinstance(value, list):
-                return value
-    return []
-
-
-def _synthesize_pipeline_handoff(handoff: HandoffMessage, *, capture_root: Path) -> Path:
-    import sys
-    from .pubsub_handoff_scene_operations import __synthesize_pipeline_handoff_body
-    return __synthesize_pipeline_handoff_body(sys.modules[__name__], handoff, capture_root=capture_root)
-
-
-def _control_plane_handoff_payload(
-    handoff: HandoffMessage,
-    *,
-    capture_root: Path,
-) -> dict[str, Any]:
-    pipeline_handoff = _read_optional_json_object(capture_root / "pipeline_handoff.json")
-    manifest = _read_optional_json_object(capture_root / "raw" / "manifest.json")
-    context = _read_optional_json_object(capture_root / "raw" / "capture_context.json")
-    owner_system = pipeline_handoff.get("owner_system")
-    owner = dict(owner_system) if isinstance(owner_system, Mapping) else {}
-    sources = (pipeline_handoff, owner, manifest, context)
-    pipeline_handoff_uri = handoff.pipeline_handoff_uri or str(
-        capture_root / "pipeline_handoff.json"
-    )
-    from .task_evaluation_scene_retirement_generations import capture_birth_input_path
-
-    descriptor_path = capture_birth_input_path(capture_root, "capture_descriptor.json")
-    capture_descriptor_uri = str(descriptor_path) if descriptor_path.is_file() else None
-    payload: dict[str, Any] = {
-        "bucket": handoff.bucket,
-        "scene_id": handoff.scene_id,
-        "capture_id": handoff.capture_id,
-        "raw_prefix_uri": handoff.raw_prefix_uri,
-        "pipeline_handoff_uri": pipeline_handoff_uri,
-        "capture_descriptor_uri": capture_descriptor_uri,
-        "capture_root": str(capture_root),
-    }
-    for output_key, keys in (
-        ("site_submission_id", ("site_submission_id", "siteSubmissionId")),
-        ("buyer_request_id", ("buyer_request_id", "buyerRequestId")),
-        ("capture_job_id", ("capture_job_id", "captureJobId")),
-        ("site_slug", ("site_slug", "siteSlug")),
-    ):
-        value = _first_non_empty(*sources, keys=keys)
-        if value:
-            payload[output_key] = value
-    requested_outputs = _first_list(
-        *sources,
-        keys=("requested_outputs", "requestedOutputs"),
-    )
-    if requested_outputs:
-        payload["requested_outputs"] = requested_outputs
-    requested_lanes = _first_list(
-        *sources,
-        keys=("requested_lanes", "requestedLanes"),
-    )
-    if requested_lanes:
-        payload["requested_lanes"] = requested_lanes
-    robot_eval_requested = _first_bool(
-        *sources,
-        keys=("robot_eval_dataset_requested", "robotEvalDatasetRequested"),
-    )
-    if robot_eval_requested is not None:
-        payload["robot_eval_dataset_requested"] = robot_eval_requested
-    return payload
-
-
-def _stage_control_plane_input(
-    *,
-    handoff: HandoffMessage,
-    capture_root: Path,
-    manifest_path: str | Path,
-    work_dir: str | Path | None,
-    staged_inputs_path: str | Path | None,
-    overwrite: bool,
-) -> dict[str, Any]:
-    from .live_pipeline_intake_service import stage_capture_handoff_for_control_plane
-
-    payload = _control_plane_handoff_payload(handoff, capture_root=capture_root)
-    result = stage_capture_handoff_for_control_plane(
-        payload=payload,
-        capture_root=capture_root,
-        manifest_path=manifest_path,
-        work_dir=work_dir,
-        overwrite=overwrite,
-        staged_inputs_path=staged_inputs_path,
-    )
-    if result.get("status") != "preparation_recorded":
-        blockers = result.get("input_blockers") or result.get("blockers") or []
-        raise PipelineError(
-            "Pub/Sub handoff could not stage control-plane input: "
-            + ", ".join(str(blocker) for blocker in blockers)
-        )
-    return result
-
-
-JOB_STATUS_SCHEMA_VERSION = "pipeline_job_status.v1"
 TERMINAL_AUTHORITY_STATUS = "terminal_authority_ended"
 JOB_TERMINAL_RECEIPT_FILENAME = "pipeline_job_terminal_receipt.json"
 JOB_TERMINAL_RECEIPT_SCHEMA_VERSION = "pipeline_job_terminal_receipt.v1"
@@ -517,7 +252,6 @@ JOB_ACK_RECEIPT_SCHEMA_VERSION = "pubsub_handoff_ack_receipt.v1"
 _ACK_RECEIPT_DISPOSITIONS = frozenset({"terminal_success", TERMINAL_AUTHORITY_STATUS})
 STAGING_MANIFEST_FILENAME = "pipeline_staging_manifest.json"
 STAGING_MANIFEST_SCHEMA_VERSION = "pipeline_handoff_staging_manifest.v1"
-PROVIDER_OPS_STATUS_SCHEMA_VERSION = "provider_ops_status.v1"
 DEFAULT_JOB_LEASE_SECONDS = 900
 DEFAULT_ACK_DEADLINE_SECONDS = 600
 DEFAULT_MAX_DELIVERY_ATTEMPTS = 5
@@ -527,41 +261,6 @@ _JOB_RETRYABLE_STATUSES = {
     "failed_retryable",
     "retryable_blocked",
     "lease_active_retryable",
-}
-_HANDOFF_TERMINAL_SUCCESS_STATUSES = {
-    "completed",
-    "ok",
-    "qualified",
-    "processed",
-    "skipped",
-    "succeeded",
-}
-_ROBOT_EVAL_RETRYABLE_STATUSES = {
-    "blocked",
-    "retryable_blocked",
-    "fatal_infrastructure",
-    "blocked_all_requests_retryable",
-}
-_PROVIDER_STATUS_FILENAMES = {
-    "wam_compute_run_result.json",
-    "runpod_wam_async_poll_manifest.json",
-    "runpod_wam_async_create_manifest.json",
-    "vast_wam_async_poll_manifest.json",
-    "vast_wam_async_create_manifest.json",
-    "vast_provider_adapter_result.json",
-    "remote_cloud_execution_closure_manifest.json",
-    "provider_reliability_manifest.json",
-    "runpod_wam_provider_reliability_manifest.json",
-    "gpu_provider_launch_request.json",
-}
-_PROVIDER_STATUS_FIELD_NAMES = {
-    "continuing_spend_from_this_run",
-    "teardown_status",
-    "provider_phase",
-    "provider_command_status",
-    "output_availability",
-    "provider_runtime_output_zip_path",
-    "provider_output_validation_status",
 }
 # The WebApp ends a website scene's authority with a typed 409 refusal, which
 # website_task_context raises as ValueError("website_control_<op>_http_409:<code>").
@@ -683,69 +382,13 @@ def _claim_job_lease(
     create_capture_root: bool = True,
     retired_ended_payload_sha256s: Sequence[str] = (),
     retired_ended_producer_delivery_keys: Sequence[str] = (),
-    expected_assessment_resume: Mapping[str, Any] | None = None,
-    expected_reconstruction_resume: Mapping[str, Any] | None = None,
-    require_unattempted_delivery: bool = False,
-    expected_target_choice_correction: Mapping[str, Any] | None = None,
-    expected_robot_fit_recheck: Mapping[str, Any] | None = None,
-    expected_held_replay: Mapping[str, Any] | None = None,
-    expected_revision: int | None = None,
 ) -> tuple[str, dict[str, Any]]:
     if producer_delivery_key is not None and re.fullmatch(r"sha256:[0-9a-f]{64}", producer_delivery_key) is None:
         raise PipelineError('capture_delivery_key_invalid')
     current_time = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     with _locked_job_ledger(capture_root, create=create_capture_root) as ledger:
-        # A caller that decided from an earlier read claims only that revision.
-        if expected_revision is not None and ledger.get("revision") != expected_revision:
-            return "revision_changed", dict(ledger)
-        ledger_path = capture_root / JOB_LEDGER_FILENAME
-        if require_unattempted_delivery and (
-            ledger or ledger_path.exists() or ledger_path.is_symlink()
-        ):
-            return "prior_delivery_effects_unresolved", dict(ledger)
         revision = int(ledger.get("revision") or 0)
         status = _string(ledger.get("status"))
-        if expected_assessment_resume is not None and (
-            type(expected_assessment_resume.get("revision")) is not int
-            or ledger.get("revision") != expected_assessment_resume["revision"]
-            or status != "failed_retryable"
-            or ledger.get("last_error") != "website_control_scene-sponsorship_http_409:website_assessment_preparation_pending"
-            or not isinstance(expected_assessment_resume.get("record"), Mapping)
-            or ledger.get("assessment_resume") != expected_assessment_resume.get("record")
-            or expected_assessment_resume["record"].get("source_payload_sha256") != payload_sha256
-            or expected_assessment_resume["record"].get("producer_delivery_key") != producer_delivery_key
-        ):
-            return "assessment_resume_changed", dict(ledger)
-        if expected_reconstruction_resume is not None:
-            from .website_reconstruction_resume import claim_matches, expired_lease_review
-            ended = expired_lease_review(ledger, expected_reconstruction_resume, payload_sha256=payload_sha256,
-                                         producer_delivery_key=producer_delivery_key, now=current_time)
-            if ended == "active":
-                return "active", dict(ledger)
-            if ended is not None:
-                # An operator reviewed an attempt whose process died holding its lease. One
-                # recorded transition, under this same lock, ends it as failed_retryable; the
-                # reviewed claim below then runs on that failure like any other.
-                ledger = _commit_job_ledger(capture_root, ended, previous_revision=revision)
-                revision, status = ledger["revision"], "failed_retryable"
-            elif not claim_matches(ledger, expected_reconstruction_resume, payload_sha256=payload_sha256,
-                                   producer_delivery_key=producer_delivery_key):
-                return "reconstruction_resume_changed", dict(ledger)
-        if expected_target_choice_correction is not None:
-            from .website_task_target_choice import claim_matches as correction_matches
-            if not correction_matches(ledger, expected_target_choice_correction, payload_sha256=payload_sha256,
-                                      producer_delivery_key=producer_delivery_key):
-                return "target_choice_correction_changed", dict(ledger)
-        if expected_robot_fit_recheck is not None:
-            from .website_robot_fit_hold import claim_matches as recheck_matches
-            if not recheck_matches(ledger, expected_robot_fit_recheck, payload_sha256=payload_sha256,
-                                   producer_delivery_key=producer_delivery_key):
-                return "robot_fit_recheck_changed", dict(ledger)
-        if expected_held_replay is not None:
-            from .website_held_handoff_replay import claim_matches as held_matches
-            if not held_matches(ledger, expected_held_replay, payload_sha256=payload_sha256,
-                                producer_delivery_key=producer_delivery_key):
-                return "held_handoff_replay_changed", dict(ledger)
         if status == "corrupt":
             return "corrupt", dict(ledger)
         if producer_delivery_key is not None and ledger and ledger.get('producer_delivery_key') != producer_delivery_key:
@@ -798,26 +441,10 @@ def _claim_job_lease(
             if live_receipt.exists() or live_receipt.is_symlink():
                 _set_aside(live_receipt, "superseded")
         if status == "completed":
-            # The site corrected the object the robot moves, or a robot fit hold's catalog or team
-            # registry changed: the same job runs again from its retained stage outputs; its old
-            # commit is kept.
-            if (expected_target_choice_correction is None and expected_robot_fit_recheck is None
-                    and expected_held_replay is None
-                    and not _retained_required_stage_blockers(capture_root)):
-                retained = _output_commit(capture_root, scene_id=scene_id, capture_id=capture_id)
-                if retained and _read_optional_json_object(capture_root / JOB_OUTPUT_COMMIT_FILENAME) != retained:
-                    write_json(capture_root / JOB_OUTPUT_COMMIT_FILENAME, retained)
-                return "completed", dict(ledger)
-            # Older acknowledgements ignored required-stage result failures.
-            # Preserve the receipt; only the incomplete stage loses resume eligibility.
-            old_commit = _read_optional_json_object(capture_root / JOB_OUTPUT_COMMIT_FILENAME)
-            if old_commit:
-                write_json(capture_root / JOB_OUTPUT_COMMIT_FILENAME, {
-                    **old_commit, "status": "superseded_target_choice_correction"
-                    if expected_target_choice_correction is not None else "superseded_robot_fit_recheck"
-                    if expected_robot_fit_recheck is not None else "superseded_held_handoff_replay"
-                    if expected_held_replay is not None else "superseded_failed_lanes",
-                    "superseded_at": _iso_at(current_time)})
+            retained = _output_commit(capture_root, scene_id=scene_id, capture_id=capture_id)
+            if retained and _read_optional_json_object(capture_root / JOB_OUTPUT_COMMIT_FILENAME) != retained:
+                write_json(capture_root / JOB_OUTPUT_COMMIT_FILENAME, retained)
+            return "completed", dict(ledger)
         expires_at = _parse_utc_timestamp(ledger.get("lease_expires_at"))
         if (
             status == "processing"
@@ -1123,239 +750,6 @@ def _write_output_commit(
     return commit
 
 
-def _looks_like_provider_status_artifact(path: Path, payload: Mapping[str, Any]) -> bool:
-    if path.name in _PROVIDER_STATUS_FILENAMES:
-        return True
-    if any(key in payload for key in _PROVIDER_STATUS_FIELD_NAMES):
-        return True
-    schema = _string(payload.get("schema_version"))
-    return bool(
-        schema
-        and any(
-            token in schema
-            for token in ("provider", "runpod_wam", "vast_wam", "wam_compute")
-        )
-    )
-
-
-def _provider_status_blockers(payload: Mapping[str, Any]) -> list[str]:
-    blockers: list[str] = []
-    for key in (
-        "blockers",
-        "provider_command_blockers",
-        "runtime_result_blockers",
-        "completion_blockers",
-    ):
-        for blocker in _string_list(payload.get(key)):
-            if blocker not in blockers:
-                blockers.append(blocker)
-    nested_validation = payload.get("provider_output_validation")
-    if isinstance(nested_validation, Mapping):
-        for blocker in _string_list(nested_validation.get("blockers")):
-            if blocker not in blockers:
-                blockers.append(blocker)
-    return blockers
-
-
-def _provider_status_row(
-    *,
-    capture_root: Path,
-    path: Path,
-    payload: Mapping[str, Any],
-) -> dict[str, Any]:
-    teardown_status = _string(payload.get("teardown_status")) or _string(
-        payload.get("teardown_action")
-    )
-    provider_phase = (
-        _string(payload.get("provider_phase"))
-        or _string(payload.get("pod_status"))
-        or _string(payload.get("instance_status"))
-        or _string(payload.get("status"))
-    )
-    continuing_spend = _bool_or_none(payload.get("continuing_spend_from_this_run"))
-    return {
-        "artifact_path": _relative_to(capture_root, path),
-        "schema_version": payload.get("schema_version"),
-        "status": payload.get("status"),
-        "provider": payload.get("provider"),
-        "provider_phase": provider_phase or None,
-        "provider_command_status": payload.get("provider_command_status"),
-        "runtime_result_status": payload.get("runtime_result_status"),
-        "output_availability": payload.get("output_availability"),
-        "output_zip_present": payload.get("output_zip_present"),
-        "provider_runtime_output_zip_path": payload.get(
-            "provider_runtime_output_zip_path"
-        )
-        or payload.get("output_zip_path")
-        or payload.get("output_path"),
-        "provider_output_validation_status": payload.get(
-            "provider_output_validation_status"
-        ),
-        "teardown_status": teardown_status or None,
-        "teardown_performed": payload.get("teardown_performed"),
-        "continuing_spend_from_this_run": continuing_spend,
-        "blockers": _provider_status_blockers(payload),
-    }
-
-
-def _provider_ops_status(capture_root: Path) -> dict[str, Any]:
-    rows: list[dict[str, Any]] = []
-    if capture_root.is_dir():
-        for path in sorted(capture_root.rglob("*.json")):
-            if path.name == JOB_LEDGER_FILENAME:
-                continue
-            payload = _read_optional_json_object(path)
-            if not payload or not _looks_like_provider_status_artifact(path, payload):
-                continue
-            rows.append(
-                _provider_status_row(
-                    capture_root=capture_root,
-                    path=path,
-                    payload=payload,
-                )
-            )
-    continuing_spend_any = any(
-        row.get("continuing_spend_from_this_run") is True for row in rows
-    )
-    blocker_count = sum(len(row.get("blockers") or []) for row in rows)
-    if continuing_spend_any:
-        status = "running_spend_attention_required"
-    elif rows and blocker_count:
-        status = "blocked_or_review_required"
-    elif rows:
-        status = "observed"
-    else:
-        status = "not_observed"
-    return {
-        "schema_version": PROVIDER_OPS_STATUS_SCHEMA_VERSION,
-        "status": status,
-        "provider_artifact_count": len(rows),
-        "continuing_spend_from_this_run": continuing_spend_any,
-        "teardown_attention_required": continuing_spend_any,
-        "blocker_count": blocker_count,
-        "provider_statuses": rows,
-        "claim_boundary": {
-            "ops_status_only": True,
-            "status_query_is_not_provider_execution": True,
-            "provider_runtime_success_is_not_task_success": True,
-            "continuing_spend_true_requires_operator_poll_or_teardown": True,
-        },
-    }
-
-
-def read_handoff_job_status(
-    *,
-    storage_root: Path,
-    bucket: str,
-    scene_id: str,
-    capture_id: str,
-) -> dict[str, Any]:
-    """Read durable local job state for a staged Pub/Sub handoff capture."""
-
-    try:
-        safe_bucket = strict_gcs_bucket(bucket)
-        safe_scene_id = strict_identifier(scene_id, field="scene_id")
-        safe_capture_id = strict_identifier(capture_id, field="capture_id")
-        bucket_root = contained_path(
-            storage_root,
-            safe_bucket,
-            field="Pub/Sub status bucket path",
-        )
-        capture_root = contained_path(
-            bucket_root,
-            "scenes",
-            safe_scene_id,
-            "captures",
-            safe_capture_id,
-            field="Pub/Sub status capture path",
-        )
-    except SecurityValidationError as exc:
-        raise PipelineError(f"Invalid Pub/Sub job status identity: {exc}") from exc
-    ledger = _read_job_ledger(capture_root)
-    run_e2e_stage_ledger = _read_optional_json_object(
-        capture_root / "pipeline" / "run_e2e_stage_ledger.json"
-    )
-    staged_capture_present = capture_root.is_dir()
-    upload_complete_present = (
-        capture_root / "raw" / "capture_upload_complete.json"
-    ).is_file()
-    pipeline_handoff_present = (capture_root / "pipeline_handoff.json").is_file()
-    # Present means an intact receipt of the ledger's current ending, not just a file.
-    terminal_receipt_present = _terminal_receipt_current(
-        _read_optional_json_object(capture_root / JOB_TERMINAL_RECEIPT_FILENAME), ledger
-    )
-    ack_receipt = _read_optional_json_object(capture_root / JOB_ACK_RECEIPT_FILENAME) or None
-    provider_ops_status = _provider_ops_status(capture_root)
-    if ledger:
-        status = str(ledger.get("status") or "unknown").strip() or "unknown"
-    elif staged_capture_present:
-        status = "not_started"
-    else:
-        status = "not_staged"
-    return {
-        "schema_version": JOB_STATUS_SCHEMA_VERSION,
-        "status": status,
-        "bucket": bucket,
-        "scene_id": scene_id,
-        "capture_id": capture_id,
-        "capture_root": str(capture_root),
-        "staged_capture_present": staged_capture_present,
-        "upload_complete_present": upload_complete_present,
-        "pipeline_handoff_present": pipeline_handoff_present,
-        "job_ledger_present": bool(ledger),
-        "attempt_count": int(ledger.get("attempt_count") or 0) if ledger else 0,
-        "run_e2e_status": ledger.get("run_e2e_status") if ledger else None,
-        "run_e2e_stage_ledger_present": bool(run_e2e_stage_ledger),
-        "run_e2e_stage_ledger_path": str(
-            capture_root / "pipeline" / "run_e2e_stage_ledger.json"
-        ),
-        "run_e2e_stage_status": run_e2e_stage_ledger.get("status")
-        if run_e2e_stage_ledger
-        else None,
-        "run_e2e_current_stage": run_e2e_stage_ledger.get("current_stage")
-        if run_e2e_stage_ledger
-        else None,
-        "run_e2e_failed_stage": run_e2e_stage_ledger.get("failed_stage")
-        if run_e2e_stage_ledger
-        else None,
-        "run_e2e_last_completed_stage": run_e2e_stage_ledger.get(
-            "last_completed_stage"
-        )
-        if run_e2e_stage_ledger
-        else None,
-        "run_e2e_stage_ledger": run_e2e_stage_ledger or None,
-        "provider_ops_status": provider_ops_status,
-        "provider_runtime_status": provider_ops_status.get("status"),
-        "provider_runtime_artifact_count": provider_ops_status.get(
-            "provider_artifact_count"
-        ),
-        "continuing_spend_from_this_run": provider_ops_status.get(
-            "continuing_spend_from_this_run"
-        ),
-        "teardown_attention_required": provider_ops_status.get(
-            "teardown_attention_required"
-        ),
-        "started_at": ledger.get("started_at") if ledger else None,
-        "updated_at": ledger.get("updated_at") if ledger else None,
-        "last_attempt_started_at": (
-            ledger.get("last_attempt_started_at") if ledger else None
-        ),
-        "completed_at": ledger.get("completed_at") if ledger else None,
-        "last_failed_at": ledger.get("last_failed_at") if ledger else None,
-        "last_error_type": ledger.get("last_error_type") if ledger else None,
-        "last_error": ledger.get("last_error") if ledger else None,
-        "terminal_code": ledger.get("terminal_code") if ledger else None,
-        "terminal_operation": ledger.get("terminal_operation") if ledger else None,
-        "terminal_receipt_present": terminal_receipt_present,
-        "ack_receipt": ack_receipt,
-        # An authority ending is terminal: a redelivery is acknowledged, not retried.
-        "retry_expected_on_redelivery": status in _JOB_RETRYABLE_STATUSES,
-        "completed_redelivery_is_noop": status == "completed",
-        "attempt_history": _attempt_history(ledger),
-        "ledger": ledger,
-    }
-
-
 def _handoff_capture_root(
     handoff: HandoffMessage,
     *,
@@ -1377,61 +771,6 @@ def _handoff_capture_root(
         )
     except SecurityValidationError as exc:
         raise PipelineError(str(exc)) from exc
-
-
-def _handoff_result_disposition(result: Mapping[str, Any]) -> tuple[str, list[str]]:
-    """Map pipeline/job results to Pub/Sub acknowledgement semantics."""
-
-    if "task_evaluation_supervisor" in result:
-        blocker = required_stage_result_blocker(
-            "task_evaluation_supervisor", result["task_evaluation_supervisor"]
-        )
-        if blocker:
-            return "retryable_blocked", [blocker]
-    statuses: list[str] = []
-    for value in (
-        result.get("status"),
-        result.get("pipeline_status"),
-        _mapping(result.get("robot_eval_job")).get("status"),
-        _mapping(result.get("robot_eval_request_inbox")).get("status"),
-    ):
-        normalized = _string(value).lower()
-        if normalized:
-            statuses.append(normalized)
-    retryable = [
-        status
-        for status in statuses
-        if status in _ROBOT_EVAL_RETRYABLE_STATUSES
-        or "retryable" in status
-        or status.startswith("blocked")
-        or status.startswith("failed")
-        or status == "completed_with_lane_failures"
-    ]
-    if retryable:
-        return "retryable_blocked", retryable
-    if "pipeline_status" in result:
-        blocker = required_stage_result_blocker(
-            "capture_pipeline", {"status": result["pipeline_status"]}
-        )
-        if blocker:
-            return "retryable_blocked", [blocker]
-    if statuses and all(
-        status in _HANDOFF_TERMINAL_SUCCESS_STATUSES
-        or status.startswith("completed")
-        or status.endswith("_completed")
-        or status in {
-            "fixture_evaluation_completed",
-            "simulator_command_completed",
-            "skipped_already_processed",
-        }
-        for status in statuses
-    ):
-        return "terminal_success", []
-    # run_e2e historically has no top-level status. Presence of its canonical
-    # pipeline/final-artifact fields is the terminal-success contract.
-    if result.get("pipeline_status") and result.get("final_bundle_path"):
-        return "terminal_success", []
-    return "retryable_blocked", ["pipeline_result_terminal_state_not_proven"]
 
 
 def _mapping(value: Any) -> dict[str, Any]:
@@ -1671,46 +1010,284 @@ def _finish_terminal_authority_ending(
     )
 
 
-@scene_participant('storage_root')
-def process_handoff_payload(payload: bytes | str | Mapping[str, Any], *, storage_root: Path, provider: str, run_e2e: Callable[..., dict[str, Any]]=run_end_to_end, storage_client: storage.Client | None=None, run_evaluation_prep: bool=True, run_e2e_enabled: bool=True, stage_control_plane: bool=False, control_plane_manifest_path: str | Path | None=None, control_plane_work_dir: str | Path | None=None, control_plane_staged_inputs_path: str | Path | None=None, overwrite_control_plane_input: bool=False, lease_owner: str | None=None, lease_seconds: int=DEFAULT_JOB_LEASE_SECONDS, payload_digest: str | None=None, expected_assessment_resume: Mapping[str, Any] | None=None, require_unattempted_delivery: bool=False, expected_preparation_purpose: str | None=None, expected_reconstruction_resume: Mapping[str, Any] | None=None, expected_target_choice_correction: Mapping[str, Any] | None=None, expected_robot_fit_recheck: Mapping[str, Any] | None=None, expected_held_replay: Mapping[str, Any] | None=None, expected_revision: int | None=None) -> dict[str, Any]:
+#: A hand-off outside the WebApp's website namespace came from the capture app, whose processing
+#: path was removed on 2026-11-11. It ends before any claim.
+DEVICE_CAPTURE_REMOVED = "device_capture_pipeline_removed"
+PERMANENT_INVALID = "permanent_invalid"
+TASK_CONTEXT_FILE = ("pipeline", "website_task_context.json")
+
+
+def device_capture_removed_result(handoff: HandoffMessage) -> dict[str, Any] | None:
+    """The ending of a device-format hand-off, or None for a website capture.
+
+    Nothing is claimed or staged. The pull loop acknowledges it on the
+    permanent-invalid path: one evidence record, no retry, no dead letter.
+    """
+    if is_website_capture_identity(handoff.scene_id, handoff.capture_id):
+        return None
+    return {"schema_version": "v1", "status": DEVICE_CAPTURE_REMOVED, "queue_disposition": PERMANENT_INVALID,
+            "bucket": handoff.bucket, "scene_id": handoff.scene_id, "capture_id": handoff.capture_id,
+            "blockers": [DEVICE_CAPTURE_REMOVED]}
+
+
+def _retryable(handoff: HandoffMessage, capture_root: Path, status: str, blocker: str, **extra: Any) -> dict[str, Any]:
+    return {"schema_version": "v1", "status": status, "queue_disposition": "retryable",
+            "bucket": handoff.bucket, "scene_id": handoff.scene_id, "capture_id": handoff.capture_id,
+            "capture_root": str(capture_root), **extra, "blockers": [blocker]}
+
+
+def stage_handoff_capture(handoff: HandoffMessage, *, storage_root: Path, storage_client: storage.Client | None = None,
+                          expected_purpose: str | None = None) -> Path:
+    """Stage the capture's raw video from the exact delivery the hand-off selects."""
+    from .capture_delivery_staging import stage_selected_capture
     import sys
+    return stage_selected_capture(sys.modules[__name__], handoff, storage_root=storage_root,
+                                  storage_client=storage_client,
+                                  **({"expected_purpose": expected_purpose} if expected_purpose else {}))
+
+
+def _observe_owner(handoff: HandoffMessage, capture_root: Path):
+    """The capture's owner observation and its purpose, or the retryable result that refuses it."""
+    from .capture_original_owner_observer import (
+        CaptureOwnerObservationError, OWNER_OBSERVATION_REASON_CODES, load_original_owner_observation,
+    )
+
+    def observe(purpose: str | None):
+        return load_original_owner_observation(
+            bucket=handoff.bucket, scene_id=handoff.scene_id, capture_id=handoff.capture_id,
+            marker_generation=handoff.source_finalize["generation"],
+            **({"expected_purpose": purpose} if purpose else {}))
+
+    try:
+        try:
+            return observe(None), None, None
+        except Exception as plain_refusal:
+            # An unclaimed site is admitted only for Blueprint-funded preparation, so the plain read
+            # refuses it by design. Continue in that scope only when the preparation read itself
+            # proves there is no claimed owner; anything else keeps the original refusal.
+            try:
+                candidate = observe("scene_preparation")
+            except Exception:
+                candidate = None
+            if candidate is None or candidate.get("capture_owner") is not None:
+                raise plain_refusal
+            return candidate, "scene_preparation", None
+    except Exception as error:
+        from .bounded_error import cause_description, error_description
+
+        recognized = (isinstance(error, CaptureOwnerObservationError)
+                      and str(error) in OWNER_OBSERVATION_REASON_CODES)
+        reason = str(error) if recognized else "capture_owner_response_unavailable"
+        described = (error_description(error) if not recognized
+                     else cause_description(error) if reason == "capture_owner_response_unavailable" else None)
+        unexpected = {} if described is None else {"owner_observation_error": described}
+        logger.warning("pubsub_handoff.capture_owner_observation_unavailable",
+                       extra={"scene_id": handoff.scene_id, "capture_id": handoff.capture_id,
+                              "owner_observation_reason": reason, **unexpected})
+        return None, None, _retryable(handoff, capture_root, "capture_owner_observation_unavailable_retryable",
+                                      "capture_owner_observation_unavailable",
+                                      owner_observation_reason=reason, **unexpected)
+
+
+def _stage_selected(handoff: HandoffMessage, capture_root: Path, *, storage_root: Path,
+                    storage_client: storage.Client | None, purpose: str | None) -> tuple[Path | None, dict[str, Any] | None]:
+    try:
+        return stage_handoff_capture(handoff, storage_root=storage_root, storage_client=storage_client,
+                                     expected_purpose=purpose), None
+    except Exception as error:
+        from .bounded_error import disk_capacity_refusal, error_description
+        from .capture_delivery_staging import (
+            CaptureStagingError, STAGING_REASON_CODES, STAGING_SUMMARY_REASON_CODES,
+        )
+        from .capture_original_owner_observer import CaptureOwnerObservationError
+
+        recognized = (isinstance(error, (CaptureStagingError, CaptureOwnerObservationError, HandoffStagingCapacityError))
+                      and str(error) in STAGING_REASON_CODES)
+        reason = str(error) if recognized else "capture_staging_unavailable"
+        cause = (error if not recognized
+                 else error.__cause__ if reason in STAGING_SUMMARY_REASON_CODES else None)
+        if disk_capacity_refusal(error):
+            reason = "pubsub_handoff_staging_capacity_insufficient"
+        unexpected = {} if cause is None else {"staging_error": error_description(cause)}
+        logger.warning("pubsub_handoff.capture_source_membership_unavailable",
+                       extra={"scene_id": handoff.scene_id, "capture_id": handoff.capture_id,
+                              "staging_reason": reason, **unexpected})
+        return None, _retryable(handoff, capture_root, "capture_source_membership_unavailable_retryable",
+                                "capture_source_membership_unavailable", staging_reason=reason, **unexpected)
+
+
+def _keep_task_context(capture_root: Path, context: Mapping[str, Any]) -> None:
+    """Keep the job's task context beside the capture; a newer read of the same job replaces it."""
+    from .core.handoff_lease import guarded_handoff_write_json
+    guarded_handoff_write_json(capture_root.joinpath(*TASK_CONTEXT_FILE), dict(context))
+
+
+def process_handoff_payload(payload: bytes | str | Mapping[str, Any], *, storage_root: Path,
+                            storage_client: storage.Client | None = None,
+                            lease_owner: str | None = None, lease_seconds: int = DEFAULT_JOB_LEASE_SECONDS,
+                            payload_digest: str | None = None) -> dict[str, Any]:
+    """Process one hand-off: stage, keep the task context, end as the stage that waits for a request."""
     from contextlib import ExitStack
-    from .pubsub_handoff_scene_operations import _process_handoff_payload_body
+
     with ExitStack() as lifetime:
         handoff = parse_handoff_payload(payload)
-        root = _handoff_capture_root(handoff, storage_root=storage_root)
-        if handoff.source_membership_selector is not None:
-            from .task_evaluation_scene_retirement_generations import _capture_admission
-            try:
-                lifetime.enter_context(_capture_admission(root, birth=True))
-            except (OSError, ValueError) as error:
-                from .bounded_error import disk_capacity_refusal, error_description
-
-                # Preclaim refusal, with the same recovery/accounting boundary.
-                # The code covers a busy fence, unsafe stores and a full volume;
-                # keep which one it was.
-                reason = ('pubsub_handoff_staging_capacity_insufficient' if disk_capacity_refusal(error)
-                          else 'capture_original_birth_refused')
-                described = error_description(error)
-                logger.warning('pubsub_handoff.capture_admission_refused',
-                               extra={'scene_id': handoff.scene_id, 'capture_id': handoff.capture_id,
-                                      'staging_reason': reason, 'staging_error': described})
-                return {'schema_version': 'v1',
-                        'status': 'capture_source_membership_unavailable_retryable',
-                        'queue_disposition': 'retryable', 'bucket': handoff.bucket,
-                        'scene_id': handoff.scene_id, 'capture_id': handoff.capture_id,
-                        'capture_root': str(root), 'staging_reason': reason, 'staging_error': described,
-                        'blockers': ['capture_source_membership_unavailable']}
+        ended = device_capture_removed_result(handoff)
+        if ended is not None:
+            return ended
+        capture_root = _handoff_capture_root(handoff, storage_root=storage_root)
+        if handoff.source_finalize is None or handoff.source_membership_selector is None:
+            return _retryable(handoff, capture_root, "capture_original_birth_unavailable",
+                              "capture_original_birth_unavailable")
+        from .task_evaluation_scene_retirement_generations import _capture_admission
         try:
-            return _process_handoff_payload_body(sys.modules[__name__], payload, storage_root=storage_root, provider=provider, run_e2e=run_e2e, storage_client=storage_client, run_evaluation_prep=run_evaluation_prep, run_e2e_enabled=run_e2e_enabled, stage_control_plane=stage_control_plane, control_plane_manifest_path=control_plane_manifest_path, control_plane_work_dir=control_plane_work_dir, control_plane_staged_inputs_path=control_plane_staged_inputs_path, overwrite_control_plane_input=overwrite_control_plane_input, lease_owner=lease_owner, lease_seconds=lease_seconds, payload_digest=payload_digest, expected_assessment_resume=expected_assessment_resume, **({"require_unattempted_delivery": True} if require_unattempted_delivery else {}), **({"expected_preparation_purpose": expected_preparation_purpose} if expected_preparation_purpose else {}), **({"expected_reconstruction_resume": expected_reconstruction_resume} if expected_reconstruction_resume is not None else {}), **({"expected_target_choice_correction": expected_target_choice_correction} if expected_target_choice_correction is not None else {}), **({"expected_robot_fit_recheck": expected_robot_fit_recheck} if expected_robot_fit_recheck is not None else {}), **({"expected_held_replay": expected_held_replay} if expected_held_replay is not None else {}), **({"expected_revision": expected_revision} if expected_revision is not None else {}))
+            lifetime.enter_context(_capture_admission(capture_root, birth=True))
+        except (OSError, ValueError) as error:
+            from .bounded_error import disk_capacity_refusal, error_description
+
+            reason = ("pubsub_handoff_staging_capacity_insufficient" if disk_capacity_refusal(error)
+                      else "capture_original_birth_refused")
+            described = error_description(error)
+            logger.warning("pubsub_handoff.capture_admission_refused",
+                           extra={"scene_id": handoff.scene_id, "capture_id": handoff.capture_id,
+                                  "staging_reason": reason, "staging_error": described})
+            return _retryable(handoff, capture_root, "capture_source_membership_unavailable_retryable",
+                              "capture_source_membership_unavailable",
+                              staging_reason=reason, staging_error=described)
+        try:
+            return _process_selected(handoff, payload, capture_root, storage_root=storage_root,
+                                     storage_client=storage_client, lease_owner=lease_owner,
+                                     lease_seconds=lease_seconds,
+                                     digest=payload_digest or payload_sha256(payload))
         finally:
-            # Separate durable wake-up only; never let delivery reopen or fail processing.
+            # A separate durable wake-up for the WebApp's status read; it never reopens or fails processing.
             try:
                 from .website_preparation_status import retain_preparation_wakeup
-                if root.is_dir():
-                    retain_preparation_wakeup(root)
+                if capture_root.is_dir():
+                    retain_preparation_wakeup(capture_root)
             except Exception:
                 logger.debug("pubsub_handoff.preparation_wakeup_unavailable")
+
+
+def _process_selected(handoff: HandoffMessage, payload: Any, capture_root: Path, *, storage_root: Path,
+                      storage_client: storage.Client | None, lease_owner: str | None, lease_seconds: int,
+                      digest: str) -> dict[str, Any]:
+    observation, purpose, refused = _observe_owner(handoff, capture_root)
+    if refused is not None:
+        return refused
+    logger.info("pubsub_handoff.capture_owner_observed",
+                extra={"scene_id": handoff.scene_id, "capture_id": handoff.capture_id,
+                       "observation_digest": observation["observation_digest"]})
+    producer_delivery_key = observation["producer_delivery"]["delivery_key"]
+    staged, refused = _stage_selected(handoff, capture_root, storage_root=storage_root,
+                                      storage_client=storage_client, purpose=purpose)
+    if refused is not None:
+        return refused
+    owner = lease_owner or _lease_owner()
+    try:
+        claim_status, ledger = _claim_job_lease(
+            capture_root, scene_id=handoff.scene_id, capture_id=handoff.capture_id, owner=owner,
+            lease_seconds=lease_seconds, payload_sha256=digest, producer_delivery_key=producer_delivery_key,
+            create_capture_root=False)
+    except HandoffCaptureRetired:
+        return _retryable(handoff, capture_root, "capture_retired_retryable", "handoff_capture_retired_while_claiming")
+    base = {"schema_version": "v1", "bucket": handoff.bucket, "scene_id": handoff.scene_id,
+            "capture_id": handoff.capture_id, "capture_root": str(capture_root)}
+    if claim_status == "terminal":
+        _repair_terminal_receipt(capture_root, handoff=handoff)
+        logger.info("pubsub_handoff.skipped_terminal_authority_ended",
+                    extra={"scene_id": handoff.scene_id, "capture_id": handoff.capture_id,
+                           "terminal_code": ledger.get("terminal_code")})
+        return _terminal_authority_result(handoff, capture_root=capture_root, ledger=ledger,
+                                          status="skipped_terminal_authority_ended")
+    if claim_status == "completed":
+        commit = _output_commit(capture_root, scene_id=handoff.scene_id, capture_id=handoff.capture_id)
+        if not commit:
+            return _retryable(handoff, capture_root, "completed_output_commit_missing_retryable",
+                              "completed_handoff_output_commit_missing_or_invalid", job_ledger=ledger)
+        logger.info("pubsub_handoff.skipped_already_processed",
+                    extra={"scene_id": handoff.scene_id, "capture_id": handoff.capture_id})
+        return {**base, "status": "skipped_already_processed", "queue_disposition": "terminal_success",
+                "output_commit": commit, "job_ledger": ledger}
+    blockers = {"active": ("lease_active_retryable", "handoff_job_active_lease"),
+                "corrupt": ("job_ledger_corrupt_retryable", "handoff_job_ledger_corrupt"),
+                "source_conflict": ("capture_delivery_conflict_retryable", "capture_delivery_conflict")}
+    if claim_status in blockers:
+        status, blocker = blockers[claim_status]
+        return _retryable(handoff, capture_root, status, blocker, job_ledger=ledger)
+    attempt_count = int(ledger.get("attempt_count") or 0)
+    previous_history = _attempt_history(ledger)
+    attempt_started_at = _string(ledger.get("last_attempt_started_at")) or utc_now_iso()
+    token = _string(ledger.get("lease_token"))
+    recovered_commit = _output_commit(capture_root, scene_id=handoff.scene_id, capture_id=handoff.capture_id)
+    if ledger.get("recovered_expired_lease") is True and recovered_commit:
+        recovered_at = utc_now_iso()
+        completed_ledger = _finish_job_lease(capture_root, owner=owner, token=token, update={
+            "status": "completed", "updated_at": recovered_at, "completed_at": recovered_at,
+            "output_commit_status": "committed", "output_commit_path": JOB_OUTPUT_COMMIT_FILENAME,
+            "attempt_history": [*previous_history, {
+                "attempt_number": attempt_count, "status": "completed_from_output_commit",
+                "stage": "output_commit_recovery", "started_at": attempt_started_at,
+                "completed_at": recovered_at, "result_sha256": recovered_commit.get("result_sha256")}]})
+        return {**base, "status": "skipped_committed_output_recovered", "queue_disposition": "terminal_success",
+                "output_commit": recovered_commit, "job_ledger": completed_ledger}
+    failure_stage = "website_task_context"
+    try:
+        with _JobLeaseHeartbeat(capture_root=capture_root, owner=owner, token=token,
+                                lease_seconds=lease_seconds) as lease:
+            lease.checkpoint(failure_stage)
+            from .website_task_context import load_current_website_task_context
+            context = load_current_website_task_context(
+                request_id=observation["request_id"], scene_id=handoff.scene_id,
+                capture_id=handoff.capture_id, purpose="scene_preparation")
+            _keep_task_context(capture_root, context)
+            failure_stage = "awaiting_simulation_request"
+            lease.checkpoint(failure_stage)
+            from .website_simulation_request import retain_awaiting_simulation_request
+            result = retain_awaiting_simulation_request(capture_root=capture_root, task_context=context)
+    except Exception as exc:
+        if isinstance(exc, HandoffLeaseError):
+            # Lease uncertainty does not authorize a retry or rewrite a newer claimant's history.
+            raise
+        if isinstance(exc, HandoffStagingCapacityError):
+            return finish_staging_capacity_blocked(
+                capture_root=capture_root, handoff=handoff, owner=owner, token=token, attempt_count=attempt_count,
+                attempt_started_at=attempt_started_at, previous_history=previous_history,
+                failure_stage=failure_stage, finish_job_lease=_finish_job_lease)
+        ending = authority_ending(exc)
+        if ending is not None:
+            operation, code = ending
+            return _finish_terminal_authority_ending(
+                capture_root, handoff=handoff, owner=owner, token=token, operation=operation, code=code,
+                error=exc, stage=failure_stage, attempt_count=attempt_count,
+                attempt_started_at=attempt_started_at, previous_history=previous_history,
+                payload_digest=digest, producer_delivery_key=producer_delivery_key)
+        failed_at = utc_now_iso()
+        _finish_job_lease(capture_root, owner=owner, token=token, update={
+            "status": "failed_retryable", "updated_at": failed_at, "last_failed_at": failed_at,
+            "last_error_type": type(exc).__name__, "last_error": str(exc),
+            "attempt_history": [*previous_history, {
+                "attempt_number": attempt_count, "status": "failed_retryable", "stage": failure_stage,
+                "started_at": attempt_started_at, "failed_at": failed_at,
+                "error_type": type(exc).__name__, "error": str(exc)}]})
+        raise
+    completed_at = utc_now_iso()
+    ledger_update = {
+        "schema_version": JOB_LEDGER_SCHEMA_VERSION, "status": "completed", "scene_id": handoff.scene_id,
+        "capture_id": handoff.capture_id, "attempt_count": attempt_count,
+        "started_at": _string(ledger.get("started_at")) or completed_at, "updated_at": completed_at,
+        "last_attempt_started_at": attempt_started_at, "completed_at": completed_at,
+        "queue_disposition": "terminal_success", "output_commit_status": "committed",
+        "output_commit_path": JOB_OUTPUT_COMMIT_FILENAME,
+        "attempt_history": [*previous_history, {
+            "attempt_number": attempt_count, "status": "completed", "stage": "awaiting_simulation_request",
+            "started_at": attempt_started_at, "completed_at": completed_at,
+            "queue_disposition": "terminal_success", "output_commit_status": "committed",
+            "output_commit_path": JOB_OUTPUT_COMMIT_FILENAME}]}
+    output_commit = _write_output_commit(
+        capture_root, scene_id=handoff.scene_id, capture_id=handoff.capture_id, attempt_count=attempt_count,
+        result=result, owner=owner, token=token, ledger_update=ledger_update)
+    return {**base, "status": "processed", "queue_disposition": "terminal_success", "blockers": [],
+            "result": result, "output_commit": output_commit}
 
 
 class _AckDeadlineHeartbeat:
@@ -1875,13 +1452,6 @@ def _canonical_subscription_resource(subscription: str) -> str:
     return f"projects/{project}/subscriptions/{value}"
 
 
-@scene_participant('storage_root')
-def pull_and_process(*, subscription: str, storage_root: Path, provider: str, max_messages: int, run_evaluation_prep: bool=True, run_e2e_enabled: bool=True, stage_control_plane: bool=False, control_plane_manifest_path: str | Path | None=None, control_plane_work_dir: str | Path | None=None, control_plane_staged_inputs_path: str | Path | None=None, overwrite_control_plane_input: bool=False, ack_deadline_seconds: int=DEFAULT_ACK_DEADLINE_SECONDS, max_delivery_attempts: int=DEFAULT_MAX_DELIVERY_ATTEMPTS) -> int:
-    import sys
-    from .pubsub_handoff_scene_operations import _pull_and_process_body
-    return _pull_and_process_body(sys.modules[__name__], subscription=subscription, storage_root=storage_root, provider=provider, max_messages=max_messages, run_evaluation_prep=run_evaluation_prep, run_e2e_enabled=run_e2e_enabled, stage_control_plane=stage_control_plane, control_plane_manifest_path=control_plane_manifest_path, control_plane_work_dir=control_plane_work_dir, control_plane_staged_inputs_path=control_plane_staged_inputs_path, overwrite_control_plane_input=overwrite_control_plane_input, ack_deadline_seconds=ack_deadline_seconds, max_delivery_attempts=max_delivery_attempts)
-
-
 def _record_acknowledgement(
     result: Mapping[str, Any],
     *,
@@ -1948,190 +1518,141 @@ def _optional_string(data: Mapping[str, Any], *keys: str) -> str | None:
     return None
 
 
-def _optional_number(data: Mapping[str, Any], key: str) -> float | None:
-    value = data.get(key)
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        raise PipelineError(f"Pub/Sub handoff {key} must be a number when present.")
-    if isinstance(value, (int, float)):
-        return float(value)
-    if isinstance(value, str) and value.strip():
+def pull_and_process(*, subscription: str, storage_root: Path, max_messages: int,
+                     ack_deadline_seconds: int = DEFAULT_ACK_DEADLINE_SECONDS,
+                     max_delivery_attempts: int = DEFAULT_MAX_DELIVERY_ATTEMPTS) -> int:
+    """Pull and process hand-offs one at a time; the number acknowledged is returned.
+
+    A message is acknowledged when its job ended (terminal success, or a permanent invalid) and deferred
+    when it is retryable: Pub/Sub redelivers it, and past the delivery limit its dead-letter policy owns it.
+    """
+    if type(max_delivery_attempts) is not int or max_delivery_attempts < 1:
+        raise ValueError("pubsub_handoff_max_delivery_attempts_invalid")
+    from google.cloud import pubsub_v1
+    from .pubsub_retry_deferrals import clear_deferral, record_deferral, wake_older_release_deferrals
+    subscriber = pubsub_v1.SubscriberClient()
+    subscription_resource = _canonical_subscription_resource(subscription)
+    acknowledged = 0
+    # A deploy may have fixed what an older release deferred: end those leases first.
+    wake_older_release_deferrals(storage_root=storage_root, subscriber=subscriber,
+                                 subscription=subscription_resource, max_delivery_attempts=max_delivery_attempts)
+
+    def pulled_one_at_a_time() -> Iterator[Any]:
+        for _ in range(max(1, max_messages)):
+            response = subscriber.pull(request={"subscription": subscription_resource, "max_messages": 1}, timeout=30)
+            received_messages = list(response.received_messages)
+            if not received_messages:
+                return
+            yield from received_messages
+
+    def acknowledge(ack_id: str) -> None:
+        subscriber.acknowledge(request={"subscription": subscription_resource, "ack_ids": [ack_id]})
+
+    for received in pulled_one_at_a_time():
+        message = received.message
+        logger.info("pubsub_handoff.received",
+                    extra={"message_id": message.message_id, "attributes": dict(message.attributes)})
         try:
-            return float(value)
-        except ValueError as exc:
-            raise PipelineError(
-                f"Pub/Sub handoff {key} must be a number when present."
-            ) from exc
-    raise PipelineError(f"Pub/Sub handoff {key} must be a number when present.")
+            ended = device_capture_removed_result(parse_handoff_payload(message.data))
+        except PipelineError as exc:
+            evidence_path = _write_delivery_evidence(storage_root=storage_root, message=message, received=received,
+                                                     disposition="permanent_invalid", blockers=[str(exc)])
+            logger.error("pubsub_handoff.permanent_invalid",
+                         extra={"message_id": message.message_id, "error_type": type(exc).__name__,
+                                "error": str(exc), "queue_disposition": "permanent_invalid_ack",
+                                "failure_evidence_path": str(evidence_path)})
+            acknowledge(received.ack_id)
+            acknowledged += 1
+            clear_deferral(storage_root=storage_root, received=received)
+            continue
+        if ended is not None:
+            # The capture app's path was removed: acknowledged and ended, never retried or dead-lettered.
+            evidence_path = _write_delivery_evidence(storage_root=storage_root, message=message, received=received,
+                                                     disposition=PERMANENT_INVALID, blockers=ended["blockers"])
+            logger.info("pubsub_handoff.device_capture_pipeline_removed",
+                        extra={"message_id": message.message_id, "scene_id": ended["scene_id"],
+                               "capture_id": ended["capture_id"], "queue_disposition": "permanent_invalid_ack",
+                               "failure_evidence_path": str(evidence_path)})
+            acknowledge(received.ack_id)
+            acknowledged += 1
+            clear_deferral(storage_root=storage_root, received=received)
+            continue
+        digest = payload_sha256(message.data)
+        heartbeat = _AckDeadlineHeartbeat(subscriber=subscriber, subscription=subscription_resource,
+                                          ack_id=received.ack_id, ack_deadline_seconds=ack_deadline_seconds)
+        delivery_attempt = getattr(received, "delivery_attempt", None)
+
+        def defer(blockers: list[str]) -> None:
+            if isinstance(delivery_attempt, int) and delivery_attempt >= max_delivery_attempts:
+                _write_delivery_evidence(storage_root=storage_root, message=message, received=received,
+                                         disposition="retry_exhausted_pending_pubsub_dlq", blockers=blockers)
+            heartbeat.defer_retry()
+            record_deferral(storage_root=storage_root, subscription=subscription_resource, received=received,
+                            payload_digest=digest, lease_seconds=RETRY_DEFER_SECONDS)
+
+        # Pub/Sub's dead-letter count is approximate and may deliver beyond its cap. Such a delivery
+        # stays unacknowledged for the broker's dead-letter route.
+        if type(delivery_attempt) is int and delivery_attempt > max_delivery_attempts:
+            _write_delivery_evidence(storage_root=storage_root, message=message, received=received,
+                                     disposition="retry_exhausted_pending_pubsub_dlq",
+                                     blockers=["handoff_delivery_attempt_limit_reached"])
+            heartbeat.defer_retry()
+            record_deferral(storage_root=storage_root, subscription=subscription_resource, received=received,
+                            payload_digest=digest, lease_seconds=RETRY_DEFER_SECONDS)
+            logger.warning("pubsub_handoff.delivery_limit_reached",
+                           extra={"message_id": message.message_id, "delivery_attempt": delivery_attempt,
+                                  "max_delivery_attempts": max_delivery_attempts})
+            continue
+        try:
+            with heartbeat:
+                result = process_handoff_payload(message.data, storage_root=storage_root, payload_digest=digest)
+        except Exception:
+            logger.exception("pubsub_handoff.processing_failed",
+                             extra={"message_id": message.message_id, "queue_disposition": "retryable_deferred",
+                                    "retry_defer_seconds": RETRY_DEFER_SECONDS, "delivery_attempt": delivery_attempt,
+                                    "max_delivery_attempts": max_delivery_attempts})
+            defer(["handoff_processing_exception"])
+            continue
+        if result.get("queue_disposition") == "retryable" or result.get("status") in _JOB_RETRYABLE_STATUSES:
+            logger.warning("pubsub_handoff.retryable_result",
+                           extra={"message_id": message.message_id, "status": result.get("status"),
+                                  "blockers": result.get("blockers") or [], "delivery_attempt": delivery_attempt,
+                                  "max_delivery_attempts": max_delivery_attempts,
+                                  "retry_defer_seconds": RETRY_DEFER_SECONDS})
+            defer([str(item) for item in result.get("blockers") or []])
+            continue
+        acknowledge(received.ack_id)
+        acknowledged += 1
+        clear_deferral(storage_root=storage_root, received=received)
+        _record_acknowledgement(result, subscription=subscription_resource, message=message, received=received,
+                                payload_digest=digest)
+    return acknowledged
 
 
-def _env_truthy(name: str) -> bool:
-    return str(os.getenv(name) or "").strip().lower() in {"1", "true", "yes", "on"}
-
-
-def _resolve_staged_handoff_path(
-    value: str | None,
-    *,
-    handoff: HandoffMessage,
-    capture_root: Path,
-    storage_root: Path,
-    expect_directory: bool,
-) -> Path | None:
-    if not value:
-        return None
-    if value.startswith("gs://"):
-        prefix = f"gs://{handoff.bucket}/{handoff.capture_prefix}/"
-        if not value.startswith(prefix):
-            raise PipelineError(
-                "Pub/Sub handoff robot eval path must remain in the staged capture prefix."
-            )
-        relative = PurePosixPath(value[len(f"gs://{handoff.bucket}/") :])
-        if relative.is_absolute() or any(part in {"", ".", ".."} for part in relative.parts):
-            raise PipelineError("Pub/Sub handoff robot eval path is unsafe.")
-        local_path = contained_path(
-            storage_root / handoff.bucket,
-            *relative.parts,
-            field="staged robot eval path",
-        )
-    else:
-        path = Path(value)
-        if path.is_absolute():
-            raise PipelineError("Pub/Sub handoff robot eval path may not be absolute.")
-        local_path = contained_path(
-            capture_root,
-            *path.parts,
-            field="staged robot eval path",
-        )
+def _deliver_wakeups(storage_root: Path) -> None:
+    """The listener's own tick also retries the WebApp wake-ups; a failure here never fails a pull."""
     try:
-        local_path = prove_path_contained(
-            capture_root,
-            local_path,
-            field="staged robot eval path",
-        )
-    except SecurityValidationError as exc:
-        raise PipelineError(str(exc)) from exc
-    if expect_directory:
-        if not local_path.is_dir():
-            raise PipelineError(
-                f"Staged robot eval request inbox is missing: {local_path}"
-            )
-    elif not local_path.is_file():
-        raise PipelineError(f"Staged robot eval job request is missing: {local_path}")
-    return local_path
+        from .website_preparation_status import reconcile_preparation_wakeups
+        reconcile_preparation_wakeups(storage_root, limit=5)
+    except Exception:
+        logger.exception("pubsub_handoff.preparation_wakeups_failed")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Pull BlueprintCapture Pub/Sub handoffs and run blueprint_pipeline.run_e2e."
-    )
-    parser.add_argument("--subscription")
+    parser = argparse.ArgumentParser(description="Pull website capture hand-offs from Pub/Sub and stage them.")
+    parser.add_argument("--subscription", required=True)
     parser.add_argument("--storage-root", type=Path)
-    parser.add_argument(
-        "--provider",
-        default="openai",
-        choices=("local", "claude", "openai"),
-        help=(
-            "Agent-review provider for run_e2e. Production defaults to openai; "
-            "local is a deterministic no-LLM contract lane."
-        ),
-    )
     parser.add_argument("--max-messages", type=int, default=1)
-    parser.add_argument("--skip-evaluation-prep", action="store_true")
-    parser.add_argument(
-        "--stage-control-plane",
-        action="store_true",
-        default=_env_truthy("BLUEPRINT_PUBSUB_HANDOFF_STAGE_CONTROL_PLANE"),
-        help="Stage converted capture handoffs into the live control-plane inbox.",
-    )
-    parser.add_argument(
-        "--control-plane-manifest",
-        default=os.getenv("BLUEPRINT_CONTROL_PLANE_OUTPUT_PATH"),
-        help="Path to live_pipeline_control_plane_manifest.json for inbox staging.",
-    )
-    parser.add_argument(
-        "--control-plane-work-dir",
-        default=os.getenv("BLUEPRINT_LIVE_PIPELINE_INTAKE_WORK_DIR"),
-        help="Directory for Pub/Sub-to-control-plane staging candidates.",
-    )
-    parser.add_argument(
-        "--control-plane-staged-inputs-path",
-        default=os.getenv("BLUEPRINT_LIVE_PIPELINE_STAGED_INPUTS_PATH"),
-        help="Optional live_pipeline_staged_inputs.json path to update during staging.",
-    )
-    parser.add_argument(
-        "--overwrite-control-plane-input",
-        action="store_true",
-        default=_env_truthy("BLUEPRINT_LIVE_PIPELINE_INTAKE_OVERWRITE"),
-    )
-    parser.add_argument(
-        "--skip-run-e2e",
-        action="store_true",
-        default=_env_truthy("BLUEPRINT_PUBSUB_HANDOFF_SKIP_RUN_E2E"),
-        help="Only stage the capture/control-plane input; do not run run_e2e in the listener.",
-    )
-    parser.add_argument("--status", action="store_true")
-    parser.add_argument("--bucket")
-    parser.add_argument("--scene-id")
-    parser.add_argument("--capture-id")
     args = parser.parse_args(argv)
     _install_log_fields()
-
     storage_root = args.storage_root or Path(tempfile.gettempdir()) / "blueprint-pubsub-handoffs"
-    if args.status:
-        missing = [
-            name
-            for name, value in (
-                ("--bucket", args.bucket),
-                ("--scene-id", args.scene_id),
-                ("--capture-id", args.capture_id),
-            )
-            if not value
-        ]
-        if missing:
-            parser.error("--status requires " + ", ".join(missing))
-        print(
-            json.dumps(
-                read_handoff_job_status(
-                    storage_root=storage_root,
-                    bucket=str(args.bucket),
-                    scene_id=str(args.scene_id),
-                    capture_id=str(args.capture_id),
-                ),
-                sort_keys=True,
-            )
-        )
-        return 0
-
-    if not args.subscription:
-        parser.error("--subscription is required unless --status is used")
-    if args.stage_control_plane and not args.control_plane_manifest:
-        parser.error("--stage-control-plane requires --control-plane-manifest")
-    if args.skip_run_e2e and not args.stage_control_plane:
-        parser.error("--skip-run-e2e requires --stage-control-plane")
-    acknowledged = pull_and_process(
-        subscription=args.subscription,
-        storage_root=storage_root,
-        provider=args.provider,
-        max_messages=max(1, args.max_messages),
-        run_evaluation_prep=not args.skip_evaluation_prep,
-        run_e2e_enabled=not args.skip_run_e2e,
-        stage_control_plane=args.stage_control_plane,
-        control_plane_manifest_path=args.control_plane_manifest,
-        control_plane_work_dir=args.control_plane_work_dir,
-        control_plane_staged_inputs_path=args.control_plane_staged_inputs_path,
-        overwrite_control_plane_input=args.overwrite_control_plane_input,
-    )
-    print(
-        json.dumps(
-            {
-                "acknowledged": acknowledged,
-                "acknowledged_means_terminal_or_permanent_invalid": True,
-                "storage_root": str(storage_root),
-            },
-            sort_keys=True,
-        )
-    )
+    try:
+        acknowledged = pull_and_process(subscription=args.subscription, storage_root=storage_root,
+                                        max_messages=max(1, args.max_messages))
+    finally:
+        _deliver_wakeups(storage_root)
+    print(json.dumps({"acknowledged": acknowledged, "acknowledged_means_terminal_or_permanent_invalid": True,
+                      "storage_root": str(storage_root)}, sort_keys=True))
     return 0
 
 
