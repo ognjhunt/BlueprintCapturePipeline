@@ -72,7 +72,7 @@ Launch gates should pass that file as both
 canaries, or use two copied snapshots if preserving before/after state:
 
 ```bash
-python scripts/run_external_alpha_launch_gate.py \
+python a removed file \
   --spend-guard-pre-snapshot /var/lib/blueprint/pipeline-control-plane/gpu_spend_guard/pre-canary.json \
   --spend-guard-post-snapshot /var/lib/blueprint/pipeline-control-plane/gpu_spend_guard/post-canary.json
 ```
@@ -340,7 +340,7 @@ Generate an environment-bound deployment proof only from clean checkouts that
 match `origin/main`:
 
 ```bash
-python scripts/run_sim_only_beta_deployment_parity_proof.py \
+python a removed file \
   --capture-root <rights-cleared-capture-root> \
   --deployment-environment staging \
   --webapp-url https://<staging-webapp-host> \

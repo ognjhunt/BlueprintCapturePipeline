@@ -1,6 +1,6 @@
 # Deployment provenance, state, and secret boundary
 
-`deploy/scripts/deploy.sh` is the only supported production entrypoint and
+a removed file is the only supported production entrypoint and
 Terraform is the sole topology owner. A production deployment is rejected
 unless all of these checks pass:
 

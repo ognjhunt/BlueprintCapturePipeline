@@ -163,13 +163,13 @@ test count and `canonical_full_lane_verified: true`
 (`scripts/deploy_control_plane_commit.py:804-840`). The supply-chain attestation
 above is required as well: the wait and the verification run in both modes.
 
-**Cloud images: `deploy/scripts/deploy.sh`.** The Cloud Run / Terraform deploy
+**Cloud images: a removed file.** The Cloud Run / Terraform deploy
 requires `Full Test Lane / Full pytest lane on CPU runner` to have passed in a
 fresh `workflow_dispatch` run with reason `production_deployment_promotion`
 on that exact protected-main commit SHA, and it has no bypass
-(`deploy/scripts/deploy.sh:88-91`, `:352-355`; the run's event, branch and
+(`a removed file:88-91`, `:352-355`; the run's event, branch and
 reason are checked by `scripts/verify_deploy_release_provenance.py:170-177`,
-which `deploy/scripts/deploy.sh:370` runs).
+which `a removed file:370` runs).
 
 The commit only has to remain on `main`; a later merge does not void its
 promotion. The lane plans twelve independent serial shards from measured
@@ -182,22 +182,22 @@ receipt; the canonical job proves their disjoint union has no duplicates,
 omissions, failures, errors, or skips before rebuilding the existing canonical
 JUnit and `cpu_full.json` artifact. The deploy verifier revalidates every shard
 and the aggregate rather than trusting job status alone. No shard uses xdist or
-reduces the collected test surface. `deploy/scripts/deploy.sh` enforces this with:
+reduces the collected test surface. a removed file enforces this with:
 
 ```bash
 FULL_TEST_LANE_COMMIT="$(git rev-parse HEAD)" \
 FULL_TEST_LANE_EVIDENCE_URI="https://github.com/.../actions/runs/..." \
-  deploy/scripts/deploy.sh
+  a removed file
 ```
 
 The nightly scheduled run is supplementary health evidence only; it is not deploy
 proof for a different commit, and no deploy gate reads it. Emergency rollback of
 the cloud images remains available through
-`deploy/scripts/deploy.sh --rollback --rollback-image-tag <tag>` and has its own
+`a removed file --rollback --rollback-image-tag <tag>` and has its own
 rollback verification/health checks. A control-plane rollback is an ordinary door
 deploy of an earlier commit (`runbooks/beta-operations.md` section 5).
 
-Release build tags are SHA-derived and deployed images are digest pinned. `deploy/scripts/deploy.sh`
+Release build tags are SHA-derived and deployed images are digest pinned. a removed file
 defaults `IMAGE_TAG` to the current git SHA prefix, refuses `latest`/`dev`/`test`
 /`local`, resolves pushed images to registry digests when GCR returns them, and
 writes `output/deployments/pipeline-deployment-manifest.json` with:

@@ -1,5 +1,15 @@
 # Retries and deadlines: how a job keeps going and how it ends
 
+> **Update, 2026-12-16.** The Pipeline was cut to its core with SpAItial
+> Proxima-1 as the only reconstruction and simulation provider. The Atlas,
+> screening, scene-configuration, team-scene and GPU controllers named below
+> were removed, and so were the paid-launch gate and the deploy's wait on their
+> work in flight. What remains: `job_retry_policy` (this module is unchanged),
+> the intake listener, whose retry is Pub/Sub redelivery with deferral plus the
+> dead-letter policy, and the next change's simulation tick, which uses the
+> policy instead of its own rule. Read the sections on removed controllers as
+> history; they describe code that is no longer in the tree.
+
 An audit on 2026-11-10 found three reasons a website job stops being
 autonomous. This note records the rule that answers each, where the rule
 lives, and what is still not covered. It describes code, not a plan.

@@ -399,7 +399,7 @@ outside that lane layout remains a proposal; registration validation does not
 relocate it.
 
 ```bash
-python3 scripts/lane_scratch_census.py \
+python3 a removed file \
   --validate-census retained-census.json --annotations annotations.json \
   --json-out validated-decisions.json
 ```
@@ -498,7 +498,7 @@ a root administrator can issue bounded metadata using the active release:
 ```bash
 sudo env PYTHONPATH=/opt/blueprint/task-evaluation-control-plane/src \
   /opt/blueprint/BlueprintCapturePipeline/.venv/bin/python \
-  /opt/blueprint/task-evaluation-control-plane/scripts/lane_scratch_census.py \
+  /opt/blueprint/task-evaluation-control-plane/a removed file \
   --issue-owner-consent --census "$CENSUS" --annotations "$ANNOTATIONS" \
   --expected-census-sha256 "$CENSUS_SHA256" --expected-census-size-bytes "$CENSUS_SIZE" \
   --expected-annotations-sha256 "$ANNOTATIONS_SHA256" --expected-annotations-size-bytes "$ANNOTATIONS_SIZE" \

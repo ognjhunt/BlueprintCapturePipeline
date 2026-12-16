@@ -7,7 +7,7 @@
 > How capture works today: "How Capture Works" in `PLATFORM_CONTEXT.md`.
 
 Status: active Pipeline-side companion to the cross-repo beta incident runbook
-in `../Blueprint-WebApp/docs/beta-ops-incident-runbook-2026-07-08.md`.
+in `../Blueprint-WebApp/a removed file`.
 
 This runbook covers Pipeline containment and rollback evidence for incidents
 that affect Task Evaluation Runs, optional evidence-use exports, capture truth,
@@ -84,7 +84,7 @@ capture lane. It does not run website jobs, so this command does not roll back
 the host. For a regression in that job, restore the last known good image tag:
 
 ```bash
-deploy/scripts/deploy.sh --rollback --rollback-image-tag <last-known-good-image-tag>
+a removed file --rollback --rollback-image-tag <last-known-good-image-tag>
 ```
 
 The Pipeline rollback helper updates the `blueprint-pipeline` Cloud Run job in
@@ -93,8 +93,8 @@ deployed job image with `gcloud run jobs describe`. Override verification only
 when the incident record explains why:
 
 ```bash
-ROLLBACK_VERIFY_COMMAND="python -m pytest tests/test_deploy_systemd_contract.py tests/test_launch_readiness_packet.py" \
-  deploy/scripts/deploy.sh --rollback --rollback-image-tag <last-known-good-image-tag>
+ROLLBACK_VERIFY_COMMAND="python -m pytest tests/test_deploy_systemd_contract.py a removed file" \
+  a removed file --rollback --rollback-image-tag <last-known-good-image-tag>
 ```
 
 Rollback evidence required before closeout:

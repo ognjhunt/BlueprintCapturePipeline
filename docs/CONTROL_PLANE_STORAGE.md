@@ -255,7 +255,7 @@ configured root whose class is not the one they may touch.
 Each moved root is bound back at its original path (`/mnt/blueprint-work/<rel>`
 at `/var/lib/blueprint/<rel>`, `/mnt/blueprint-work/workspace` at `/workspace`)
 and recorded in `/etc/fstab`, so unit sandboxes and recorded paths do not change.
-`tests/test_mount_work_volume_script.py` ties the script's root list to
+a removed file ties the script's root list to
 `control_plane_storage_roots.STORAGE_ROOTS`. The test fails when a bulk root is
 left on the root disk, when a queue, ledger or hot evidence root would move, or
 when a unit that writes under a moved root would keep running during the move.
@@ -267,7 +267,7 @@ prepared-reference files into compiled episodes and falls back to a copy
 `prepared-references` and `compiled-episodes` separately, so every one of those
 links silently became a full copy. The runtime builder links
 `system-runtime-prerequisites` into `system-runtimes` the same way
-(`scripts/build_task_evaluation_splat_render_runtime.py`). One bind for the
+(a removed file). One bind for the
 whole tree keeps all of these links, whichever stores they join.
 
 The inputs tree carries three small `evidence_hot` entries onto the volume:
@@ -286,7 +286,7 @@ new capture download is refused. Deploys use the separate critical floor on
 their target device. At zero physical free bytes, no local state write can be
 guaranteed. See
 [Admission gate](#admission-gate-blueprint_pipelinecontrol_plane_disk_budget)
-(design: phase 2 of `docs/archive/CONTROL_PLANE_DISK_REDESIGN_2026-09-26.md`, in git history).
+(design: phase 2 of a removed file, in git history).
 The capacity unit measures `/`, `/var/lib/blueprint` and `/mnt/blueprint-work`.
 A configured mount that is not present is reported as absent; an existing
 unreadable mount remains critical. The intake, scene progression and capacity
@@ -1867,7 +1867,7 @@ the public delivery and projection, the strict
 controls' cell archives (`result_delivery/controls/cell-NN.zip`, whose frames
 and videos a streamed run reads through the member view), the interpretation
 receipts, the billing verdict, teardown, provider-zero and the cleanup rows are
-the same (`tests/test_policy_canary_output_streaming.py`).
+the same (a removed file).
 
 **Rollback.** Set `BLUEPRINT_POLICY_CANARY_OUTPUT_DELIVERY=download`. Unsetting
 it is not a rollback: auto streams again while the host's measurement fits.
@@ -2138,7 +2138,7 @@ recovery pass or timer pass touches a request the lane holds. `cloud_run` is
 authoritative without episode compilation's three-shadow gate: the scenes this
 lane exists for cannot compile on the host at all, so their shadows could
 never earn passes. The byte-identical test
-(`tests/test_team_scene_packet_remote.py::test_a_remote_compile_is_byte_identical_to_the_host_compile`)
+(`a removed file::test_a_remote_compile_is_byte_identical_to_the_host_compile`)
 is the parity proof. It covers a Franka-only half, one with registered bodies,
 and a rigid task on a scanned, bumpy support, whose half carries
 `task_support_seating` and `task_support_pad` and the derived planarized
@@ -2305,8 +2305,8 @@ step below is a money or infrastructure decision for the owner.
    bootstrap command, one task, zero retries, the worker identity, the
    in-memory `/var/lib/blueprint` (8 GiB of the 16 GiB, so the compile keeps at
    least 8 GiB), its dispatcher job IAM policy and its isolation tag binding,
-   through the scoped `deploy/scripts/deploy.sh --remote-cpu-only` from
-   promoted main. `scripts/remote_cpu_deployment_scope.py` admits the job as
+   through the scoped `a removed file --remote-cpu-only` from
+   promoted main. a removed file admits the job as
    optional: a plan without it is the reviewed scope unchanged; a plan with it
    must carry all three of its resources, its definition must be exactly
    4 CPU, 16Gi, 3600 s and zero retries, and its dispatcher policy must name

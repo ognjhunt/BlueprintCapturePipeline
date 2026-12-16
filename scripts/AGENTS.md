@@ -1,18 +1,16 @@
 # Agent Guide For `scripts/`
 
-Scripts are operational entrypoints. Classify a script before running it:
-read-only check, local artifact writer, external provider/API caller, GPU runner,
-cross-repo gate, or live deploy.
+Scripts are operational entrypoints: deploy, install, verify, evidence and the
+GPU spend guard. Classify a script before running it: read-only check, local
+artifact writer, or live deploy.
 
-One program is active: the free beta's job packet (owner direction
-2026-11-12). Do not create or extend a script unless it removes a named
-job-packet blocker. Legacy scripts remain
-compatibility entrypoints and do not authorize their former lanes.
+Do not create or extend a script unless it removes a named job-packet blocker.
+Do not run deploy scripts, Terraform or anything that mutates the host without
+explicit approval; cloud sessions reach the host through the operator door
+(`scripts/operator_door.py`).
 
-Safe checks include focused gate/test commands. Treat `setup_environment.py --check`
-as a legacy GPU/runtime probe, not a current pipeline readiness check.
-Do not run live provider jobs, GPU deployments, Stripe, WebApp mutation, external
-sync, Terraform, or deploy scripts without explicit approval.
+`gpu_spend_guard.py` keeps only the Vast and RunPod inventory and reap code. It
+goes once the owner closes those accounts.
 
 After any script that writes `output/` or staged capture artifacts, inspect
 `git status --short --branch` and `git diff --stat`.

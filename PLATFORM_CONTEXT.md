@@ -217,12 +217,13 @@ history, not current practice.
 Fail closed only for:
 
 - **Privacy:** the site's consent is respected, including its withdrawal.
-  Faces are blurred in the frames sent to World Labs only for a job started
-  under a Privacy Policy before 2026-11-17.1; footage of a later job is not
-  blurred, and people in captures are not otherwise screened or blurred.
+  A job goes to SpAItial only under a Privacy Policy version that names
+  SpAItial (owner, 2026-12-16); older jobs never go to SpAItial, so their
+  frames are not blurred or sent. People in captures are not otherwise
+  screened or blurred.
 - **Rights:** capture permissions, revocation, and dataset or model licenses.
-- **Money:** spend stays inside its budget, and paid resources go through the
-  canonical allocator.
+- **Money:** spend stays inside its budget, and paid calls go through paid-resource
+  admission.
 
 Everything else keeps going. When something is missing, ambiguous or
 unverified, flag it where the person can see it and continue the same job.

@@ -1,36 +1,17 @@
-# CPU Development Setup
+# Development setup
 
-Use Python 3.12 for the canonical local environment.
-
-```bash
-uv sync
-```
-
-A plain `uv sync` installs the full no-GPU validation stack (pxr/usd-core, mujoco,
-trimesh, opencv-python-headless, boto3 + test tools): it lives in the default
-`[dependency-groups].dev` group, so no flag is needed and a bare `uv sync` *keeps* it
-rather than stripping it. `uv sync --extra dev` is equivalent. Do not sync in a way that
-drops it (e.g. `uv sync --no-default-groups`) — without this stack the dry-render /
-placement / POV / video tests silently skip instead of running.
-
-Equivalent pip fallback:
+Python 3.12, with uv `0.10.7` (the version `pyproject.toml` pins).
 
 ```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install -U pip
-python -m pip install -e '.[dev]'
+uv sync --extra dev
+uv run python -m blueprint_pipeline.impacted_test_selection   # tests the change touches
+uv run pytest tests -q                                        # the whole suite
+uv run ruff check --select E4,E7,E9,F <changed files>        # the repo's lint standard
 ```
 
-Verify the no-GPU stack before running dry-render, USD placement, or MuJoCo
-tests:
+`ruff`'s default rule set reports thousands of old findings; the repo's lint
+gate is `E4,E7,E9,F`. `make test` runs the suite.
 
-```bash
-python -m blueprint_pipeline.cpu_env_doctor
-python -c 'import PIL, pxr, mujoco, trimesh, collada, cv2, boto3, blueprint_pipeline, blueprint_contracts; print("full CPU env ok")'
-.venv/bin/python -m pytest tests/test_cpu_env_contract.py -q
-```
-
-`google-genai`, OpenAI, and other LLM/provider extras remain optional for CPU
-validation. Tests that cover those paths use mocks unless a command explicitly
-requests live provider access.
+Two tests need things this checkout does not have on its own: the
+WebApp-mirror tests read the sibling `Blueprint-WebApp` checkout, and
+`test_operator_door_checked_pull` assumes a non-root user.

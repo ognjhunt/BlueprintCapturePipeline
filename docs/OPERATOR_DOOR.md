@@ -108,11 +108,6 @@ but `healthz` needs `Authorization: Bearer <token>`. Scopes are `read`,
 | `POST /requests` | per kind | `202 {"id": …}` |
 | `GET /requests` · `GET /requests/<id>` | read | queue, or one request with result, outcome, redacted log tail and live unit state |
 
-The early trial retired on 2026-11-14. Its last worker snapshot is historical
-and is omitted from `/status`. The door still accepts older configurations
-that set `screening_worker_status`. The deploy hold does not read the trial's
-retained ledger: nothing runs from it.
-
 `status.memory` answers "what holds host RAM?" read-only. `meminfo` gives
 `MemTotal`, `MemAvailable`, `SwapTotal`, `SwapFree` and `Shmem` in bytes from
 `/proc/meminfo`; `slices` gives cgroup v2 `memory.current`/`memory.peak` for
@@ -241,7 +236,7 @@ use `--atlas-retry --atlas-status-digest sha256:... --wait` with the same select
 The existing preview job lock protects a fresh source/rights/grant/accounting
 check and refuses any snapshot drift. Only `website_atlas_preview.retry_failed_job`
 may requeue that failed job. A job that has not ended needs no retry: the timer
-retries it by itself until it ends (`docs/runbooks/atlas-beta.md`, Automatic retries). It preserves its original seven-day expiry, source,
+retries it by itself until it ends (a removed file, Automatic retries). It preserves its original seven-day expiry, source,
 grant and bought receipts; the later timer can make paid calls through existing
 admission. Status/retry never advance the job or alter timer holds. Native resume
 options, paths, commands, profiles and spending overrides are refused. Both run
@@ -351,14 +346,7 @@ The door no longer has a `confirm-owner-success-contract` kind: submitting a
 job is the owner's confirmation of its success thresholds (owner direction
 2026-11-07). The door change reaches the host only with a root upgrade.
 
-Since 2026-11-18 the profile also admits `retire-scene-workspace` and
-`restore-scene-workspace`. The owner approved adding them to free disk by
-retiring finished internal test jobs' workspaces ("Yes, add it"). A retirement
-is a plan unless `--apply` is given. An apply re-proves every retention check
-under the listener's ledger locks, archives what Firebase Storage does not hold
-and writes a replayable receipt before it removes anything. A restore puts a
-retired workspace back from that receipt. Neither starts compute or moves money.
-Both take effect on the host only after `upgrade-door` to a commit that has them.
+The `retire-scene-workspace`, `restore-scene-workspace` and `provider-output-resume` kinds were removed on 2026-12-16 with the lanes they served; old request ids stay readable.
 
 Since 2026-11-18 the profile also admits `purge-experiment-folder`. The owner
 approved permanently deleting old experiment folders that nothing uses, to free
@@ -404,10 +392,7 @@ The door change reaches the host only with a root upgrade.
 | `hold` | operate | `.timer`/`.path` `unit`, `owner`, printable `reason`, `expires_in_seconds` (60–86400) | stops and disables the unit, writes a root-owned hold record with its prior boot policy, and schedules an expiry timer; a different owner cannot replace an active hold. Under the dispatcher-only profile the only units that can be held are the dispatcher timer and the retired units listed below |
 | `release-hold` | operate | `.timer`/`.path` `unit` | restores the prior boot policy, starts the held unit, and records who released it; refuses if no active hold exists |
 | `door-upgrade` | deploy | `commit` on `origin/main` | `door-upgrade.sh`: that commit's `install.sh --upgrade`, rolled back on a failed health check |
-| `retire-scene-workspace` | operate | `scene_id`, optional `bucket`, `apply` (default `false`) | `door-retire-scene-workspace.sh`: the active release's `website_scene_workspace_retention retire` for that scene; without `apply` it only plans. Outcome `planned`, `retained` (code = first reason), `retired` or `failed`; the module's full result is `results/<id>.retirement.json` |
-| `restore-scene-workspace` | operate | `scene_id`, required `bucket` | `door-restore-scene-workspace.sh`: replays the retired receipt to the canonical workspace path, checks every byte and moves the historical receipt aside. Outcome `restored` or `failed`; the module's full result is `results/<id>.restore.json` |
 | `purge-experiment-folder` | operate | `folder` (one of the folders listed above), `apply` (default `false`) | `door-purge-experiment-folder.sh`: the door's own `experiment_purge.py`, as root with no network, writing only inside that folder on apply. Outcome `planned`, `emptied`, `already_empty`, `absent`, `refused` (code = first stop) or `failed`; the full receipt is `results/<id>.purge-experiment-folder.json` |
-| `provider-output-resume` | operate | `run` (a canary dispatch directory), `attempt` (1–999), `ingest` (default `false`) | `door-provider-output-resume.sh`: the active release's `provider_output_promotion resume --attempt-root <run>/allocator/attempts/attempt_NNN [--ingest]` for one streamed policy-canary attempt, run as `blueprint` with umask 0077 (the attempt tree is the service user's): promotion to B2, the gated cleanup, the staged-object absence proof and, with `ingest`, the needed members' ingestion, which short-circuits once materialized. It refuses, touching nothing, until the attempt's teardown manifest records `continuing_spend_from_this_run: false` (`provider_output_resume_attempt_not_torn_down`). Outcome `completed`, or `blocked` with the first blocker as its code; the module's summary is `results/<id>.provider-output-resume.json` |
 
 **`deploy` is root-equivalent.** Whoever holds it can get code that is on
 `origin/main` running as root, which is what a deploy is. Give it only to
@@ -589,7 +574,7 @@ the door. The Atlas provider poll (`blueprint-website-atlas-provider-poll.timer`
 and `.path`) is the one exception to the deploy's quiesce: it only reads
 operations already bought, so it keeps running through a deploy and is
 restarted with the release; see "Provider poll and completion webhooks" in
-`docs/runbooks/atlas-beta.md`. The GPU spend guard's timer
+a removed file. The GPU spend guard's timer
 (`blueprint-gpu-spend-guard.timer`) is the other: it writes the Google Cloud
 budget report every paid admission needs at most 5 minutes old, starts
 nothing and tears down only orphans past their TTL. It is stopped only across
@@ -623,31 +608,6 @@ sweep thereafter. Status
 shows `remaining_seconds` and flags an overdue record, so a failed expiry is
 visible for an operator to release. Safety-critical teardown, spend-guard,
 capacity, storage-GC, replay-cache-GC and preflight triggers cannot be held.
-
-### Founder stop of paid agent dispatch
-
-The dispatcher-only `--until-released` option records
-`require_explicit_release: true`. Its bounded `--for` deadline requests review;
-expiry and the boot sweep keep the dispatcher disabled and stopped. Only an
-explicit `release-hold`, after the founder authorizes resumption, removes this
-guard. Ordinary operational holds retain automatic expiry. An overdue explicit
-stop retains its owner and cannot be replaced by an automatic-expiry renewal.
-
-```bash
-python3 scripts/operator_door.py hold blueprint-agent-run-dispatcher.timer \
-  --owner <current-hold-owner> --reason "Founder stop: explicit resumption required" \
-  --for 24h --until-released --wait
-```
-
-Upgrade the door to the reviewed commit first and verify its terminal upgrade
-receipt before requesting this policy. Older installed code does not enforce it.
-Then verify `/status` reports `require_explicit_release: true` and the dispatcher
-timer remains inactive and disabled. This stops agent-run dispatch only; it
-does not claim every host controller or already running provider job is stopped.
-
-Lanes that deploy by hand should keep naming their transient units
-`blueprint-<label>-deploy-<sha>` so the door's in-progress check and `status`
-see them.
 
 ### Holding a retired unit that is still installed
 
@@ -778,246 +738,10 @@ python3 scripts/operator_door.py usage
 python3 scripts/operator_door.py ls /var/lib/blueprint/pipeline-control-plane/deploy-receipts --sort mtime
 python3 scripts/operator_door.py cat /var/lib/blueprint/pipeline-control-plane/storage-gc/summary.json
 python3 scripts/operator_door.py cat /var/lib/blueprint/pipeline-control-plane/storage-gc/latest.json
-python3 scripts/operator_door.py cat /var/lib/blueprint/pipeline-control-plane/task-evaluation-scene-intents/<intent>/progression.json
-python3 scripts/operator_door.py pull /var/lib/blueprint/pipeline-control-plane/task-evaluation-launch-runs/<launch> ./launch
-python3 scripts/operator_door.py journal blueprint-task-evaluation-scene-progression.service -n 200 --since -1h
-python3 scripts/operator_door.py unit start blueprint-task-evaluation-scene-progression.service
 python3 scripts/operator_door.py deploy <sha on main> --wait
-python3 scripts/operator_door.py retire-scene-workspace <scene_id> --wait           # plan only
-python3 scripts/operator_door.py retire-scene-workspace <scene_id> --apply --wait   # retire behind a receipt
-python3 scripts/operator_door.py restore-scene-workspace <scene_id> --bucket <bucket> --wait
 python3 scripts/operator_door.py unit start blueprint-owner-approved-deletion-plan.service  # plan the deployed owner-approved deletions
 python3 scripts/operator_door.py unit start blueprint-owner-approved-deletion.service       # delete what that plan found eligible
-python3 scripts/operator_door.py provider-output-resume <run> <attempt> --ingest --wait
 ```
-
-
-### Owner confirmation of a website job's success thresholds
-
-A website job is built with Blueprint's fixed development controls as its
-success thresholds, marked `proposal_only` (`website_native_submission`).
-**The job does not wait for this confirmation.** The team packet worker
-compiles the job at once on those thresholds and it goes on to the robot-free
-probe and screening (owner direction 2026-11-07: submitting is the
-confirmation, and inferences are disclosed as assumptions). What was assumed is
-recorded (`website_owner_success_assumption`):
-
-- the team-packet status and the half's `team_scene_inputs.v1.json` carry
-  `owner_success_assumption` with `status`
-  `blueprint_standard_thresholds_assumed_not_confirmed_by_site`;
-- the sealed success contract carries the same criteria a confirmed one would,
-  and names Blueprint where a confirmed one names the site: `author_id`
-  `blueprint:website_standard_success_thresholds.v1`, `confirmed_by_team_id`
-  `blueprint:assumed_not_confirmed_by_site`. Every result is bound to the
-  digest of the contract it was scored under, so a result scored under the
-  assumption stays labelled so.
-
-Nothing for an operator to run: the operator door's
-`confirm-owner-success-contract` kind is gone. The owner can still accept those
-exact thresholds on the website job page (below); records the door wrote
-earlier (`issuer_channel` `operator_door`) still read back exactly as before.
-The confirmation changes no threshold.
-
-The team packet worker reads the record from the request's own intent
-(`team_scene_packet_worker.owner_success_confirmation_scope`: the intent must be
-the request's, by id and digest, and its progression must have queued that
-exact request). It recomputes the binding (revision digest, success document
-reference, thresholds digest, proposal digest, owner) from what it compiled,
-and only an exact match, found when the revision's half is first compiled,
-makes the owner contract `task_owner`/`confirmed` with author
-`owner-success-confirmation:<confirmation_digest>` and no
-`owner_success_assumption`.
-
-A confirmation of exactly the assumed thresholds that arrives after that
-compile is only recorded. On the worker's own pass or the screening timer's
-(`requeue_transient_blocked`) the request's status gains, inside
-`owner_success_assumption`, `site_answer` `confirmed` and `confirmed_later`
-(`confirmation_digest`, `confirmed_at`, `issuer_channel`): scored on
-Blueprint's standard thresholds, assumed at the time; the site confirmed the
-same thresholds later. Nothing is requeued or compiled again, so the contract
-digest, the robot-free probe and the screening campaign stand and nothing is
-bought twice. If the half is compiled again for another reason (a new stance
-search, moved furniture), it keeps the assumed contract and its record carries
-the same `confirmed_later`.
-
-The owner can also confirm on the website job page, with no operator
-(`website_owner_success_confirmation`). On the screening timer's pass,
-`requeue_transient_blocked` sends each completed request whose half assumed
-its thresholds (at most four a pass, rotating) to the WebApp over the signed
-Pipeline sync transport: `POST /api/internal/pipeline/task-evaluation-scene-intents/<intent>/owner-success-proposal`
-carries the published thresholds, their revision and a `proposal_digest`
-sealing the whole binding. The WebApp shows them to the job's owner link only,
-in plain words, with Confirm and "this is wrong" (a typed reason, no numbers),
-and answers with the owner's decision on exactly that proposal. A confirmation
-is written by the door's own writer and validators, with `issuer_channel`
-`website`, and the same pass records it in the status as above. A "wrong"
-answer writes nothing under the intent, changes no number and stops nothing:
-the half and its screening go on, and the status says the site disputed the
-thresholds (`owner_success_assumption.site_answer` `this_is_wrong`, with the
-reason under `this_is_wrong`; without `site_answer` the site has not
-answered). It also keeps the exchange under `website_owner_success`, as it
-keeps `pending` or a `failed` exchange. A corrected threshold reaches the Pipeline only as a
-republished job (a new scene revision, so a new request, half and screening
-source); the earlier revision's results stay in their own campaigns. Each
-request is asked again only at its kept
-`next_check_at`, or at once when its intent's progression changes and builds a
-new proposal; the wait doubles while the answer repeats, from 2 min (pending,
-up to 1 h), 30 min (held, up to 1 day), 15 min (a WebApp 4xx, up to 1 day) or
-2 min (a transport failure, up to 6 h). Any error in one job's exchange is that
-job's `failed` exchange and never stops the screening pass. A republished job
-has a new proposal digest and needs a new decision. The door path above is
-unchanged. The WebApp alerts ops (Slack, then ops email) when an owner says a
-job's thresholds are wrong.
-
-A request a release before 2026-11-10 left blocked on
-`team_scene_owner_contract_invalid:configured_owner_success_contract_authority_missing`
-is returned to `pending/` by the first pass of a release with this behaviour
-(reason `new_release`) and compiled on assumed thresholds. An owner contract
-that still cannot be sealed (a threshold missing from the success document,
-say) is a deterministic refusal like any other: the website job is told it is
-held (`team_scene_packet_blocked`).
-
-Every team-packet status names the release that wrote it (`release_commit`,
-the commit of the release checkout the worker or timer runs from). Every
-deterministic refusal (not a transient one) returns to
-`pending/` once per newly deployed release, on the same two passes, so a deploy
-that fixes its cause re-drives it with no operator step; a status without
-`release_commit` counts as an older release. The status keeps the releases
-already tried under `release_requeued` (written before the move). The pass
-reports it as `{"reason": "new_release", ...}`. When the running release cannot
-be read, nothing is requeued on that basis. A deploy is not required: the same
-refusal also returns to `pending/` on the shared schedule
-(`job_retry_policy.refusal_retry_delay`: 15 min, 1 h, 3 h, 6 h, 12 h and 24 h
-after each block, six in all), on the same two passes, reported as
-`{"reason": "refusal_retry", ...}`. The status keeps the count under
-`refusal_retry` (written before the move); no release or run resets it, and an
-unreadable count is spent. The clock never returns a blocker that names
-privacy, rights or money, an owner-contract refusal, a held furniture
-measurement, or a block from an attempt that reached the remote CPU lane. Once
-the six are spent, a refusal stays blocked until the next deploy. Completed and
-skipped requests never move, except as follows.
-
-A completed rigid half whose recorded carry search found no stance the Franka
-carries from (`robot_station_search.cleared` false, or `reach_shortfall`
-`out_of_reach`: capture-447ae4f4's eight stances, all `unreachable:approach`)
-is compiled again once per stance-search version, on the same two passes and
-the CPU, when its station was chosen by an older stance search than the running
-release's (`team_embodiment_stance.STANCE_SEARCH_VERSION`, recorded in every
-stance as `search.stance_search_version`; a station without one is version 1).
-The status keeps the versions tried under `stance_search_version_requeued`
-(written before the move); the pass reports `{"reason": "stance_search_version", ...}`.
-A release that leaves the stance search unchanged recompiles nothing, and a
-half the new search still cannot carry from is kept until the next version.
-
-A provider-output resume unit may write only the canary dispatch root, the disk
-reservation ledger and its result (`ProtectSystem=strict` and the retirement
-unit's other sandboxing), for at most 2 h. It reads the control-plane
-environment file as data, as the retirement does, and defaults the dedicated B2
-store's settings to the dispatcher unit's.
-
-A retirement that plans or retires exits 0; one the scene does not qualify for
-(`retained`) exits 1 and prints the outcome with its first reason, for example
-`acknowledgement_unproven:<capture>` or `open_scene_intent:<intent>`.
-
-To replay a failed stage against candidate code, pull the child's retained job
-and inputs (`pull` of the `sam31-preparation-executions/<state>/<child>` job and
-the prepared-reference directory it names), then run
-`python -m blueprint_pipeline.task_evaluation_stage_replay --child <id>` in the
-cloud session with `--queue-root`, `--input-root`, `--replay-root` and
-`--approved-root` pointing at the pulled copy. It runs your branch's code with
-no host secrets and no paid calls, and nothing unreviewed runs on the host.
-
-An Atlas preview job replays the same way before a fix is deployed: `pull` its
-capture root's `pipeline/atlas/preview_job.json`, `configuration.json`,
-`pipeline/website_task_context.json` and `raw/` video to the same absolute paths,
-then run `python -m blueprint_pipeline.atlas_preview_replay --job <that job>`
-(add `--configuration <snapshot>` for the current allowance). It advances the job
-on a scratch copy until its first stop and reports what it would buy there; a
-`missing_input` names the next file to pull, and `unpulled_before` lists records
-the code looked for just before stopping, which a partial pull can turn into a
-false purchase or refusal. The pulled files are never written.
-
-### Replay the post-completion chain before deploy
-
-A website scene's post-completion chain (completion join, robot-free readiness,
-team scene packet, rigid probe enqueue, screening plan) replays the same way,
-with `task_evaluation_downstream_replay`. Pull these to their own absolute paths,
-because the launch receipt, its result and the registry name files by absolute
-path (`<bucket>` is the capture partition under `pubsub-handoffs`):
-
-```bash
-L=/var/lib/blueprint/pipeline-control-plane/task-evaluation-launch-runs/<launch>
-I=/var/lib/blueprint/pipeline-control-plane/task-evaluation-scene-intents/<intent>
-C=/var/lib/blueprint/pubsub-handoffs/<bucket>/scenes/<scene>/captures/<capture>
-R=/etc/blueprint/team-evaluation-registry.json
-door() { python3 scripts/operator_door.py pull "$1" "$1"; }
-for f in launch_profile.json launch_receipt.json webapp_sync_succeeded.json \
-         post_teardown_provider_zero_receipt.json allocator/result.json; do door "$L/$f"; done
-# Present only once the probe or an earlier join ran; a refused pull just means it is absent.
-for f in rigid_robot_free_probe_trace.v1.json robot_free_readiness.v1.json robot-free-readiness; do door "$L/$f"; done
-# The published revision and the configured bundle the result names (the bundle can be large).
-REV=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["configured_scene_revision_path"])' \
-      "$L/allocator/result.json")
-door "$REV"; door "$(dirname "$REV")/configured_scene_bundle.v1.zip"
-door "$I"                                   # intent.json, attempts/, progression
-for f in capture_descriptor.json pipeline/website_task_context.json pipeline/website_scene_sponsorship.json \
-         pipeline/atlas/configuration.json pipeline/website_candidate_ranking.json; do door "$C/$f"; done
-door "$R"
-```
-
-Pull only these: the replay copies and digests everything under each input, so
-a whole launch run with its provider output costs minutes. Also pull, to their
-own paths, the DROID profile and runtime-source receipt the registry's
-`derived_profiles.packet_inputs` names, and for a scene whose probe has not passed
-the packet that receipt names. The scored-matrix salt key is never pulled: the
-replay uses a placeholder. Save the WebApp's current answers for the capture as
-`webapp/task-context.json` and the non-creating `webapp/atlas-configuration.json`
-(the one carrying `job_ceiling`); without them the replay answers from the
-capture's retained copies and `webapp_answers` says so. Then, on the fix branch:
-
-```bash
-python -m blueprint_pipeline.task_evaluation_downstream_replay --launch-run "$L" --intent-dir "$I" \
-    --capture-dir "$C" --registry "$R" --webapp-snapshots ./webapp --mirror ./mirror \
-    --until screening_plan --replay-root ./replays
-```
-
-It runs this tree's join, readiness scorer, team compile, probe lane and
-screening planner on scratch copies and prints `downstream_replay_report.v1.json`
-(also written under `./replays`). `first_stop.kind` is `completed` (`--until`
-reached), `would_buy` (the probe's paid allocator, named, never started),
-`external_effect` (a WebApp write other than the recorded job offer, the network,
-a subprocess or a write outside the replay root), `missing_input` (`code` is the
-next file to pull, or a published object to add at `./mirror/<bucket>/<key>`;
-objects the launch retained byte for byte are found without it), `refusal` (the
-code's typed blocker, with `fired_predicates` and `unpulled_before`) or `error`.
-`evidence.unchanged` confirms the pulled files' digests did not change; nothing
-is sent, bought or written outside `./replays`. Exit codes: 0 completed,
-would_buy or external_effect; 2 error; 3 refusal; 4 missing_input.
-
-`usage` answers "what uses the disk?" in one call. It prints `capacity.usage` from
-`status` as tables: each surveyed filesystem's used, surveyed and classified bytes
-and the attributed fraction, then bytes by storage class, the top roots, the top
-owners (`scene:`, `run:`, `release:`, `store:` or a root's child) and the 20
-largest unclassified roots (fewer if the bounded summary must shrink). Bytes
-are counted once per inode, so hardlinked stores are not double counted. The
-survey is at most hourly; the header gives its age. See
-[`CONTROL_PLANE_STORAGE.md`](CONTROL_PLANE_STORAGE.md#usage-attribution).
-
-```text
-usage survey: complete, 1200 s old
-
-mount                used       surveyed   classified  attributed
-/                    150.0 GiB  145.0 GiB  130.0 GiB   96.7%
-
-owner                        class  allocated  root
-store:prepared-references    cache  40.0 GiB   /var/lib/blueprint/task-evaluation-inputs/prepared-references
-scene:site-capture-ae539f2c  work   12.0 GiB   /var/lib/blueprint/pubsub-handoffs
-```
-
-Exit codes: 0 success; 1 a waited-for request did not succeed, or `usage` found
-no usage survey; 2 refused (rule on stderr); 3 unauthorized or missing scope; 4
-network; 5 server error. The audit log is
-`/var/lib/blueprint-operator-door/audit/audit.jsonl`.
 
 
 ### Checked retained-file pulls

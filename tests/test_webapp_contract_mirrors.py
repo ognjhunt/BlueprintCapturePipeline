@@ -15,7 +15,6 @@ Mirrored, Pipeline file -> WebApp file:
 - ``docs/schemas/site_task_measurement_catalog.v1.json`` -> ``contracts/pipeline/site-task-measurement-catalog.v1.json``
 - ``docs/schemas/website_task_target_choice.v1.schema.json`` ->
   ``contracts/pipeline/website-task-target-choice.v1.schema.json``
-- every file of ``docs/webapp_handoff/decision-evidence-router.v1/`` -> ``contracts/pipeline/decision-evidence-router.v1/``
 - ``tests/fixtures/website-withdrawal-vector.json`` -> ``server/tests/fixtures/website-withdrawal-vector.json``
 - ``docs/webapp_handoff/website-pipeline-codes.v1.json`` -> ``contracts/pipeline/website-pipeline-codes.v1.json``
   (every code the website is sent about a job's simulation: ``test_website_pipeline_codes``)
@@ -41,15 +40,12 @@ import pytest
 pytestmark = pytest.mark.external_data
 
 REPO = Path(__file__).resolve().parents[1]
-ROUTER = "docs/webapp_handoff/decision-evidence-router.v1"
 MIRRORS = (
     ("src/blueprint_pipeline/_catalog_data/robot_spec_catalog.v1.json", "contracts/pipeline/robot-spec-catalog.v1.json"),
     ("config/website_job_spend_cap.v1.json", "contracts/pipeline/website-job-spend-cap.v1.json"),
     ("docs/schemas/site_task_measurement_catalog.v1.json", "contracts/pipeline/site-task-measurement-catalog.v1.json"),
     ("docs/schemas/website_task_target_choice.v1.schema.json",
      "contracts/pipeline/website-task-target-choice.v1.schema.json"),
-    *((f"{ROUTER}/{path.name}", f"contracts/pipeline/decision-evidence-router.v1/{path.name}")
-      for path in sorted((REPO / ROUTER).iterdir()) if path.is_file()),
     ("tests/fixtures/website-withdrawal-vector.json", "server/tests/fixtures/website-withdrawal-vector.json"),
     ("docs/webapp_handoff/website-pipeline-codes.v1.json", "contracts/pipeline/website-pipeline-codes.v1.json"),
 )

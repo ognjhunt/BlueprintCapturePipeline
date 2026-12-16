@@ -1,5 +1,22 @@
 # Metered spend: one account-wide monthly limit
 
+> **Update, 2026-12-16.** The Pipeline was cut to its core with SpAItial
+> Proxima-1 as the only reconstruction and simulation provider.
+> - The per-job cap is now **$75**, not $40 (`config/website_job_spend_cap.v1.json`).
+>   A SpAItial scan costs at most $65: 5,000 fixed credits plus 1 credit per
+>   frame, at most 1,500 frames, $0.01 a credit (`config/spaitial_provider.v1.json`).
+> - The account-wide monthly limit and its alerts, `paid_resource_admission`,
+>   the billing reconciler and the GCP guard are unchanged.
+> - Removed with their lanes: the OpenAI, World Labs and Atlas readings, the
+>   screening-ledger and Atlas-attempt meter rows, the Vast credit paging, the
+>   project-spend observation in the capacity controller, `paid_lane_guard`, and
+>   the P-row call sites for deleted modules. The next change's SpAItial adapter
+>   calls `paid_resource_admission`.
+> - A retired lane's unsettled probe or screening money is no longer waited on;
+>   its records are kept, and withdrawal deletes them (money records among
+>   them are kept by name).
+> Sections below that describe those lanes are history.
+
 Owner decision, 2026-11-07: **"Meter + monthly cap"**, set the same day to
 **USD 200 a month**, and raised to **USD 300 a month** on 2026-11-12.
 
