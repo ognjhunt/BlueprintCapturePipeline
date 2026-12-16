@@ -936,6 +936,11 @@
   "outcome_reasons": [
    "robot_carry_path_rejected",
    "robot_fit_none",
+   "simulation_provider_failed",
+   "simulation_provider_not_cleared",
+   "simulation_provider_rejected_input",
+   "simulation_scene_too_large",
+   "simulation_video_unusable",
    "task_evidence_incomplete",
    "website_capture_frames_unusable",
    "website_front_normal_undetermined",
