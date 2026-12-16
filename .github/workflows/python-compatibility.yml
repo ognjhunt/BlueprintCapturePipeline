@@ -69,3 +69,9 @@ jobs:
 
       - name: Validate declared interpreter policy
         run: uv run python scripts/validate_python_interpreter_matrix.py
+
+      - name: Run compatibility contract suite
+        run: |
+          uv run python -m pytest -q \
+            tests/test_paid_resource_allocator_verifier.py \
+            tests/test_runtime_security_controls.py

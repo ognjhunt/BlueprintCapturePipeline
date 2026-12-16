@@ -1,5 +1,5 @@
 {
-  "default_seconds_per_test": 0.252024057,
+  "default_seconds_per_test": 0.049261987,
   "file_count": 67,
   "files": [
     {
@@ -344,6 +344,6 @@
   "source_junit_sha256": "457d4512db4021477c9cdb91a801f5b639a4e48b43fe574ba3d527b60700251a",
   "source_repository_sha": "e9af5888afc5efa25dfcfc8742fcfed1e30e7ffd",
   "source_run_id": 38193701899,
-  "test_count": 2042,
-  "total_duration_seconds": 100.124
+  "test_count": 2023,
+  "total_duration_seconds": 99.657
 }

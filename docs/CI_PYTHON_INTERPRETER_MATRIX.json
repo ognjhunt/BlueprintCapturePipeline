@@ -30,7 +30,8 @@
     "python_versions": ["3.11", "3.12"],
     "suite": [
       "scripts/validate_python_interpreter_matrix.py",
-      "tests/test_public_scientific_claims.py"
+      "tests/test_paid_resource_allocator_verifier.py",
+      "tests/test_runtime_security_controls.py"
     ],
     "evidence_role": "install and bounded contract compatibility; not canonical launch evidence"
   },
