@@ -118,3 +118,55 @@ the operator door and the deploy machinery.
    PR), then list it in `covered_privacy_versions`.
 5. Close the Vast and RunPod accounts once no instance is left; then the GPU
    spend guard can go too.
+
+## Wire contract between the Pipeline and the WebApp
+
+Everything not named here is unchanged (signed transport, routes, the
+simulation request push, the clip).
+
+**Task context** (`website_site_task_context.v1`, WebApp → Pipeline): a new
+optional field `privacy_policy_version` (string such as `2026-12-15.1`), the
+Privacy Policy version the job's site accepted, sealed inside
+`context_digest`. Absent means unknown, and the Pipeline then sends nothing to
+SpAItial.
+
+**Reserve** (`preparation-spend`, unchanged route): `spend` =
+`{task_context_digest, allocation_binding_digest, resource_class:
+"provider_reconstruction_api", provider: "spaitial", source_video_digest,
+maximum_cost_usd, request_count: 1}`. No Atlas grant or scene sponsorship is
+needed for it.
+
+**Settle** (`preparation-settlement`, unchanged route): `settlement` =
+`{task_context_digest, allocation_binding_digest, provider: "spaitial",
+outcome: "completed" | "failed" | "cancelled" | "refused",
+world_request_id: "req_..." | null, credits_charged: int,
+outcome_receipt_digest}`. `world_request_id` is null exactly when `refused`
+(nothing was created). `credits_charged` is 0 unless `completed`. The debit is
+`credits_charged / 100` USD, never above the reservation's quote.
+
+**Publish** (`company-simulation`, unchanged route): `simulation` =
+`{schema_version: "website_company_simulation.v2", simulation_revision,
+state: "ready", format: "zip_spaitial_mujoco_isaac_urdf_glb_success_rule",
+content_type: "application/zip", digest, size_bytes (<= 512 MiB), files,
+permission_basis, statement_version, updated_at_epoch, simulation_digest,
+object_included: false, viewer: {format: "glb", content_type:
+"model/gltf-binary", digest, size_bytes (<= 256 MiB)} | null, flags: [...]}`.
+`files` lists the package's top-level entries (`README.txt`,
+`success_rule.json`, `objects.json`, `mujoco/`, `isaac_sim/`, `urdf/`,
+`glb/`). `flags` is a list of codes from: `intrinsics_estimated`,
+`job_object_not_identified`, `isaac_sim_dropped_for_size`,
+`urdf_dropped_for_size`, `viewer_too_large`. The WebApp keeps accepting v1
+records already stored.
+
+**Bytes** (Pipeline serves, WebApp pulls, signed as `simulation.zip` is,
+with `x-blueprint-artifact-sha256`):
+`GET /api/live-pipeline/website-company-simulations/{capture}/simulation.zip`
+(unchanged) and the new
+`GET /api/live-pipeline/website-company-simulations/{capture}/scene.glb`.
+
+**Reason codes** (`website-pipeline-codes.v1.json`, mirrored byte for byte):
+new `simulation_provider_not_cleared` (waiting, nothing spent),
+`simulation_video_unusable`, `simulation_provider_rejected_input`,
+`simulation_scene_too_large` (ended, flagged) and
+`simulation_provider_failed` (retrying). `awaiting_simulation_request` and
+`spending_cap_reached` stay.
