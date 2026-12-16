@@ -2633,31 +2633,6 @@ def test_installer_records_the_service_account_access_receipt(
     assert installed["service_account_access"]["status"] == "readable"
 
 
-def _protection_sources(tmp_path: Path, **overrides: object):
-    """Typed protection sources laid out like the host, under ``tmp_path``."""
-
-    from blueprint_pipeline.control_plane_release_leases import LIVE_QUEUE_STATES
-
-    control_plane = tmp_path / "var/lib/blueprint/pipeline-control-plane"
-    for queue, states in LIVE_QUEUE_STATES.items():
-        for state in states:
-            (control_plane / queue / state).mkdir(parents=True, exist_ok=True)
-    for name in ("standing-authorizations", "task-evaluation-release-retention-bindings"):
-        (control_plane / name).mkdir(parents=True, exist_ok=True)
-    profiles = tmp_path / "etc/blueprint/task-evaluation-launch-profiles"
-    profiles.mkdir(parents=True, exist_ok=True)
-    values: dict[str, object] = {
-        "control_plane_root": control_plane,
-        "profile_dir": profiles,
-        "standing_authorization_dir": control_plane / "standing-authorizations",
-        "binding_root": control_plane / "task-evaluation-release-retention-bindings",
-        "lease_root": control_plane / "release-leases",
-        "config_files": (),
-        "intent_root": control_plane / "task-evaluation-scene-intents",
-        "launch_run_root": control_plane / "task-evaluation-launch-runs",
-    }
-    values.update(overrides)
-    return deploy.ProtectionSources(**values)
 
 
 def _release_trees(releases: Path, ages: dict[str, float], *, now: float) -> None:
@@ -2855,34 +2830,6 @@ def _fake_agent_worker_systemd(load_state="loaded"):
 
 
 
-@pytest.mark.slow
-def test_runtime_provision_uses_target_release_imports(tmp_path, monkeypatch):
-    """An old deployer's imported module must not define the new bundle inventory."""
-    import types
-    target = tmp_path / 'new-release'
-    (target / 'scripts').mkdir(parents=True)
-    package = target / 'src/blueprint_pipeline'
-    package.mkdir(parents=True)
-    (package / '__init__.py').write_text('')
-    (package / 'runtime_inventory.py').write_text("REQUIRED = ['artifixer_metric_state.py']\n")
-    stale = types.ModuleType('blueprint_pipeline.runtime_inventory')
-    stale.REQUIRED = []
-    monkeypatch.setitem(sys.modules, 'blueprint_pipeline.runtime_inventory', stale)
-    monkeypatch.setenv('PYTHONPATH', '/stale-release/src')
-    script = target / 'scripts/provision_task_evaluation_scene_configuration_release.py'
-    script.write_text("""import json,sys
-from blueprint_pipeline.runtime_inventory import REQUIRED
-assert REQUIRED == ['artifixer_metric_state.py']
-assert sys.argv[sys.argv.index('--readback-user')+1] == 'blueprint'
-assert sys.argv[sys.argv.index('--astra-blender-archive')+1] == '/runtime/blender.tar.xz'
-print(json.dumps({'status':'ready','source_commit':sys.argv[sys.argv.index('--source-commit')+1],
-                  'environment':{'required_module':REQUIRED[0]}}))
-""")
-    result = deploy._provision_scene_configuration_from_release(
-        repository_root=target, source_commit='a'*40, readback_user='blueprint',
-        runtime_root=tmp_path/'runtimes', astra_blender_archive_path='/runtime/blender.tar.xz')
-    assert result['environment']['required_module'] == 'artifixer_metric_state.py'
-    assert stale.REQUIRED == []
 
 
 
@@ -4165,17 +4112,6 @@ def test_the_receipt_measures_how_long_jobs_stood_still(tmp_path, monkeypatch) -
 
 
 
-def _controls_lane_installed(tmp_path, monkeypatch):
-    from blueprint_pipeline import task_evaluation_scene_intake as intake
-    from tests.test_task_evaluation_controls_autoprovision import _configured_scene
-    from tests.test_task_evaluation_controls_autoprovision_installation import _install
-    monkeypatch.setenv(intake.CLIENTS_ENV, "webapp")
-    kwargs = _configured_scene(tmp_path)
-    config_root = tmp_path / "etc"
-    config_root.mkdir()
-    previous = _install(tmp_path, kwargs, config_root)
-    assert previous["status"] == "installed"
-    return kwargs, config_root, previous
 
 
 

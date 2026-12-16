@@ -1331,20 +1331,6 @@ def _capture_payloads(monkeypatch) -> list[dict]:
     return payloads
 
 
-def _ineffective_gc_summary(path: Path) -> Path:
-    from blueprint_pipeline.control_plane_storage_gc_reasons import build_storage_gc_summary
-
-    path.write_text(json.dumps(build_storage_gc_summary({
-        "observed_at_epoch": 900.0, "status": "applied",
-        "opt_in": {"evidence_offload": True, "scene_workspace_retirement": False},
-        "derived_directories": {"status": "applied", "candidate_bytes": 0, "removed_bytes": 0,
-                                "retained_by_reason": {"hot": {"count": 1, "bytes": 4 * GIB}}},
-        "content_store": {"status": "applied", "candidate_bytes": 0, "removed_bytes": 0,
-                          "retained_by_reason": {"result_registry": {"count": 1, "bytes": 9 * GIB}}},
-        "evidence_offload": {"status": "applied", "candidate_bytes": 0, "offloaded_bytes": 0,
-                             "retained_by_reason": {"protected_settlement": {"count": 1, "bytes": GIB}}},
-    })), encoding="utf-8")
-    return path
 
 
 def _snapshot_survey(**_kwargs):
@@ -1365,22 +1351,6 @@ def _snapshot_survey(**_kwargs):
 
 
 
-def _gc_run(tmp_path, monkeypatch, *, free_gib: float, now: float, edit=None):
-    """One controller tick against the ineffective GC summary, optionally edited."""
-    _no_project_spend(monkeypatch)
-    gc = _ineffective_gc_summary(tmp_path / "gc.json")
-    if edit is not None:
-        gc.write_text(json.dumps(edit(json.loads(gc.read_text()))), encoding="utf-8")
-    posted = _capture_payloads(monkeypatch)
-    report = cap.run_controller(
-        mounts=[str(tmp_path)], report_root=tmp_path / "capacity", reservation_root=tmp_path / "ledger",
-        webhook_url="https://alerts.example/hook", volume=None, ack="", token="",
-        release_retirement_summary_path=tmp_path / "absent-retirement",
-        break_glass_notes_root=tmp_path / "notes", storage_gc_summary_path=gc,
-        disk_usage=_usage(free_gib=free_gib, total_gib=294.7), now=now, survey=_snapshot_survey,
-        poster=cap.post_alert,
-    )
-    return [row for row in report["alerts"] if row["severity"] == "page"], posted
 
 
 def _with_errors(summary):

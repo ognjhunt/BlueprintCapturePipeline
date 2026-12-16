@@ -43,14 +43,16 @@ for directory in refused:
     else:
         os.close(fd)
         outside[directory] = 'written'
-from blueprint_pipeline.control_plane_storage_gc import RUN_ACK, _write_report, _write_summary, run_storage_gc
-report = run_storage_gc(content_store_roots=(), derived_roots=(), queue_roots=(), pins_root=pins,
-                        apply=True, ack=RUN_ACK, lane_scratch_roots=tuple(refused[:2]),
-                        lane_scratch_enabled=True, now=time.time)
-_write_report(report_root / 'latest.json', report)
-summary_written = _write_summary(report_root / 'latest.json', report)
+import contextlib, io
+from blueprint_pipeline.control_plane_storage_gc import RUN_ACK, main
+# What the shipped unit runs: ``run --apply --ack ... --report-out latest.json``; the unit's own environment names the
+# roots (they are the sandbox stand-ins here, so each is reported as skipped), as ExecStart leaves them.
+arguments = ['run', '--apply', '--ack', RUN_ACK, '--report-out', str(report_root / 'latest.json')]
+with contextlib.redirect_stdout(io.StringIO()):
+    exit_code = main(arguments)
+report = json.loads((report_root / 'latest.json').read_text())
 result = dict(effective_caps=effective, no_new_privileges=status['NoNewPrivs'].strip(), outside=outside,
-              phase_errors=report.get('phase_errors') or [], phases=sorted(report), summary_written=summary_written)
+              phase_errors=report.get('phase_errors') or [], phases=sorted(report), exit_code=exit_code)
 fd = os.open(report_root / 'native-result.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
 with os.fdopen(fd, 'w') as stream:
     json.dump(result, stream)
@@ -119,7 +121,6 @@ def _root_fixture() -> dict:
         assert output.stat().st_uid == 0
         result = json.loads(output.read_bytes())
         latest = json.loads((report_root / "latest.json").read_bytes())
-        assert (report_root / "summary.json").is_file()
         leaked = [path for path in refused if Path(path, "gc-unit-write-probe").exists()]
         return dict(result, latest_phases=sorted(latest), leaked=leaked, unit_started=True)
     finally:
@@ -151,9 +152,9 @@ def test_shipped_storage_gc_unit_starts_confined_and_runs_a_real_tick():
     # 3. ProtectSystem=strict holds outside ReadWritePaths: both lanes folders, /etc/blueprint, /etc, unlisted folders.
     assert set(result["outside"].values()) == {errno.errorcode[errno.EROFS]}, result["outside"]
     assert len(result["outside"]) == 6 and result["leaked"] == []
-    # 4. A real GC tick ran to its end and published its report and summary in the storage-gc folder.
-    assert result["phase_errors"] == [] and result["summary_written"] is True
-    assert result["latest_phases"] == result["phases"] and "lane_scratch" in result["phases"]
+    # 4. A real GC tick ran to its end and published its report in the storage-gc folder.
+    assert result["phase_errors"] == [] and result["exit_code"] == 0
+    assert result["latest_phases"] == result["phases"] and "report_digest" in result["phases"]
 
 
 if __name__ == "__main__" and sys.argv[1:] == ["--root-fixture"]:

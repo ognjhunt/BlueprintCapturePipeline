@@ -161,16 +161,6 @@ def test_known_close_failure_refuses_and_still_cleans_other_tokens(tmp_path, mon
 
 
 
-def authenticated_birth_refs(tmp_path, monkeypatch):
-    from tests.test_task_evaluation_scene_intake import stage, attempt
-    from blueprint_pipeline.task_evaluation_public_scene_attempt_factory import record
-    root = tmp_path / 'intents'
-    intent = stage(root)
-    attempt(root, intent)
-    monkeypatch.setenv('BLUEPRINT_TASK_EVALUATION_SCENE_INTAKE_ROOT', str(root))
-    monkeypatch.setenv('BLUEPRINT_TASK_EVALUATION_SCENE_INTAKE_CLIENT_IDS', 'webapp')
-    return (intent['intent_id'], record(root / intent['intent_id'] / 'intent.json'),
-            record(root / intent['intent_id'] / 'attempts' / 'a1.json'))
 
 
 

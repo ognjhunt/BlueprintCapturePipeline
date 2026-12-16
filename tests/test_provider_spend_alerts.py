@@ -224,38 +224,8 @@ HEALTHY_DISKS = SimpleNamespace(total=100 * GIB, used=10 * GIB, free=90 * GIB)
 CRITICAL_DISKS = SimpleNamespace(total=154 * GIB, used=134 * GIB, free=20 * GIB)
 
 
-def _gc_found_nothing(tmp_path) -> Path:
-    """A fresh, applied storage-GC summary with nothing to free: on critical disks it is
-    exactly what pages ``reclaim_ineffective``."""
-    from blueprint_pipeline.control_plane_storage_gc_reasons import build_storage_gc_summary
-
-    path = tmp_path / "storage-gc" / "summary.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(build_storage_gc_summary({
-        "observed_at_epoch": NOW - 60, "status": "applied",
-        "opt_in": {"evidence_offload": True, "scene_workspace_retirement": False},
-        "derived_directories": {"status": "applied", "candidate_bytes": 0, "removed_bytes": 0,
-                                "retained_by_reason": {"pinned": {"count": 1, "bytes": 3 * GIB}}},
-        "content_store": {"status": "applied", "candidate_bytes": 0, "removed_bytes": 0,
-                          "retained_by_reason": {"young": {"count": 1, "bytes": 4 * GIB}}},
-        "evidence_offload": {"status": "applied", "candidate_bytes": 0, "offloaded_bytes": 0,
-                             "retained_by_reason": {"protected_process": {"count": 1, "bytes": 5 * GIB}}},
-        "scene_workspaces": {"status": "dry_run", "candidate_bytes": 10 * GIB,
-                             "retained_by_reason": {"not_enabled": {"count": 1, "bytes": 2 * GIB}}},
-    })), encoding="utf-8")
-    return path
 
 
-def _tick(tmp_path, spend_check, *, now=NOW, disks=HEALTHY_DISKS, webhook="https://alerts.example/hook",
-          posted=None):
-    return capacity.run_controller(
-        mounts=[str(tmp_path)], report_root=tmp_path / "capacity", reservation_root=tmp_path / "ledger",
-        webhook_url=webhook, volume=None, ack="", token="", survey=None, now=now,
-        disk_usage=lambda _path: disks,
-        poster=lambda _url, value: (posted if posted is not None else []).append(value),
-        release_retirement_summary_path=tmp_path / "absent-retirement",
-        break_glass_notes_root=tmp_path / "absent-notes", storage_gc_summary_path=_gc_found_nothing(tmp_path),
-        spend_check=spend_check)
 
 
 def _payload(report, monkeypatch) -> dict:

@@ -109,3 +109,128 @@ def test_every_test_node_id_in_the_workflows_is_defined() -> None:
         if not path.is_file() or not _defines_node(path, parts):
             missing.append(f"{workflow}: {relative}{suffix}")
     assert missing == []
+
+
+PACKAGE = ROOT / "src/blueprint_pipeline"
+FROM_TEXT = re.compile(r"\bfrom\s+blueprint_pipeline((?:\.\w+)*)\s+import\s+(\([^)]*\)|[^\n;]+)")
+IMPORT_TEXT = re.compile(r"\bimport\s+blueprint_pipeline((?:\.\w+)+)")
+
+
+#: Modules these tests write into a throwaway package as the source of a probe; they are not the real package's.
+SYNTHETIC_IMPORTS = {
+    ("tests/test_task_evaluation_production_chain_preflight.py", "queue"),
+    ("tests/test_task_evaluation_production_chain_preflight.py", "binding"),
+}
+
+
+def _module_file(parts: list[str]) -> Path | None:
+    base = PACKAGE.joinpath(*parts)
+    for candidate in (base.with_suffix(".py"), base / "__init__.py"):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _defined_names(path: Path) -> set[str]:
+    """Top-level names of a module, following ``from .x import *``; ``None``-like open set when it is dynamic."""
+    source = path.read_text(encoding="utf-8")
+    if "__getattr__" in source:
+        return {"*"}  # a module that answers any attribute by itself
+    names: set[str] = set()
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.ImportFrom) and node.level == 1 and any(a.name == "*" for a in node.names) and path.is_relative_to(PACKAGE):
+            target = _module_file([*path.relative_to(PACKAGE).with_suffix("").parts[:-1], *(node.module or "").split(".")])
+            if target is not None:
+                names |= _defined_names(target)
+        if isinstance(node, ast.ImportFrom) and node.level == 2 and any(a.name == "*" for a in node.names):
+            target = _module_file((node.module or "").split("."))
+            if target is not None:
+                names |= _defined_names(target)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                names.update(n.id for n in ast.walk(target) if isinstance(n, ast.Name))
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            names.update((alias.asname or alias.name).split(".")[0] for alias in node.names)
+        elif isinstance(node, (ast.If, ast.Try, ast.With)):  # a conditional definition
+            for inner in ast.walk(node):
+                if isinstance(inner, (ast.FunctionDef, ast.ClassDef)):
+                    names.add(inner.name)
+                elif isinstance(inner, ast.Name) and isinstance(inner.ctx, ast.Store):
+                    names.add(inner.id)
+                elif isinstance(inner, (ast.Import, ast.ImportFrom)):
+                    names.update((alias.asname or alias.name).split(".")[0] for alias in inner.names)
+    return names
+
+
+def _imports_in(path: Path) -> list[tuple[list[str], list[str]]]:
+    """(module parts below blueprint_pipeline, names imported) for each import, strings included."""
+    source = path.read_text(encoding="utf-8")
+    found: list[tuple[list[str], list[str]]] = []
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        tree = None
+    texts: list[str] = []
+    if tree is not None:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.level == 0 and (node.module or "").split(".")[0] == "blueprint_pipeline":
+                found.append(((node.module or "").split(".")[1:], [alias.name for alias in node.names if alias.name != "*"]))
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.split(".")[0] == "blueprint_pipeline" and "." in alias.name:
+                        found.append((alias.name.split(".")[1:], []))
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str) and "blueprint_pipeline" in node.value:
+                texts.append(node.value)
+    else:
+        texts.append(source)
+    for text in texts:
+        for match in FROM_TEXT.finditer(text):
+            names = [re.sub(r"\s+as\s+\w+$", "", item.split("#")[0].strip()) for item in match.group(2).strip("()").split(",")]
+            found.append(([part for part in match.group(1).split(".") if part], [n for n in names if n and n != "*"]))
+        for match in IMPORT_TEXT.finditer(text):
+            found.append(([part for part in match.group(1).split(".") if part], []))
+    return found
+
+
+def test_every_blueprint_pipeline_import_in_the_tests_resolves() -> None:
+    """Tests that only run as root or in CI (and imports inside their probe scripts) are checked here."""
+    stale = []
+    count = 0
+    for test in sorted((ROOT / "tests").rglob("*.py")):
+        for parts, names in _imports_in(test):
+            count += 1
+            where = f"{test.relative_to(ROOT)}: blueprint_pipeline{''.join('.' + p for p in parts)}"
+            module = _module_file(parts) if parts else PACKAGE / "__init__.py"
+            if (str(test.relative_to(ROOT)), parts[0] if parts else (names or [""])[0]) in SYNTHETIC_IMPORTS:
+                continue
+            if module is None:
+                stale.append(where)
+                continue
+            known = _defined_names(module)
+            for name in names:
+                is_submodule = module.name == "__init__.py" and _module_file([*parts, name]) is not None
+                if name not in known and "*" not in known and not is_submodule:
+                    stale.append(f"{where} import {name}")
+    assert count > 100, "the import scan found almost nothing"
+    assert stale == []
+
+
+def test_every_tests_module_a_test_imports_exists() -> None:
+    """``from tests.x import y`` (a helper another test file owns) needs that file to exist and define it."""
+    stale = []
+    for test in sorted((ROOT / "tests").rglob("*.py")):
+        for node in ast.walk(ast.parse(test.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom) and node.level == 0 and (node.module or "").split(".")[0] == "tests":
+                target = ROOT.joinpath(*node.module.split(".")).with_suffix(".py")
+                if not target.is_file():
+                    stale.append(f"{test.relative_to(ROOT)}: {node.module}")
+                    continue
+                known = _defined_names(target)
+                stale.extend(
+                    f"{test.relative_to(ROOT)}: {node.module}.{a.name}"
+                    for a in node.names if a.name not in known and "*" not in known
+                )
+    assert stale == []

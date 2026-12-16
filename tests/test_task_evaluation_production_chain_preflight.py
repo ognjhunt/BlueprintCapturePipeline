@@ -459,29 +459,6 @@ def test_probe_reclassifies_safe_directory_release_waiver_but_keeps_real_binding
 
 # --- 2026-09-12 seams: queue routing, robot binding, spend-refresh lock, camera calibration ---
 
-def _controls_fixture(tmp_path, monkeypatch, *, robot_binding_id=None):
-    import json
-    from blueprint_pipeline import task_evaluation_scene_intake as intake
-    from tests.test_task_evaluation_controls_autoprovision import setup as controls_setup
-    monkeypatch.setenv(intake.CLIENTS_ENV, "webapp")
-    kwargs = controls_setup(tmp_path, robot_binding_id=robot_binding_id)
-    catalog_path = tmp_path / "catalog.json"
-    catalog_path.write_text(json.dumps(kwargs["catalog"]), encoding="utf-8")
-    for key in ("controls_root", "intent_root", "profile_dir"):
-        Path(kwargs[key]).mkdir(parents=True, exist_ok=True)
-    cfg = {"scene_root": str(kwargs["scene_root"]), "preparation_queue_root": str(kwargs["preparation_queue_root"]),
-           "controls_root": str(kwargs["controls_root"]), "intent_root": str(kwargs["intent_root"]),
-           "profile_dir": str(kwargs["profile_dir"]), "robot_catalog_path": str(catalog_path),
-           "trusted_clients": ["webapp"]}
-    cfg_path = tmp_path / "controls-autoprovision.json"
-    cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
-    progression_path = tmp_path / "scene-progression.json"
-    progression_path.write_text(json.dumps({"preparation_queue_root": str(kwargs["preparation_queue_root"]),
-                                            "intent_root": str(kwargs["scene_root"])}), encoding="utf-8")
-    monkeypatch.setattr(preflight, "SCENE_PROGRESSION_CONFIG_PATH", progression_path)
-    directory = kwargs["link_path"].parent
-    intent = intake._read(directory / "intent.json", "intent_digest")
-    return kwargs, cfg, cfg_path, progression_path, directory, intent
 
 
 

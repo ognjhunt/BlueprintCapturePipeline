@@ -445,16 +445,6 @@ def test_a_stop_is_still_refused_for_its_own_admission_blockers(host):
     assert "paid_resource_admission_not_admitted" in refused.value.blockers
 
 
-def _qualification(tmp_path, action: str):
-    from blueprint_pipeline.qualification_control_admission import admit_qualification_control_mutation
-
-    manifest = {"continuing_spend": True, "watchdog_deadline_epoch": NOW + 86_400, "resource_name": "g1-session",
-                "launch_session_id": "session-1"}
-    inspected = {"status": "observed", "instance_id": "4242", "name": "g1-session"}
-    out = tmp_path / f"control-{action}.json"
-    grant = admit_qualification_control_mutation(out, manifest, inspected, "4242", action, "controller",
-                                                 clock=lambda: NOW)
-    return grant, json.loads(out.read_text())
 
 
 
