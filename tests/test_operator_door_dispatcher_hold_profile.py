@@ -35,47 +35,16 @@ from operator_door import requests as r
 from operator_door import status
 from operator_door.config import DoorConfig
 from operator_door.spool_runner import _process_one
-assert set(r._SCOPES) == {"deploy", "unit", "door-upgrade", "hold", "release-hold", "selected-handoff", "retire-parked-delivery", "test-job", "test-job-retry-now", "test-company", "retire-scene-workspace", "restore-scene-workspace", "purge-experiment-folder"}
-# The owner approved bringing an internal test job's retries forward (2026-11-25): admitted, at the operate scope.
-assert r.required_scope("test-job-retry-now") == "operate"
-assert r.validate_request_id("20261125T030000Z-test-job-retry-now-0123abcd")
-# The scene window extension is gone: no person extends a job's window.
-assert "extend-scene-execution-window" not in r._SCOPES
-# Ids of requests it already wrote stay readable.
-assert r.validate_request_id("20261031T000000Z-extend-scene-execution-window-0123abcd")
-# The owner's scene budget grant is gone (one cap at $40 per job, 2026-11-19): refused before any unit runs.
-assert "extend-scene-execution-budget" not in r._SCOPES
-budget = {"kind":"extend-scene-execution-budget", "intent_id":"scene-"+"a"*64, "owner_user_id":"owner-uid",
-          "owner_organization_id":"user:owner-uid", "approved_by":"owner-uid", "approval_evidence":"owner approval fixture",
-          "max_total_spend_usd":25, "max_paid_attempts":16, "apply":False, "apply_ack":"",
-          "ack":"extend-scene-execution-budget"}
-try:
-    r.validate_request(budget)
-except r.RequestRefused:
-    pass
-else:
-    raise AssertionError("an owner budget grant was accepted")
-# The owner's confirmation of a website job's built success thresholds is no longer a door kind.
-assert "confirm-owner-success-contract" not in r._SCOPES
-# So does the owner-approved retirement of one parked preparation delivery, as plan and as apply.
-assert r.required_scope("retire-parked-delivery") == "operate"
-assert r.validate_request_id("20261106T000000Z-retire-parked-delivery-0123abcd")
-parked = {"kind":"retire-parked-delivery", "capture":"bucket/scenes/site-a/captures/walkthrough-a", "approval_evidence":"owner"}
-assert r.validate_request(parked) == {**parked, "apply":False}
-assert r.validate_request({**parked, "apply":True}) == {**parked, "apply":True}
-try: r.validate_request({**parked, "capture":"bucket/scenes/site-a/captures/walkthrough-a/../../../x"})
-except r.RequestRefused as e: assert e.code == "parked_delivery_capture_invalid"
-else: raise AssertionError("an unsafe capture path admitted for a parked delivery retirement")
-# The owner-approved (2026-11-18) scene workspace retirement and restore, plan by default.
-assert r.required_scope("retire-scene-workspace") == "operate"
-assert r.required_scope("restore-scene-workspace") == "operate"
-assert r.validate_request_id("20261118T000000Z-retire-scene-workspace-0123abcd")
-retire = {"kind":"retire-scene-workspace", "scene_id":"site-itest-0123"}
-assert r.validate_request(retire) == {**retire, "apply":False}
-assert r.validate_request({**retire, "apply":True}) == {**retire, "apply":True}
-try: r.validate_request({**retire, "scene_id":".."})
-except r.RequestRefused as e: assert e.code == "scene_id_invalid"
-else: raise AssertionError("an unsafe scene id admitted for a workspace retirement")
+assert set(r._SCOPES) == {"deploy", "unit", "door-upgrade", "hold", "release-hold", "purge-experiment-folder"}
+# Kinds of lanes that are gone are refused, and ids of requests they already wrote stay readable.
+for gone in ("extend-scene-execution-window", "extend-scene-execution-budget", "confirm-owner-success-contract",
+             "retire-parked-delivery", "retire-scene-workspace", "restore-scene-workspace", "selected-handoff",
+             "test-job", "test-job-retry-now", "test-company", "lane-scratch", "provider-output-resume"):
+    assert gone not in r._SCOPES
+    if gone in r._RETIRED_KINDS: assert r.validate_request_id("20261031T000000Z-" + gone + "-0123abcd")
+    try: r.validate_request({"kind": gone})
+    except r.RequestRefused as e: assert e.code == "kind_unknown"
+    else: raise AssertionError("a retired kind was accepted")
 commit = "a" * 40
 payload = json.dumps({"schema_version":"blueprint.deploy_release_provenance.v1",
     "status":"verified", "git_sha":commit, "workflow_name":"Full Test Lane",
@@ -85,48 +54,6 @@ body = {"kind":"deploy", "commit":commit, "release_provenance_json":payload,
         "release_provenance_sha256":hashlib.sha256(payload.encode()).hexdigest()}
 assert r.validate_request(body) == {**body, "wait_for_idle":True}
 assert r.required_scope("deploy") == "deploy"
-selected = {"kind":"selected-handoff", "mode":"dispatch", "bucket":"fixture-bucket",
-    "scene_id":"site-fixture", "capture_id":"walkthrough-fixture", "marker_generation":"1",
-    "handoff_generation":"2", "handoff_sha256":"sha256:"+"a"*64, "handoff_size_bytes":1,
-    "receipt_generation":"3", "receipt_sha256":"sha256:"+"b"*64, "receipt_size_bytes":1}
-assert r.required_scope("selected-handoff") == "operate"
-assert r.validate_request(selected) == selected
-atlas_status = {**selected, "mode":"atlas-status"}
-atlas_retry = {**selected, "mode":"atlas-retry", "atlas_status_digest":"sha256:"+"c"*64}
-assert r.validate_request(atlas_status) == atlas_status
-assert r.validate_request(atlas_retry) == atlas_retry
-preparation = {**atlas_retry, "mode":"preparation-resume"}
-assert r.validate_request(preparation) == preparation
-# The owner approved the renewed-grant preparation reissue for this profile (2026-11-02).
-reissue = {**atlas_retry, "mode":"preparation-reissue"}
-assert r.validate_request(reissue) == reissue
-discovery = {key:value for key,value in selected.items() if key in {"kind", "bucket", "scene_id", "capture_id", "marker_generation"}}
-discovery["mode"] = "discover-selector"
-assert r.validate_request(discovery) == discovery
-for atlas in (atlas_status, atlas_retry):
-    try: r.validate_request({**atlas, "resume_request_id":"20261009T000000Z-selected-handoff-0123abcd"})
-    except r.RequestRefused: pass
-    else: raise AssertionError("native resume admitted for Atlas")
-assert r.validate_request_id("20261009T000000Z-selected-handoff-0123abcd")
-try: r.validate_request({**selected, "mode":"inspect"})
-except r.RequestRefused as e: assert e.code == "selected_handoff_dispatch_only"
-else: raise AssertionError("mutating inspection admitted through restricted profile")
-config = DoorConfig(state_root=str(Path.cwd() / "state"))
-spool = Path(config.spool_root)
-for name in ("processing", "completed", "results"):
-    (spool / name).mkdir(parents=True)
-request_id = "20261009T000000Z-selected-handoff-0123abcd"
-claimed = spool / "processing" / (request_id + ".json")
-claimed.write_text(json.dumps({"schema":r.SCHEMA, "id":request_id, "requested_by":"fixture",
-    "request":{**selected, "mode":"inspect"}}))
-runner = SimpleNamespace(run=Mock(side_effect=AssertionError("inspection launched")))
-_process_one(config, runner, claimed, request_id)
-runner.run.assert_not_called()
-refused = json.loads((spool / "results" / (request_id + ".json")).read_text())
-assert refused["status"] == "refused" and refused["code"] == "selected_handoff_dispatch_only"
-try: r.validate_request({"kind":"selected-handoff", "mode":"dispatch"})
-except r.RequestRefused as e: assert e.code == "selected_handoff_fields_invalid"
-else: raise AssertionError("unbound selected dispatch admitted")
 assert status.DISPATCHER_HOLD_ONLY is True
 assert status._SCOPES == r._SCOPES
 assert r.required_scope("door-upgrade") == "deploy"
@@ -135,19 +62,14 @@ assert r.validate_request(body) == body
 assert r.required_scope("hold") == "operate"
 assert r.validate_request({"kind":"release-hold", "unit":body["unit"]})
 # The exact dispatcher gate changes; unrelated installed trigger controls do not.
-for unit in ("blueprint-pubsub-handoff-listener.timer", "blueprint-control-plane-capacity.timer", "blueprint-control-plane-storage-gc.timer", "blueprint-task-evaluation-preflight.timer", "blueprint-task-evaluation-terminal-resource-release.path"):
+for unit in ("blueprint-pubsub-handoff-listener.timer", "blueprint-control-plane-capacity.timer", "blueprint-control-plane-storage-gc.timer", "blueprint-control-plane-preflight.timer"):
     for action in ("stop", "restart"):
         assert r.validate_request({"kind":"unit","unit":unit,"action":action})
 for action in ("stop", "restart"):
     try: r.validate_request({"kind":"unit","unit":"blueprint-gpu-spend-guard.timer","action":action})
     except r.RequestRefused as e: assert e.code == "unit_safety_critical"
     else: raise AssertionError("baseline safety restriction changed")
-# Workspace retirement and restore are owner-approved since 2026-11-18; everything else stays outside the fence.
-for kind in ("retire-scene", "restore-scene", "lane-scratch", "owner-census-decision", "legacy-owner-census", "provider-output-resume"):
-    for call in (lambda: r.required_scope(kind), lambda: r.validate_request({"kind":kind})):
-        try: call()
-        except r.RequestRefused as e: assert e.code == "kind_unknown"
-        else: raise AssertionError("unrelated operation admitted")
+for kind in ("not-a-kind", "extend-scene-execution-budget"):
     try: r.validate_request_id("20260930T000000Z-"+kind+"-0123abcd")
     except r.RequestRefused: pass
     else: raise AssertionError("forged privileged spool id admitted")

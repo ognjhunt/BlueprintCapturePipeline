@@ -6,11 +6,6 @@ from pathlib import Path
 
 import pytest
 
-from blueprint_pipeline import paid_lane_guard
-from blueprint_pipeline.paid_lane_guard import (
-    PreSpendPreflightBlocked,
-    require_pre_spend_preflight,
-)
 from blueprint_pipeline.spend_admission_lock import (
     HARD_STOP_USD,
     build_spend_admission_lock,
@@ -290,35 +285,6 @@ def test_unavailable_digitalocean_inventory_does_not_block_vast_launch() -> None
     )
 
 
-def test_paid_chokepoint_binds_billing_coverage_to_launch_provider() -> None:
-    now = datetime.now(timezone.utc)
-    evidence = build_spend_admission_lock(
-        fleet_budget=_fleet(42.0),
-        billing_reconciliation=_billing(42.0, now=now),
-        instances=[],
-        reap_results=[],
-        inventory_results=_inventory_with_aws(),
-        override_path=None,
-        now=now,
-    )
-    vast_kwargs = _preflight_kwargs()
-    vast_kwargs["provider"] = "vast"
-    assert require_pre_spend_preflight(
-        **vast_kwargs,
-        spend_admission_lock=evidence,
-    )["status"] == "PASS"
-
-    aws_kwargs = _preflight_kwargs()
-    aws_kwargs["provider"] = "aws"
-    with pytest.raises(PreSpendPreflightBlocked) as blocked:
-        require_pre_spend_preflight(
-            **aws_kwargs,
-            spend_admission_lock=evidence,
-        )
-    assert any(
-        blocker.endswith("required_provider_billing_missing:aws")
-        for blocker in blocked.value.preflight["blockers"]
-    )
 
 
 def test_provider_coverage_receipt_tamper_is_rejected() -> None:
@@ -495,76 +461,10 @@ def test_oversized_override_is_rejected_without_digest(tmp_path: Path) -> None:
     )
 
 
-def test_production_chokepoint_requires_current_admission_lock(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("BLUEPRINT_LAUNCH_PROOF_MODE", "production")
-    with pytest.raises(PreSpendPreflightBlocked) as missing:
-        require_pre_spend_preflight(**_preflight_kwargs())
-    assert any(
-        blocker.startswith("spend_admission:")
-        for blocker in missing.value.preflight["blockers"]
-    )
-
-    now = datetime.now(timezone.utc)
-    evidence = _lock(42.0, now=now)
-    passed = require_pre_spend_preflight(
-        **_preflight_kwargs(),
-        spend_admission_lock=evidence,
-    )
-    assert passed["status"] == "PASS"
-    assert passed["spend_admission_lock"]["required"] is True
-    assert passed["spend_admission_lock"]["effective_spend_usd"] == 42.0
 
 
-def test_expired_lock_blocks_every_paid_lane_identically(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv(paid_lane_guard.REQUIRE_SPEND_ADMISSION_LOCK_ENV, "true")
-    stale = _lock(10.0, now=NOW - timedelta(hours=1))
-    blockers: list[tuple[str, ...]] = []
-    for lane in (
-        "isaac_particlefield_render",
-        "runpod_wam_async",
-        "robot_eval_provider_launcher",
-    ):
-        kwargs = _preflight_kwargs()
-        kwargs["lane"] = lane
-        with pytest.raises(PreSpendPreflightBlocked) as exc_info:
-            require_pre_spend_preflight(
-                **kwargs,
-                spend_admission_lock=stale,
-            )
-        blockers.append(tuple(exc_info.value.preflight["blockers"]))
-    assert len(set(blockers)) == 1
-    assert any("spend_admission_lock_stale" in blocker for blocker in blockers[0])
 
 
-def test_chokepoint_loads_only_permission_safe_runtime_lock(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    lock_path = tmp_path / "paid-spend-admission.json"
-    lock_path.write_text(
-        json.dumps(_lock(17.0, now=datetime.now(timezone.utc))),
-        encoding="utf-8",
-    )
-    lock_path.chmod(0o600)
-    monkeypatch.setenv(
-        paid_lane_guard.SPEND_ADMISSION_LOCK_PATH_ENV,
-        str(lock_path),
-    )
-    monkeypatch.setenv(paid_lane_guard.REQUIRE_SPEND_ADMISSION_LOCK_ENV, "true")
-
-    passed = require_pre_spend_preflight(**_preflight_kwargs())
-    assert passed["status"] == "PASS"
-
-    lock_path.chmod(0o660)
-    with pytest.raises(PreSpendPreflightBlocked) as unsafe:
-        require_pre_spend_preflight(**_preflight_kwargs())
-    assert "spend_admission:spend_admission_lock_permission_unsafe" in (
-        unsafe.value.preflight["blockers"]
-    )
 
 
 # ------------------------- RunPod retired (2026-11-05) -------------------------

@@ -19,19 +19,16 @@
 
 from __future__ import annotations
 
-import functools
 import datetime as _dt
 import json
 import os
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 from blueprint_pipeline import owner_approved_deletion as oad
-from blueprint_pipeline.control_plane_storage_pins import write_storage_pin
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DAY = 86400
@@ -39,16 +36,22 @@ APPROVED_AT = "2026-11-04T15:00:00Z"
 APPROVED_EPOCH = 1793804400.0  # 2026-11-04T15:00:00Z
 
 
+def write_storage_pin(*, pins_root, kind, owner_id, paths, ttl_seconds=3600, now=time.time, **_unused):
+    """A live pin as the lanes since deleted wrote it: ``<kind>/<owner>.json`` with its paths and expiry."""
+    observed = float(now())
+    directory = Path(pins_root) / kind
+    directory.mkdir(parents=True, exist_ok=True)
+    pin = {"schema_version": "control_plane_storage_pin.v1", "kind": kind, "owner_id": owner_id,
+           "paths": sorted(str(Path(item)) for item in paths), "depends_on": [], "created_at_epoch": observed,
+           "expires_at_epoch": observed + ttl_seconds, "released_at_epoch": None}
+    (directory / f"{owner_id}.json").write_text(json.dumps(pin), encoding="utf-8")
+    return pin
+
+
 @pytest.fixture(autouse=True)
 def isolated_disk_ledger(tmp_path, monkeypatch):
-    # The scene tests stage a capture through the real listener, which reserves disk.
-    from blueprint_pipeline import pubsub_handoff_disk_admission as disk_admission
-    from blueprint_pipeline.control_plane_disk_budget import reserve_control_plane_disk
-
     monkeypatch.setenv("BLUEPRINT_CONTROL_PLANE_DISK_RESERVATION_ROOT", str(tmp_path / "disk-reservations"))
     monkeypatch.delenv("BLUEPRINT_WEBSITE_SCENE_BINDING_ROOT", raising=False)
-    monkeypatch.setattr(disk_admission, "reserve_control_plane_disk", functools.partial(
-        reserve_control_plane_disk, disk_usage=lambda _: SimpleNamespace(total=100 * 1024**3, free=80 * 1024**3)))
 
 
 class Host:
@@ -79,7 +82,7 @@ class Host:
                                      registry_roots=[self.control / "website-source-bindings",
                                                      self.control / "beta-policy-screening"],
                                      release_roots=[root / "release"], door_roots=[root / "door"],
-                                     live_queue_root=self.control)
+)
 
     def write(self, path: Path, document) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -323,9 +326,28 @@ def test_a_run_stopped_after_the_rename_is_finished_and_one_stopped_before_it_st
 # --- authority-ended website scene workspaces ---------------------------------------------------
 
 
-def _authority_ended_scene(tmp_path: Path, host: Host) -> Path:
-    from tests.test_website_scene_workspace_retention import _scene
+CAPTURE = "walkthrough-1"
+SCENE_NAME = "site-1"
+BUCKET_NAME = "blueprint-test-bucket"
 
+
+def _scene(base: Path, *, status: str = "completed") -> tuple[Path, None]:
+    """A staged website scene as the intake leaves it: one capture with its job ledger and its raw video."""
+    scene = base / "pubsub-handoffs" / BUCKET_NAME / "scenes" / SCENE_NAME
+    capture = scene / "captures" / CAPTURE
+    (capture / "raw").mkdir(parents=True)
+    (capture / "raw" / "video.mp4").write_bytes(b"synthetic raw video")
+    (capture / "pipeline").mkdir()
+    (capture / "pipeline" / "preparation.json").write_text(json.dumps({"stage": "prepared"}), encoding="utf-8")
+    ledger = {"status": status, "terminal_code": "consent_expired" if status == "terminal_authority_ended" else None,
+              "terminal_at": datetime.now(timezone.utc).isoformat(),
+              "terminal_payload_sha256": "b" * 64}
+    (capture / "pipeline_job_ledger.json").write_text(json.dumps(ledger), encoding="utf-8")
+    (capture / ".pipeline_job_ledger.json.lock").write_bytes(b"")
+    return scene, None
+
+
+def _authority_ended_scene(tmp_path: Path, host: Host) -> Path:
     scene, _cloud = _scene(tmp_path / "staging", status="terminal_authority_ended")
     target = host.handoffs / scene.parent.parent.name / "scenes" / scene.name
     target.parent.mkdir(parents=True)
@@ -363,7 +385,6 @@ def test_an_authority_ended_scene_is_deleted_only_after_the_redelivery_window(tm
 
     early = host.plan(manifest, at=now + DAY)
     assert early["entries"][0]["status"] == "skipped"
-    from tests.test_website_scene_workspace_retention import CAPTURE
     assert early["entries"][0]["reasons"] == [f"terminal_within_redelivery_window:{CAPTURE}"]
 
     later = now + 8 * DAY
@@ -375,13 +396,10 @@ def test_an_authority_ended_scene_is_deleted_only_after_the_redelivery_window(tm
 
 
 def test_a_scene_whose_capture_did_not_end_by_authority_is_kept(tmp_path, host):
-    from tests.test_website_scene_workspace_retention import _scene
-
     scene, _ = _scene(tmp_path / "staging")
     target = host.handoffs / scene.parent.parent.name / "scenes" / scene.name
     target.parent.mkdir(parents=True)
     scene.rename(target)
-    from tests.test_website_scene_workspace_retention import CAPTURE
     ledger = json.loads((target / "captures" / CAPTURE / "pipeline_job_ledger.json").read_text())
     entry = {"class": oad.SCENE, "path": str(target), "captures": [{
         "capture_id": CAPTURE, "terminal_code": "consent_expired", "terminal_at": "2026-09-27T03:53:03+00:00",
@@ -786,7 +804,7 @@ def _privacy_scene_named_by_a_binding(tmp_path, host):
     # A development website source registration nobody claims any more, as on the host: the retention
     # checks let it go, and the live-state scan sees that it still names the workspace.
     from blueprint_pipeline.decision_evidence_contracts import canonical_digest
-    from blueprint_pipeline.website_scene_workspace_references import REGISTRATION_SCHEMA
+    REGISTRATION_SCHEMA = "website_scene_source_registration.v1"
 
     scene = _authority_ended_scene(tmp_path, host)
     registration = {"schema_version": REGISTRATION_SCHEMA, "request_digest": "sha256:" + "a" * 64,
@@ -869,8 +887,8 @@ def test_a_folder_that_is_or_holds_a_scan_root_is_refused_and_the_next_plan_stil
     assert later["reference_scan"]["status"] == "complete" and later["eligible_count"] == 1
 
 
-@pytest.mark.parametrize("name", ["owner-source-store", "toolchains", "particlefield-runtime-assets",
-                                  "stage-replays", "semantic-pretraining", "system-runtime-prerequisites"])
+@pytest.mark.parametrize("name", ["toolchains", "particlefield-runtime-assets",
+                                  "stage-replays", "semantic-pretraining"])
 def test_a_folder_released_code_uses_as_a_path_component_is_refused(host, name):
     folder = host.folder(name)
     host.settings.release_roots = (REPO_ROOT,)  # the real source tree; its manifests are never read as code
@@ -1018,7 +1036,6 @@ def test_someone_elses_malformed_binding_or_queue_file_never_keeps_a_privacy_del
 
     assert (rows[oad.SCENE]["status"], rows[oad.SCENE]["reasons"]) == ("eligible", [])
     left = rows[oad.SCENE][oad.LEFT_POINTING_AT_NOTHING]
-    assert {"path": str(binding), "code": "reference_index_unreadable"} in left["unreadable"]
     assert {"path": str(queued), "code": "queue_inventory_unreadable"} in left["unreadable"]
     assert {"path": str(binding), "code": "not_json"} in left["unreadable"]
     assert oad.UNREADABLE_REFERENCES not in rows[oad.SCENE]["identity"]
@@ -1536,31 +1553,10 @@ def test_the_real_held_manifests_are_neither_planned_nor_applied(tmp_path, monke
     assert all(not (directory / path.name).exists() for path in (directory / "held").glob("*.json"))
 
 
-def _live_states() -> list[tuple[str, str]]:
-    from blueprint_pipeline.control_plane_release_leases import LIVE_QUEUE_STATES
-
-    return [(queue, state) for queue, states in LIVE_QUEUE_STATES.items() for state in states]
 
 
-def test_a_waiting_external_sam_job_naming_a_subfolder_keeps_it(host):
-    # The reviewer's probe test_probe_waiting_external_sam_job_is_not_seen, inverted: a paid external job's output.
-    child = _sub(host)
-    host.write(host.control / "sam31-preparation-executions" / "waiting_external" / "job.json",
-               {"parent_request_digest": "sha256:" + CHILD, "child_id": "c1", "output_root": f"{child}/c1"})
-    manifest = host.manifest([_sub_entry(host, child)])
-
-    assert host.plan(manifest)["entries"][0]["reasons"] == ["queue_referenced"]
-    assert host.apply(manifest)["outcome_counts"] == {"not_eligible_in_plan": 1} and child.is_dir()
 
 
-@pytest.mark.parametrize(("queue", "state"), _live_states())
-def test_every_live_queue_state_the_repository_lists_keeps_a_path_it_names(host, queue, state):
-    child, folder = _sub(host), host.folder("arena-launch-r1")
-    host.write(host.control / queue / state / "row.json", {"child": child.name, "input": f"{folder}/job"})
-
-    rows = host.plan(host.manifest([_sub_entry(host, child), host.folder_entry(folder)]))["entries"]
-
-    assert [row["reasons"] for row in rows] == [["queue_referenced"], ["queue_referenced"]]
 
 
 def test_a_terminal_queue_state_names_nothing(host):

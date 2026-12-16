@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 
 from scripts import validate_pubsub_handoff_infra as validator
 from scripts.validate_pubsub_handoff_infra import (
@@ -121,9 +120,6 @@ def test_dead_letter_grants_must_give_the_service_agent_the_right_role() -> None
     ]
 
 
-def test_repository_handoff_infra_passes_validation(capsys) -> None:
-    validator.main()
-    assert "Pub/Sub handoff infra validation passed" in capsys.readouterr().out
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -156,18 +152,6 @@ def _repository_copy(root: Path) -> Path:
     return root
 
 
-def test_the_listener_grant_does_not_stand_in_for_the_service_agent_grant(tmp_path, capsys) -> None:
-    root = _repository_copy(tmp_path)
-    deploy_sh = root / "deploy" / "scripts" / "deploy.sh"
-    text = deploy_sh.read_text(encoding="utf-8")
-    assert text.count(_DEPLOY_SERVICE_AGENT_SUBSCRIPTION_GRANT) == 1
-    deploy_sh.write_text(text.replace(_DEPLOY_SERVICE_AGENT_SUBSCRIPTION_GRANT, ""), encoding="utf-8")
-    # The listener service account's own subscriber grant is still there.
-    assert '--member "serviceAccount:${LISTENER_EMAIL}"' in deploy_sh.read_text(encoding="utf-8")
-
-    with pytest.raises(SystemExit):
-        validator.main(root)
-    assert "deploy Pub/Sub service agent subscriber on the handoff subscription" in capsys.readouterr().err
 
 
 _DEPLOY_LISTENER_SUBSCRIPTION_GRANT = (

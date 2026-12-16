@@ -1,454 +1,92 @@
+"""The production runtime guard: the fail-closed flags, importable entrypoints and the running source tree."""
+
+from __future__ import annotations
+
+import json
 from pathlib import Path
 
-from blueprint_pipeline.production_runtime_env_guard import (
-    _check_capture_reconstruction_runtime,
-    _check_runtime_source_identity,
-    build_production_runtime_env_guard,
-)
-from blueprint_pipeline.spend_authority_ledger_migration import (
-    SpendAuthorityLedgerError,
-)
-from blueprint_pipeline.task_evaluation_launch_catalog import (
-    LaunchCatalogError,
-)
+import pytest
+
+from blueprint_pipeline import production_runtime_env_guard as guard
+
+READY = {
+    "BLUEPRINT_LAUNCH_PROOF_MODE": "production",
+    "PRIVACY_PIPELINE_ENABLED": "true",
+    "PRIVACY_FAIL_CLOSED": "true",
+    "PIPELINE_SYNC_REQUIRED": "true",
+    "RETRIEVAL_REQUIRE_PRIVACY_SAFE_VIDEO": "true",
+}
 
 
-def test_production_runtime_env_guard_blocks_ambiguous_runtime_env():
-    report = build_production_runtime_env_guard(env={})
+def _build(env=None, **kwargs):
+    return guard.build_production_runtime_env_guard(READY if env is None else env,
+                                                    import_module=lambda name: object(), **kwargs)
 
+
+def test_a_complete_production_environment_is_ready():
+    report = _build()
+    assert report["schema_version"] == guard.SCHEMA_VERSION == "blueprint.production_runtime_env_guard.v2"
+    assert report["status"] == "ready" and report["blockers"] == []
+    assert report["runtime_source_identity"]["status"] == "not_configured"
+    assert set(report["check_durations_seconds"]) == {"control_plane_entrypoints", "runtime_source_identity"}
+
+
+@pytest.mark.parametrize("flag", guard.REQUIRED_TRUE_FLAGS)
+@pytest.mark.parametrize("value", [None, "", "false", "0", "no"])
+def test_each_privacy_and_sync_flag_must_be_on(flag, value):
+    env = {**READY}
+    if value is None:
+        env.pop(flag)
+    else:
+        env[flag] = value
+    report = _build(env)
+    assert report["status"] == "blocked" and f"missing_or_false_{flag}" in report["blockers"]
+
+
+@pytest.mark.parametrize("mode", [None, "", "staging", "development"])
+def test_only_production_mode_is_ready(mode):
+    env = {**READY}
+    env.pop("BLUEPRINT_LAUNCH_PROOF_MODE")
+    if mode is not None:
+        env["BLUEPRINT_LAUNCH_PROOF_MODE"] = mode
+    assert "missing_BLUEPRINT_LAUNCH_PROOF_MODE_production" in _build(env)["blockers"]
+
+
+def test_an_entrypoint_that_cannot_be_imported_blocks_and_every_failure_is_named():
+    def importer(name):
+        if name.endswith(("pubsub_handoff_listener", "website_tick")):
+            raise ModuleNotFoundError(name)
+        return object()
+
+    report = guard.build_production_runtime_env_guard(READY, import_module=importer)
     assert report["status"] == "blocked"
-    assert "missing_BLUEPRINT_LAUNCH_PROOF_MODE_production" in report["blockers"]
-    assert "missing_or_false_PRIVACY_PIPELINE_ENABLED" in report["blockers"]
-    assert "missing_or_false_PIPELINE_SYNC_REQUIRED" in report["blockers"]
+    assert sorted(report["blockers"]) == [
+        "control_plane_entrypoint_not_importable:blueprint_pipeline.pubsub_handoff_listener",
+        "control_plane_entrypoint_not_importable:blueprint_pipeline.website_tick"]
+    assert report["control_plane_entrypoints"]["importable"] is False
 
 
-def test_production_runtime_env_guard_accepts_fail_closed_production_env():
-    report = build_production_runtime_env_guard(
-        env={
-            "BLUEPRINT_LAUNCH_PROOF_MODE": "production",
-            "PRIVACY_PIPELINE_ENABLED": "true",
-            "PRIVACY_FAIL_CLOSED": "true",
-            "PIPELINE_SYNC_REQUIRED": "true",
-            "RETRIEVAL_REQUIRE_PRIVACY_SAFE_VIDEO": "true",
-        }
-    )
-
-    assert report["status"] == "ready"
-    assert report["blockers"] == []
-
-
-def _production_env() -> dict[str, str]:
-    return {
-        "BLUEPRINT_LAUNCH_PROOF_MODE": "production",
-        "PRIVACY_PIPELINE_ENABLED": "true",
-        "PRIVACY_FAIL_CLOSED": "true",
-        "PIPELINE_SYNC_REQUIRED": "true",
-        "RETRIEVAL_REQUIRE_PRIVACY_SAFE_VIDEO": "true",
-    }
-
-
-
-
-
-
-
-
-
-
-def test_guard_blocks_a_ledger_stranded_at_a_previous_root():
-    """A unit that starts with an unadopted ledger has no single-use enforcement.
-
-    Observed in production: binding BLUEPRINT_SPEND_AUTHORITY_ROOT moved the
-    ledger and left its consumption records behind, so the new root read empty
-    and every already-spent authorization looked unspent.
-    """
-
-    def _stranded() -> dict[str, object]:
-        raise SpendAuthorityLedgerError("legacy_ledger_record_conflict:authz.json")
-
-    report = build_production_runtime_env_guard(
-        env=_production_env(), reconcile_spend_authority=_stranded
-    )
-
-    assert report["status"] == "blocked"
-    assert any(
-        blocker.startswith("spend_authority_ledger_not_reconciled")
-        for blocker in report["blockers"]
-    )
-    assert report["spend_authority_ledger"]["status"] == "blocked"
-
-
-def test_guard_blocks_an_unwritable_ledger_root():
-    def _unwritable() -> dict[str, object]:
-        raise PermissionError(13, "Permission denied")
-
-    report = build_production_runtime_env_guard(
-        env=_production_env(), reconcile_spend_authority=_unwritable
-    )
-
-    assert report["status"] == "blocked"
-    assert (
-        "spend_authority_ledger_not_reconciled:unwritable_root" in report["blockers"]
-    )
-
-
-def test_guard_retains_the_reconciliation_receipt_when_ready():
-    receipt = {
-        "schema_version": "spend_authority_ledger_reconciliation.v1",
-        "status": "reconciled",
-        "records_adopted": 2,
-    }
-
-    report = build_production_runtime_env_guard(
-        env=_production_env(), reconcile_spend_authority=lambda: receipt
-    )
-
-    assert report["status"] == "ready"
-    assert report["spend_authority_ledger"] == receipt
-
-
-def test_guard_reconciles_the_ledger_on_every_start_by_default():
-    """Not only at install: a host restored from an image never runs installers."""
-    calls: list[int] = []
-
-    build_production_runtime_env_guard(
-        env=_production_env(),
-        reconcile_spend_authority=lambda: calls.append(1) or {"status": "reconciled"},
-    )
-
-    assert calls == [1]
-
-
-def test_guard_repairs_a_catalog_that_drifted_from_the_directory():
-    """Observed live: 7 profiles published, 4 served, 3 unreachable."""
-    receipt = {
-        "schema_version": "task_evaluation_launch_catalog_reconciliation.v1",
-        "status": "repaired",
-        "profile_ids_added": ["profile-x"],
-    }
-
-    report = build_production_runtime_env_guard(
-        env=_production_env(), reconcile_launch_catalog=lambda: receipt
-    )
-
-    assert report["status"] == "ready"
-    assert report["launch_profile_catalog"] == receipt
-
-
-def test_guard_blocks_when_the_published_directory_cannot_be_projected():
-    """A catalog that silently omits a published profile is the defect itself."""
-
-    def _invalid() -> dict[str, object]:
-        raise LaunchCatalogError("published_profile_invalid:broken.json:not_an_object")
-
-    report = build_production_runtime_env_guard(
-        env=_production_env(), reconcile_launch_catalog=_invalid
-    )
-
-    assert report["status"] == "blocked"
-    assert any(
-        blocker.startswith("launch_profile_catalog_not_reconciled")
-        for blocker in report["blockers"]
-    )
-
-
-def test_guard_skips_catalog_reconciliation_when_no_profiles_are_configured():
-    """A host that publishes no launch profiles has no catalog to keep."""
-    report = build_production_runtime_env_guard(env=_production_env())
-
-    assert report["launch_profile_catalog"]["status"] == "not_configured"
-    assert report["status"] == "ready"
-
-
-def test_guard_reconciles_the_configured_catalog_from_the_environment(tmp_path):
-    """The guard must read the same env the intake resolves the catalog from."""
-    profile_dir = tmp_path / "profiles"
-    profile_dir.mkdir()
-    catalog = tmp_path / "catalog.json"
-
-    report = build_production_runtime_env_guard(
-        env={
-            **_production_env(),
-            "BLUEPRINT_TASK_EVALUATION_LAUNCH_PROFILE_DIR": str(profile_dir),
-            "BLUEPRINT_TASK_EVALUATION_LAUNCH_PUBLIC_CATALOG_PATH": str(catalog),
-        }
-    )
-
-    assert report["launch_profile_catalog"]["status"] == "repaired"
-    assert catalog.read_text(encoding="utf-8") == "[]\n"
-
-
-def _lock_env(base) -> dict[str, str]:
-    env = _production_env()
-    env["VAST_LAUNCH_LOCK_FILE"] = str(base)
-    return env
-
-
-def test_guard_blocks_a_launch_lock_slot_the_service_account_cannot_use(tmp_path):
-    """A root-created slot silently halves the fleet's authorized concurrency.
-
-    Production had `slot1`/`slot2` owned `root:root` at 0644 while the adapter
-    runs as `blueprint`, so the N=3 semaphore was really N=1 and the overflow
-    path raised instead of refusing. Nothing detected it: the lane that held
-    slot 0 succeeded, so every signal looked healthy.
-    """
-
-    from blueprint_pipeline.vast_provider_adapter import vast_launch_lock_paths
-
-    base = tmp_path / "provider-locks" / "vast_paid_launch.lock"
-    base.parent.mkdir(parents=True, exist_ok=True)
-    slots = vast_launch_lock_paths(base)
-    slots[0].touch()
-    slots[1].mkdir()  # exists, cannot be opened, for any uid including root
-
-    report = build_production_runtime_env_guard(env=_lock_env(base))
-
-    assert report["status"] == "blocked"
-    assert any(
-        blocker.startswith("paid_launch_lock_slot_unusable")
-        for blocker in report["blockers"]
-    ), report["blockers"]
-    assert slots[1].name in " ".join(report["blockers"])
-
-
-def test_guard_is_ready_when_every_existing_launch_lock_slot_is_usable(tmp_path):
-    """An absent slot is fine -- the adapter creates it as the service account."""
-
-    from blueprint_pipeline.vast_provider_adapter import vast_launch_lock_paths
-
-    base = tmp_path / "provider-locks" / "vast_paid_launch.lock"
-    base.parent.mkdir(parents=True, exist_ok=True)
-    vast_launch_lock_paths(base)[0].touch()
-
-    report = build_production_runtime_env_guard(env=_lock_env(base))
-
-    assert report["status"] == "ready", report["blockers"]
-    assert report["paid_launch_lock_slots"]["status"] == "usable"
-
-
-def test_guard_does_not_rechmod_an_already_usable_launch_lock_slot(
-    tmp_path, monkeypatch
-):
-    """A peer-created exact-mode slot needs proof of use, not metadata mutation."""
-
-    from blueprint_pipeline.vast_provider_adapter import vast_launch_lock_paths
-
-    base = tmp_path / "provider-locks" / "vast_paid_launch.lock"
-    base.parent.mkdir(parents=True, exist_ok=True)
-    slot = vast_launch_lock_paths(base)[0]
-    slot.touch(mode=0o600)
-    slot.chmod(0o600)
-    original_chmod = Path.chmod
-
-    def refuse_noop(path, mode, **kwargs):
-        if path == slot:
-            raise PermissionError("already-usable slot must not be rechmodded")
-        original_chmod(path, mode, **kwargs)
-
-    monkeypatch.setattr(Path, "chmod", refuse_noop)
-
-    report = build_production_runtime_env_guard(env=_lock_env(base))
-
-    assert report["status"] == "ready", report["blockers"]
-    assert report["paid_launch_lock_slots"]["status"] == "usable"
-
-
-def test_guard_probes_every_slot_the_adapter_would_use(tmp_path):
-    """The checked set is rediscovered from the adapter, never hand-listed.
-
-    Raising or lowering the concurrency ceiling must not be able to leave a
-    slot unchecked, which is how a list drifts out of date without failing.
-    """
-
-    from blueprint_pipeline.vast_provider_adapter import vast_launch_gate_path, vast_launch_lock_paths
-
-    base = tmp_path / "provider-locks" / "vast_paid_launch.lock"
-    base.parent.mkdir(parents=True, exist_ok=True)
-    expected = [*vast_launch_lock_paths(base), vast_launch_gate_path(base)]
-    for slot in expected:
-        slot.touch()
-
-    report = build_production_runtime_env_guard(env=_lock_env(base))
-
-    assert report["paid_launch_lock_slots"]["slots_probed"] == [
-        str(slot) for slot in expected
-    ]
-
-
-def test_guard_precreates_absent_slots_as_the_service_account(tmp_path):
-    """Pre-creating is what actually stops the fault from recurring.
-
-    `open("a+")` never changes the owner of a file that already exists, so a
-    slot created correctly at first start survives any later tool that is run
-    as root. Creation happens as the service account under the guard's own
-    umask-independent 0600, which is the mode every paid lane demands.
-    """
-
-    from blueprint_pipeline.vast_provider_adapter import vast_launch_gate_path, vast_launch_lock_paths
-
-    base = tmp_path / "provider-locks" / "vast_paid_launch.lock"
-    base.parent.mkdir(parents=True, exist_ok=True)
-    expected = [*vast_launch_lock_paths(base), vast_launch_gate_path(base)]
-
-    report = build_production_runtime_env_guard(env=_lock_env(base))
-
-    assert report["status"] == "ready", report["blockers"]
-    for slot in expected:
-        assert slot.is_file(), f"{slot.name} was not provisioned"
-        assert slot.stat().st_mode & 0o777 == 0o600, oct(slot.stat().st_mode)
-    assert report["paid_launch_lock_slots"]["created_slots"] == [str(slot) for slot in expected]
-
-
-def test_guard_does_not_create_a_lock_directory_that_was_never_provisioned(tmp_path):
-    """A guard must not scatter state into a home the deployment never set up.
-
-    On a developer machine the default path resolves under `~/.blueprint-secrets`,
-    which the installer alone owns. No parent directory means this host has no
-    provider-lock tree, which is reported rather than invented.
-    """
-
-    base = tmp_path / "never-installed" / "vast_paid_launch.lock"
-
-    report = build_production_runtime_env_guard(env=_lock_env(base))
-
-    assert report["status"] == "ready", report["blockers"]
-    assert report["paid_launch_lock_slots"]["status"] == "not_provisioned"
-    assert not base.parent.exists()
-
-
-def test_guard_reports_inaccessible_lock_parent_as_blocked(tmp_path, monkeypatch):
-    from blueprint_pipeline.production_runtime_env_guard import _check_paid_launch_lock_slots
-
-    base = tmp_path / "protected-home" / "vast_paid_launch.lock"
-    original = Path.is_dir
-
-    def denied(path):
-        if path == base.parent:
-            raise PermissionError("service sandbox denies this parent")
-        return original(path)
-
-    monkeypatch.setattr(Path, "is_dir", denied)
-    report, blockers = _check_paid_launch_lock_slots(_lock_env(base))
-    assert report["status"] == "unusable_parent"
-    assert report["created_slots"] == []
-    assert blockers == ["paid_launch_lock_parent_unusable:PermissionError"]
-    assert not base.exists()
-
-
-def test_guard_blocks_when_the_running_code_is_not_the_configured_repo(tmp_path):
-    """Production regression: a stale PYTHONPATH pinned every service to an old release.
-
-    The deploy updated the release tree and the active symlink correctly, so
-    nothing it checked was wrong. Meanwhile the env file's PYTHONPATH still
-    pointed at a months-old checkout, and the code that actually ran had a URI
-    allowlist predating r2:// -- freshly published launch profiles were
-    rejected as invalid and intake could not restart. The failure has to be
-    detectable where the divergence is, not three layers downstream.
-    """
-
-    stale = tmp_path / "old-release"
-    (stale / "src").mkdir(parents=True)
-
-    detail, blockers = _check_runtime_source_identity(
-        {"BLUEPRINT_PIPELINE_REPO": str(stale)}
-    )
-
-    assert blockers == ["runtime_source_root_outside_configured_repo"]
-    assert detail["status"] == "blocked"
-    assert detail["configured_repo"] == str(stale)
-    assert detail["loaded_source_root"] != detail["expected_source_root"]
-
-
-def test_guard_passes_when_the_running_code_is_the_configured_repo():
+def test_the_running_source_must_be_the_checkout_the_host_names(tmp_path):
     import blueprint_pipeline
 
-    repo_root = Path(blueprint_pipeline.__file__).resolve().parent.parent.parent
-
-    detail, blockers = _check_runtime_source_identity(
-        {"BLUEPRINT_PIPELINE_REPO": str(repo_root)}
-    )
-
-    assert blockers == []
-    assert detail["status"] == "passed"
+    loaded = Path(blueprint_pipeline.__file__).resolve().parent.parent
+    report = _build({**READY, guard.RUNTIME_SOURCE_REPO_ENV: str(loaded.parent)})
+    assert report["status"] == "ready" and report["runtime_source_identity"]["status"] == "passed"
+    other = _build({**READY, guard.RUNTIME_SOURCE_REPO_ENV: str(tmp_path)})
+    assert other["status"] == "blocked" and "runtime_source_root_outside_configured_repo" in other["blockers"]
 
 
-def test_an_unnamed_source_repo_reports_rather_than_blocks():
-    """Absence is not divergence: a host that never names a repo claims nothing."""
-
-    detail, blockers = _check_runtime_source_identity({})
-
-    assert blockers == []
-    assert detail["status"] == "not_configured"
-
-def test_retired_capture_execution_does_not_require_aws_or_prevent_adoption():
-    report, blockers = _check_capture_reconstruction_runtime({
-        "BLUEPRINT_REQUIRE_CAPTURE_RECONSTRUCTION_RUNTIME": "true"})
-    assert blockers == []
-    assert report["status"] == "execution_unavailable"
-    assert report["paid_execution_available"] is False
-    assert report["completed_evidence_adoption_available"] is True
-    assert report["reason"] == "aws_provider_integration_removed"
+def test_every_control_plane_entrypoint_really_imports_here():
+    report = guard.build_production_runtime_env_guard(READY)
+    assert report["control_plane_entrypoints"]["failed"] == []
 
 
-def test_ready_line_names_the_catalog_phases(monkeypatch, capsys):
-    from blueprint_pipeline import production_runtime_env_guard as guard_module
-
-    report = {
-        "status": "ready",
-        "check_durations_seconds": {"spend_authority_ledger": 0.2, "launch_profile_catalog": 22.1},
-        "control_plane_entrypoints": {"verdict_reused": True},
-        "launch_profile_catalog": {"status": "consistent", "pass_timing_seconds": {
-            "profile_parse": 1.5, "immutable_inputs": 9.25, "profile_validation": 10.0,
-            "input_residency": 1.25, "profiles": 539, "distinct_inputs": 3784}},
-    }
-    monkeypatch.setattr(guard_module, "build_production_runtime_env_guard", lambda: report)
-    assert guard_module.main([]) == 0
-    line = capsys.readouterr().out.strip()
-    assert line == (
-        "[production-runtime-env-guard] status=ready import_verdict_reused=true reused_phases=none "
-        "spend_authority_ledger=0.2s launch_profile_catalog=22.1s catalog_profile_parse=1.5s "
-        "catalog_immutable_inputs=9.25s catalog_profile_validation=10.0s catalog_input_residency=1.25s "
-        "catalog_profiles=539 catalog_distinct_inputs=3784"
-    )
-
-
-def test_ready_line_names_the_reused_phases_and_why_a_pass_ran(monkeypatch, capsys):
-    from blueprint_pipeline import production_runtime_env_guard as guard_module
-
-    stored_timing = {"profile_parse": 13.5, "profiles": 551}
-    reused = {
-        "status": "ready",
-        "check_durations_seconds": {"catalog_phase_verdict": 0.31, "launch_profile_catalog": 0.0,
-                                    "launch_input_residency": 0.0},
-        "control_plane_entrypoints": {"verdict_reused": True},
-        "launch_profile_catalog": {"status": "consistent", "verdict_reused": True,
-                                   "pass_timing_seconds": stored_timing},
-        "launch_input_residency": {"status": "ready", "verdict_reused": True},
-        "catalog_phase_verdict": {"reused": True, "miss_reason": None, "recorded": False},
-    }
-    monkeypatch.setattr(guard_module, "build_production_runtime_env_guard", lambda: reused)
-    assert guard_module.main([]) == 0
-    # The stored pass's timings are not this start's, so they are not printed.
-    assert capsys.readouterr().out.strip() == (
-        "[production-runtime-env-guard] status=ready import_verdict_reused=true "
-        "reused_phases=launch_profile_catalog,launch_input_residency "
-        "catalog_phase_verdict=0.31s launch_profile_catalog=0.0s launch_input_residency=0.0s"
-    )
-
-    ran = {
-        **reused,
-        "check_durations_seconds": {"catalog_phase_verdict": 0.02, "launch_profile_catalog": 17.9},
-        "launch_profile_catalog": {"status": "repaired", "verdict_reused": False,
-                                   "pass_timing_seconds": stored_timing},
-        "launch_input_residency": {"status": "ready", "verdict_reused": False},
-        "catalog_phase_verdict": {"reused": False, "miss_reason": "path_changed:/srv/a b.json",
-                                  "recorded": False, "not_recorded_reason": "catalog_repaired"},
-    }
-    monkeypatch.setattr(guard_module, "build_production_runtime_env_guard", lambda: ran)
-    assert guard_module.main([]) == 0
-    assert capsys.readouterr().out.strip() == (
-        "[production-runtime-env-guard] status=ready import_verdict_reused=true reused_phases=none "
-        "phase_verdict_miss=path_changed:/srv/a_b.json phase_verdict_stored=no:catalog_repaired "
-        "catalog_phase_verdict=0.02s launch_profile_catalog=17.9s "
-        "catalog_profile_parse=13.5s catalog_profiles=551"
-    )
+def test_main_prints_the_report_and_exits_nonzero_when_blocked(monkeypatch, capsys):
+    for name in (*READY, guard.RUNTIME_SOURCE_REPO_ENV):
+        monkeypatch.delenv(name, raising=False)
+    assert guard.main([]) == 1
+    assert json.loads(capsys.readouterr().out)["status"] == "blocked"
+    for name, value in READY.items():
+        monkeypatch.setenv(name, value)
+    assert guard.main([]) == 0
+    assert "status=ready" in capsys.readouterr().out

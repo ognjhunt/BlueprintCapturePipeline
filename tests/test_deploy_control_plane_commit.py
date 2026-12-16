@@ -1,18 +1,10 @@
-"""A deploy must not move the ground under a running paid attempt.
+"""The control-plane deploy: one release, switched with every watcher paused and restored, or not at all.
 
-Activating the release symlink swaps the tree a running allocator was started
-from, while that allocator is holding a rented GPU. That happened on
-2026-08-13: a deploy repointed the link 20 minutes into another lane's paid
-Content Agents run, which had passed admission under the previous commit and
-was mid-heartbeat on a live instance.
-
-It did no visible harm -- the process had already imported its modules -- but
-"probably fine" is not a property worth relying on with an instance billing by
-the second, and a lane that reads any file from that path afterwards reads bytes
-from a commit it was never admitted under.
-
-The lock already existed. `vast_provider_adapter` writes it before the launch
-API call and records the holding pid; the deploy just never looked.
+The deploy refuses before it moves anything when the provenance, the source or the candidate's own runtime
+guard is wrong; it pauses the drained triggers and every other watcher, switches the source checkout and the
+release link, restarts intake and proves its commit, and puts the watchers back to their exact prior state.
+A release whose intake does not come back is returned to the previous one. The deploy holds no paid-launch
+gate: no lane launches a rented instance any more (owner, 2026-12-16).
 """
 
 from __future__ import annotations
@@ -35,8 +27,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from blueprint_pipeline import active_deployed_release_admission as admission
 from blueprint_pipeline import control_plane_break_glass as break_glass
+
+admission = SimpleNamespace(
+    CONFIG_TOOLS_ROOT=Path("/opt/blueprint/control-plane-config-tools"),
+    SOURCE_CHECKOUT=Path("/opt/blueprint/BlueprintCapturePipeline"),
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 _SPEC = importlib.util.spec_from_file_location(
@@ -342,12 +338,6 @@ def test_release_provenance_does_not_upgrade_an_iteration_from_another_commit(
     assert destination.read_bytes() == other_payload
 
 
-def test_the_canonical_lock_is_checked_by_default() -> None:
-    """An operator who forgets the flag still gets the guard."""
-
-    assert deploy.DEFAULT_PAID_LAUNCH_LOCKS == (
-        "/var/lib/blueprint/pipeline-control-plane/provider-locks/vast_paid_launch.lock",
-    )
 
 
 def test_the_real_intake_restart_cannot_be_omitted() -> None:
@@ -429,213 +419,26 @@ def test_deploy_installs_the_batch_slice_and_notifier_on_a_host_that_never_had_t
         )
 
 
-def test_deploy_installs_exact_queue_unit_bytes_atomically(tmp_path: Path) -> None:
+def test_deploy_installs_exact_unit_bytes_atomically(tmp_path: Path) -> None:
     release = tmp_path / "release"
     unit_dir = release / "deploy/systemd"
     unit_dir.mkdir(parents=True)
-    service = unit_dir / "blueprint-task-evaluation-launch-dispatcher.service"
-    service.write_text("[Service]\nKillMode=process\n", encoding="utf-8")
-    path_unit = unit_dir / "blueprint-task-evaluation-launch-dispatcher.path"
-    path_unit.write_text(
-        "[Path]\nPathChanged=/queue/pending\n"
-        "PathExistsGlob=/queue/pending/*.json\n",
-        encoding="utf-8",
-    )
-    preparation_service = (
-        unit_dir / "blueprint-task-evaluation-launch-preparation.service"
-    )
-    preparation_service.write_text(
-        "[Service]\nExecStart=/usr/bin/blueprint-prepare\n", encoding="utf-8"
-    )
-    preparation_path = unit_dir / "blueprint-task-evaluation-launch-preparation.path"
-    preparation_path.write_text(
-        "[Path]\nPathChanged=/preparations/pending\n"
-        "PathExistsGlob=/preparations/pending/*.json\n",
-        encoding="utf-8",
-    )
-    preparation_timer = unit_dir / "blueprint-task-evaluation-launch-preparation.timer"
-    preparation_timer.write_text("[Timer]\nOnUnitInactiveSec=2min\n", encoding="utf-8")
-    activation_service = (
-        unit_dir / "blueprint-task-evaluation-launch-activation.service"
-    )
-    activation_service.write_text(
-        "[Service]\nExecStart=/usr/bin/blueprint-activate\n", encoding="utf-8"
-    )
-    activation_path = unit_dir / "blueprint-task-evaluation-launch-activation.path"
-    activation_path.write_text(
-        "[Path]\nPathChanged=/activations/pending\n"
-        "PathExistsGlob=/activations/pending/*.json\n",
-        encoding="utf-8",
-    )
-    activation_timer = unit_dir / "blueprint-task-evaluation-launch-activation.timer"
-    activation_timer.write_text("[Timer]\nOnUnitInactiveSec=1h\n", encoding="utf-8")
-    probe_runner_service = unit_dir / "blueprint-rigid-robot-free-probe-runner.service"
-    probe_runner_service.write_text(
-        "[Service]\nKillMode=process\nExecStart=/usr/bin/blueprint-rigid-robot-free-probe-runner\n",
-        encoding="utf-8")
-    probe_runner_path = unit_dir / "blueprint-rigid-robot-free-probe-runner.path"
-    probe_runner_path.write_text(
-        "[Path]\nPathChanged=/rigid-robot-free-probes/pending\n", encoding="utf-8")
-    probe_runner_timer = unit_dir / "blueprint-rigid-robot-free-probe-runner.timer"
-    probe_runner_timer.write_text(
-        "[Timer]\nOnUnitInactiveSec=5min\n", encoding="utf-8")
-    team_scene_service = unit_dir / "blueprint-team-scene-packet.service"
-    team_scene_service.write_text(
-        "[Service]\nExecStart=/usr/bin/blueprint-team-scene-packet\n", encoding="utf-8"
-    )
-    team_scene_path = unit_dir / "blueprint-team-scene-packet.path"
-    team_scene_path.write_text(
-        "[Path]\nPathExistsGlob=/team-scene-packets/pending/*.json\n", encoding="utf-8"
-    )
-    team_remote_units = []
-    for suffix, body in (
-        (".service", "[Service]\nExecStart=/usr/bin/blueprint-collect-remote-team-scenes\n"),
-        (".timer", "[Timer]\nOnUnitInactiveSec=60s\n"),
-        (".path", "[Path]\nPathChanged=/remote-cpu-jobs/handoffs/team_scene_packet\n"),
-    ):
-        team_remote_unit = unit_dir / f"blueprint-team-scene-packet-remote{suffix}"
-        team_remote_unit.write_text(body, encoding="utf-8")
-        team_remote_units.append(team_remote_unit)
-    scene_stage_units = []
-    for suffix, body in ((".service", "[Service]\nExecStart=/usr/bin/blueprint-scene-stage-maintenance\n"),
-                         (".timer", "[Timer]\nOnUnitInactiveSec=1min\n")):
-        scene_stage_unit = unit_dir / f"blueprint-scene-stage-maintenance{suffix}"
-        scene_stage_unit.write_text(body, encoding="utf-8")
-        scene_stage_units.append(scene_stage_unit)
-    storage_gc_service = unit_dir / "blueprint-control-plane-storage-gc.service"
-    storage_gc_service.write_text(
-        "[Service]\nExecStart=/usr/bin/blueprint-reclaim-storage\n",
-        encoding="utf-8",
-    )
-    storage_gc_timer = unit_dir / "blueprint-control-plane-storage-gc.timer"
-    storage_gc_timer.write_text(
-        "[Timer]\nOnUnitInactiveSec=6h\n",
-        encoding="utf-8",
-    )
-    withdrawal_deletion_units = []
-    for suffix in ("service", "timer"):
-        source = unit_dir / f"blueprint-website-withdrawal-deletion.{suffix}"
-        source.write_text("[Unit]\nDescription=Exact withdrawal deletion fixture\n", encoding="utf-8")
-        withdrawal_deletion_units.append(source)
-    state_backup_units = []
-    for suffix in ("service", "timer"):
-        source = unit_dir / f"blueprint-control-plane-state-backup.{suffix}"
-        source.write_text("[Unit]\nDescription=Exact state backup fixture\n", encoding="utf-8")
-        state_backup_units.append(source)
-    reaper_heartbeat_units = []
-    for suffix in ("service", "timer"):
-        source = unit_dir / f"blueprint-off-host-reaper-heartbeat.{suffix}"
-        source.write_text("[Unit]\nDescription=Exact reaper heartbeat fixture\n", encoding="utf-8")
-        reaper_heartbeat_units.append(source)
-    release_lifecycle_units = []
-    for suffix in ("service", "timer"):
-        source = unit_dir / f"blueprint-control-plane-release-lifecycle.{suffix}"
-        source.write_text("[Unit]\nDescription=Exact release lifecycle fixture\n", encoding="utf-8")
-        release_lifecycle_units.append(source)
-    owner_deletion_units = []
-    for name in ("blueprint-owner-approved-deletion-plan.service", "blueprint-owner-approved-deletion.service"):
+    sources = []
+    for name in deploy.DEFAULT_DEPLOYED_SYSTEMD_UNITS:
         source = unit_dir / name
-        source.write_text("[Service]\nExecStart=/usr/bin/blueprint-owner-approved-deletion\n", encoding="utf-8")
-        owner_deletion_units.append(source)
-    capacity_service = unit_dir / "blueprint-control-plane-capacity.service"
-    capacity_service.write_text(
-        "[Service]\nExecStart=/usr/bin/blueprint-measure-capacity\n",
-        encoding="utf-8",
-    )
-    capacity_timer = unit_dir / "blueprint-control-plane-capacity.timer"
-    capacity_timer.write_text(
-        "[Timer]\nOnUnitActiveSec=10min\n",
-        encoding="utf-8",
-    )
-    preflight_service = unit_dir / "blueprint-control-plane-preflight.service"
-    preflight_service.write_text(
-        "[Service]\nExecStart=/usr/bin/blueprint-chain-preflight\n",
-        encoding="utf-8",
-    )
-    preflight_timer = unit_dir / "blueprint-control-plane-preflight.timer"
-    preflight_timer.write_text(
-        "[Timer]\nOnUnitActiveSec=15min\n",
-        encoding="utf-8",
-    )
-    intake_service = unit_dir / "blueprint-pipeline-intake.service"
-    intake_service.write_text(
-        "[Service]\nExecStart=/usr/bin/blueprint-live-pipeline-intake\n",
-        encoding="utf-8",
-    )
-    preview_service = unit_dir / "blueprint-website-atlas-preview.service"
-    preview_service.write_text("[Service]\nExecStart=/usr/bin/blueprint-website-atlas-preview\n", encoding="utf-8")
-    preview_timer = unit_dir / "blueprint-website-atlas-preview.timer"
-    preview_timer.write_text("[Timer]\nOnUnitInactiveSec=60s\n", encoding="utf-8")
-    provider_poll_units = []
-    for suffix in ("service", "timer", "path"):
-        source = unit_dir / f"blueprint-website-atlas-provider-poll.{suffix}"
-        source.write_text("[Unit]\nDescription=Exact provider poll fixture\n", encoding="utf-8")
-        provider_poll_units.append(source)
-    additional_sources = []
-    for name in (
-        "system-blueprintbatch.slice", "blueprint-unit-failure@.service",
-        "blueprint-pubsub-handoff-listener.service", "blueprint-pubsub-handoff-listener.timer",
-        "blueprint-task-evaluation-scene-progression.service", "blueprint-task-evaluation-scene-progression.timer",
-        "blueprint-task-evaluation-launch-reconciler.service", "blueprint-task-evaluation-launch-reconciler.timer",
-        "blueprint-provider-billing-reconciler.service", "blueprint-provider-billing-reconciler.timer",
-        "blueprint-task-evaluation-terminal-resource-release.service", "blueprint-task-evaluation-terminal-resource-release.path",
-        "blueprint-gpu-spend-guard.service", "blueprint-gpu-spend-guard.timer",
-        "blueprint-completed-replay-cache-gc.service", "blueprint-completed-replay-cache-gc.timer",
-        "blueprint-scene-project-spend-refresh.service",
-    ):
-        extra = unit_dir / name
-        extra.write_text("[Unit]\nDescription=Exact fixture " + name + "\n")
-        additional_sources.append(extra)
+        source.write_text(f"[Unit]\nDescription=Exact fixture {name}\n", encoding="utf-8")
+        sources.append(source)
     systemd = tmp_path / "systemd"
     systemd.mkdir()
-    (systemd / service.name).write_text(
+    # The hand-copied unit this deploy must replace byte-for-byte.
+    (systemd / "blueprint-pubsub-handoff-listener.service").write_text(
         "[Service]\nKillMode=control-group\n", encoding="utf-8"
     )
-    # The hand-copied watcher this deploy must replace byte-for-byte.
-    (systemd / path_unit.name).write_text(
-        "[Path]\nPathExistsGlob=/queue/pending/*.json\n", encoding="utf-8"
-    )
 
-    receipts = deploy._install_release_systemd_units(
-        release_path=release,
-        systemd_dir=systemd,
-    )
+    receipts = deploy._install_release_systemd_units(release_path=release, systemd_dir=systemd)
 
     expected = []
-    for source in (
-        *additional_sources[:4],
-        service,
-        path_unit,
-        preparation_service,
-        preparation_path,
-        preparation_timer,
-        activation_service,
-        activation_path,
-        activation_timer,
-        probe_runner_service,
-        probe_runner_path,
-        probe_runner_timer,
-        team_scene_service,
-        team_scene_path,
-        *team_remote_units,
-        *scene_stage_units,
-        *additional_sources[4:],
-        storage_gc_service,
-        storage_gc_timer,
-        *withdrawal_deletion_units,
-        *state_backup_units,
-        *reaper_heartbeat_units,
-        *release_lifecycle_units,
-        *owner_deletion_units,
-        capacity_service,
-        capacity_timer,
-        preflight_service,
-        preflight_timer,
-        intake_service,
-        preview_service,
-        preview_timer,
-        *provider_poll_units,
-    ):
+    for source in sources:
         destination = systemd / source.name
         assert destination.read_bytes() == source.read_bytes()
         assert destination.stat().st_mode & 0o777 == 0o644
@@ -652,58 +455,24 @@ def test_deploy_installs_exact_queue_unit_bytes_atomically(tmp_path: Path) -> No
     assert receipts == expected
 
 
-def test_deployed_unit_set_contains_paid_and_no_spend_queue_pairs() -> None:
-    """Deploying one half of the pair is how the watcher went stale.
-
-    PR #1057 changed how the queue wakes the dispatcher (``PathChanged=``),
-    and the canonical deploy would have installed only the ``.service`` --
-    leaving the watcher on whatever bytes an operator once copied by hand.
-    """
+def test_deployed_unit_set_is_the_proxima_only_core() -> None:
+    """Deploying one half of a pair is how a watcher went stale; the set is the whole core."""
 
     assert deploy.DEFAULT_DEPLOYED_SYSTEMD_UNITS == (
         "system-blueprintbatch.slice",
         "blueprint-unit-failure@.service",
         "blueprint-pubsub-handoff-listener.service",
         "blueprint-pubsub-handoff-listener.timer",
-        "blueprint-task-evaluation-launch-dispatcher.service",
-        "blueprint-task-evaluation-launch-dispatcher.path",
-        "blueprint-task-evaluation-launch-preparation.service",
-        "blueprint-task-evaluation-launch-preparation.path",
-        "blueprint-task-evaluation-launch-preparation.timer",
-        "blueprint-task-evaluation-launch-activation.service",
-        "blueprint-task-evaluation-launch-activation.path",
-        "blueprint-task-evaluation-launch-activation.timer",
-        "blueprint-rigid-robot-free-probe-runner.service",
-        "blueprint-rigid-robot-free-probe-runner.path",
-        "blueprint-rigid-robot-free-probe-runner.timer",
-        "blueprint-team-scene-packet.service",
-        "blueprint-team-scene-packet.path",
-        "blueprint-team-scene-packet-remote.service",
-        "blueprint-team-scene-packet-remote.timer",
-        "blueprint-team-scene-packet-remote.path",
-        "blueprint-scene-stage-maintenance.service",
-        "blueprint-scene-stage-maintenance.timer",
-        "blueprint-task-evaluation-scene-progression.service",
-        "blueprint-task-evaluation-scene-progression.timer",
-        "blueprint-task-evaluation-launch-reconciler.service",
-        "blueprint-task-evaluation-launch-reconciler.timer",
         "blueprint-provider-billing-reconciler.service",
         "blueprint-provider-billing-reconciler.timer",
-        "blueprint-task-evaluation-terminal-resource-release.service",
-        "blueprint-task-evaluation-terminal-resource-release.path",
         "blueprint-gpu-spend-guard.service",
         "blueprint-gpu-spend-guard.timer",
-        "blueprint-completed-replay-cache-gc.service",
-        "blueprint-completed-replay-cache-gc.timer",
-        "blueprint-scene-project-spend-refresh.service",
         "blueprint-control-plane-storage-gc.service",
         "blueprint-control-plane-storage-gc.timer",
         "blueprint-website-withdrawal-deletion.service",
         "blueprint-website-withdrawal-deletion.timer",
         "blueprint-control-plane-state-backup.service",
         "blueprint-control-plane-state-backup.timer",
-        "blueprint-off-host-reaper-heartbeat.service",
-        "blueprint-off-host-reaper-heartbeat.timer",
         "blueprint-control-plane-release-lifecycle.service",
         "blueprint-control-plane-release-lifecycle.timer",
         "blueprint-owner-approved-deletion-plan.service",
@@ -713,44 +482,22 @@ def test_deployed_unit_set_contains_paid_and_no_spend_queue_pairs() -> None:
         "blueprint-control-plane-preflight.service",
         "blueprint-control-plane-preflight.timer",
         "blueprint-pipeline-intake.service",
-        "blueprint-website-atlas-preview.service",
-        "blueprint-website-atlas-preview.timer",
-        "blueprint-website-atlas-provider-poll.service",
-        "blueprint-website-atlas-provider-poll.timer",
-        "blueprint-website-atlas-provider-poll.path",
+        "blueprint-website-tick.service",
+        "blueprint-website-tick.timer",
     )
-    assert deploy.DEPLOY_EXEMPT_TRIGGER_UNITS == (
-        "blueprint-website-atlas-provider-poll.timer",
-        "blueprint-website-atlas-provider-poll.path",
-        "blueprint-gpu-spend-guard.timer",
-    )
-    assert deploy.DEFAULT_ALWAYS_ARM_PATH_UNITS == (
-        "blueprint-task-evaluation-launch-preparation.path",
-        "blueprint-task-evaluation-launch-activation.path",
-        "blueprint-task-evaluation-launch-activation.timer",
-        "blueprint-team-scene-packet.path",
-    )
+    assert deploy.DEPLOY_EXEMPT_TRIGGER_UNITS == ("blueprint-gpu-spend-guard.timer",)
+    assert deploy.DEFAULT_ALWAYS_ARM_PATH_UNITS == ()
+    assert deploy.DEFAULT_ALWAYS_ARM_AUTHORITY_GATED_PATH_UNITS == ()
     assert deploy.DEFAULT_ALWAYS_ARM_TIMER_UNITS == (
-        "blueprint-rigid-robot-free-probe-runner.timer",
-        "blueprint-task-evaluation-launch-preparation.timer",
-        "blueprint-scene-stage-maintenance.timer",
-        "blueprint-task-evaluation-scene-progression.timer",
-        "blueprint-team-scene-packet-remote.timer",
         "blueprint-control-plane-storage-gc.timer",
-        "blueprint-completed-replay-cache-gc.timer",
         "blueprint-website-withdrawal-deletion.timer",
         "blueprint-control-plane-state-backup.timer",
-        "blueprint-off-host-reaper-heartbeat.timer",
         "blueprint-control-plane-release-lifecycle.timer",
         "blueprint-control-plane-capacity.timer",
         "blueprint-control-plane-preflight.timer",
-        "blueprint-task-evaluation-launch-reconciler.timer",
-        "blueprint-website-atlas-preview.timer",
+        "blueprint-website-tick.timer",
     )
-    assert deploy.DEFAULT_ALWAYS_ARM_AUTHORITY_GATED_PATH_UNITS == (
-        "blueprint-rigid-robot-free-probe-runner.path",
-        "blueprint-team-scene-packet-remote.path",
-    )
+    assert set(deploy.DEFAULT_ALWAYS_ARM_TIMER_UNITS) <= set(deploy.DEFAULT_DEPLOYED_SYSTEMD_UNITS)
 
 
 @pytest.mark.parametrize(
@@ -822,10 +569,8 @@ def test_a_unit_both_armed_and_disarmed_refuses_before_any_host_action(monkeypat
         ("absent", ("not-found", "inactive"), 5, ("not-found", "inactive")),
     ],
 )
-@pytest.mark.parametrize("preserve_controls", [False, True])
 def test_release_disarms_a_paused_lane_unit_idempotently(
     monkeypatch, case: str, before: tuple[str, str], returncode: int, final: tuple[str, str],
-    preserve_controls: bool,
 ) -> None:
     unit = "blueprint-stand-in-paused-lane.timer"
     state = {"is-enabled": before[0], "is-active": before[1]}
@@ -850,7 +595,6 @@ def test_release_disarms_a_paused_lane_unit_idempotently(
         restored = deploy._restore_installed_path_units(
             [{"unit": unit}], before={unit: {"enabled": before[0], "state": before[1]}},
             arm_path_units=False, always_arm_timer_units=deploy.DEFAULT_ALWAYS_ARM_TIMER_UNITS,
-            preserve_configured_controls_state=preserve_controls,
             disarm_units=STAND_IN_PAUSED_LANE, defer_start_verification=True,
         )
         assert calls == [
@@ -1081,10 +825,11 @@ def test_a_release_refused_before_the_switch_leaves_retired_triggers_alone(tmp_p
     monkeypatch.setattr(deploy, "_retire_unshipped_triggers", lambda _units: pytest.fail("retired on a refusal"))
 
     def refuse(*_args, **_kwargs):
-        raise deploy.ControlPlaneDeployError("deploy_agent_execution_drain_refused")
+        raise deploy.ControlPlaneDeployError("deploy_candidate_runtime_guard_blocked:runtime_guard")
 
-    monkeypatch.setattr(deploy, "_drain_agent_execution_before_release_switch", refuse)
-    with pytest.raises(deploy.ControlPlaneDeployError, match="drain_refused") as raised:
+    monkeypatch.setattr(deploy, "_check_candidate_runtime_guard", refuse)
+
+    with pytest.raises(deploy.ControlPlaneDeployError, match="runtime_guard_blocked") as raised:
         deploy.deploy_control_plane_commit(**arguments, door_holds_dir=tmp_path / "holds")
     assert deploy._unshipped_trigger_fields(raised.value) == {}
 
@@ -1134,7 +879,7 @@ def test_a_retired_trigger_systemctl_cannot_stop_is_reported_not_raised(monkeypa
 
 @pytest.mark.parametrize("explicit", [False, True])
 def test_deploy_never_rearms_a_held_timer(tmp_path, monkeypatch, explicit) -> None:
-    unit = "blueprint-agent-run-dispatcher.timer" if explicit else "blueprint-task-evaluation-scene-progression.timer"
+    unit = "blueprint-agent-run-dispatcher.timer" if explicit else "blueprint-control-plane-preflight.timer"
     holds = tmp_path / "holds"
     holds.mkdir()
     (holds / f"{unit}.json").write_text(json.dumps({
@@ -1172,7 +917,7 @@ def test_deploy_never_rearms_a_held_timer(tmp_path, monkeypatch, explicit) -> No
 
 
 def test_expired_door_hold_is_ignored_and_unreadable_holds_warn(tmp_path) -> None:
-    unit = "blueprint-task-evaluation-scene-progression.timer"
+    unit = "blueprint-control-plane-preflight.timer"
     holds = tmp_path / "holds"
     holds.mkdir()
     (holds / f"{unit}.json").write_text(json.dumps({
@@ -1187,7 +932,7 @@ def test_expired_door_hold_is_ignored_and_unreadable_holds_warn(tmp_path) -> Non
 
 
 def test_failed_deploy_rechecks_a_hold_created_after_unit_snapshot(tmp_path, monkeypatch) -> None:
-    unit = "blueprint-task-evaluation-scene-progression.timer"
+    unit = "blueprint-control-plane-preflight.timer"
     holds = tmp_path / "holds"
     holds.mkdir()
     restored = []
@@ -1213,54 +958,10 @@ def test_failed_deploy_rechecks_a_hold_created_after_unit_snapshot(tmp_path, mon
     assert restored[0]["held_units"][unit]["owner"] == "alice"
 
 
-def test_conflicting_controls_intent_refuses_before_any_host_action(tmp_path, monkeypatch):
-    monkeypatch.setattr(deploy.subprocess, "run", lambda *_args, **_kwargs: pytest.fail("host action"))
-    with pytest.raises(deploy.ControlPlaneDeployError, match="conflicting_configured_controls_intent"):
-        deploy.deploy_control_plane_commit(
-            source_repo=tmp_path, source_commit="a" * 40,
-            release_root=tmp_path / "releases", state_root=tmp_path / "state",
-            active_link=tmp_path / "active", arm_path_units=True,
-            preserve_configured_controls_state=True,
-        )
 
 
-def test_configured_controls_intent_staging_is_refused_before_any_step(tmp_path, monkeypatch, capsys):
-    """Retired with control search (owner, 2026-12-09); the staging code stays until a later change."""
-    monkeypatch.setattr(deploy.subprocess, "run", lambda *_args, **_kwargs: pytest.fail("host action"))
-    monkeypatch.setattr(deploy, "_validate_retired_trigger_units", lambda: pytest.fail("deploy step"))
-    with pytest.raises(deploy.ControlPlaneDeployError,
-                       match="^deploy_configured_controls_autostart_intent_retired_2026_12_09$"):
-        deploy.deploy_control_plane_commit(
-            source_repo=tmp_path, source_commit="a" * 40,
-            release_root=tmp_path / "releases", state_root=tmp_path / "state",
-            active_link=tmp_path / "active",
-            configured_controls_autostart_intent_sources=(str(tmp_path / "intent.json"),),
-        )
-    monkeypatch.setattr(deploy, "trusted_deploy_source", lambda path: pytest.fail("source check"))
-    monkeypatch.setattr(deploy, "deploy_control_plane_commit", lambda **kwargs: pytest.fail("deploy ran"))
-    with pytest.raises(SystemExit) as refused:
-        deploy.main([
-            "--source-repo", str(tmp_path), "--source-commit", "a" * 40,
-            "--release-root", str(tmp_path / "releases"), "--state-root", str(tmp_path / "state"),
-            "--active-link", str(tmp_path / "active"),
-            "--configured-controls-autostart-intent", str(tmp_path / "intent.json"),
-        ])
-    assert refused.value.code == 2
-    assert "deploy_configured_controls_autostart_intent_retired_2026_12_09" in capsys.readouterr().err
-    assert not (tmp_path / "releases").exists() and not (tmp_path / "state").exists()
 
 
-def test_cli_forwards_explicit_controls_state_preservation(tmp_path, monkeypatch):
-    calls = []
-    monkeypatch.setattr(deploy, "trusted_deploy_source", lambda path: True)
-    monkeypatch.setattr(deploy, "deploy_control_plane_commit", lambda **kwargs: calls.append(kwargs) or {"status": "deployed"})
-    assert deploy.main([
-        "--source-repo", str(tmp_path), "--source-commit", "a" * 40,
-        "--release-root", str(tmp_path / "releases"), "--state-root", str(tmp_path / "state"),
-        "--active-link", str(tmp_path / "active"), "--preserve-configured-controls-state",
-    ]) == 0
-    assert calls[0]["preserve_configured_controls_state"] is True
-    assert calls[0]["arm_path_units"] is False
 
 
 def _tree_state(root: Path) -> list[tuple[str, int, int, int, bytes, int]]:
@@ -1272,101 +973,8 @@ def _tree_state(root: Path) -> list[tuple[str, int, int, int, bytes, int]]:
     return rows
 
 
-def test_deploy_accepts_old_door_options_and_leaves_an_existing_intent_registry_untouched(tmp_path, monkeypatch):
-    """Retired with control search (owner, 2026-12-09): the registry is neither installed nor repaired.
-
-    An installed door script may pass ``--preserve-configured-controls-state`` and an
-    older one ``--configured-controls-autostart-intent-root``; both stay accepted. The
-    host's existing registry (old intent, adoption and lock files) keeps every byte,
-    mode, owner and timestamp, even where a deploy used to re-permission it.
-    """
-
-    commit = "d" * 40
-    unstubbed = dict(vars(deploy))
-    arguments = _stub_host_deploy(monkeypatch, tmp_path, commit)
-    # Let every configured-controls registry step that exists run for real.
-    for name, value in unstubbed.items():
-        if "configured_controls_autostart" in name and callable(value):
-            monkeypatch.setattr(deploy, name, value)
-    monkeypatch.setattr(deploy, "_service_account_ids", lambda _account: (os.getuid(), os.getgid()))
-    registry = tmp_path / "etc" / "task-evaluation-configured-controls-intents"
-    registry.mkdir(parents=True)
-    registry.chmod(0o755)
-    for name in (f"{'1' * 64}.json", f"adoption-{'2' * 64}.json", f".{'1' * 64}.json.lock"):
-        (registry / name).write_text('{"schema_version":"old-intent.example"}\n', encoding="utf-8")
-        (registry / name).chmod(0o644)
-    stamp = time.time() - 70 * 86_400
-    for path in (*registry.iterdir(), registry):
-        os.utime(path, (stamp, stamp))
-    before = _tree_state(registry)
-    real = deploy.deploy_control_plane_commit
-    forwarded = []
-
-    def deploy_with_stubbed_host(**kwargs):
-        forwarded.append(kwargs)
-        passed = {key: kwargs[key] for key in (
-            "configured_controls_autostart_intent_root", "configured_controls_autostart_intent_sources",
-            "preserve_configured_controls_state", "arm_path_units") if key in kwargs}
-        return real(**arguments, **passed)
-
-    monkeypatch.setattr(deploy, "trusted_deploy_source", lambda path: True)
-    monkeypatch.setattr(deploy, "DEFAULT_BREAK_GLASS_NOTES_ROOT", tmp_path / "cleanup-receipts")
-    monkeypatch.setattr(deploy, "deploy_control_plane_commit", deploy_with_stubbed_host)
-    receipt_out = tmp_path / "receipt.json"
-    assert deploy.main([
-        "--source-repo", str(arguments["source_repo"]), "--source-commit", commit,
-        "--release-root", str(tmp_path / "releases"), "--state-root", str(tmp_path / "state"),
-        "--active-link", str(tmp_path / "active"),
-        "--configured-controls-autostart-intent-root", str(registry),
-        "--preserve-configured-controls-state",
-        "--receipt-out", str(receipt_out),
-    ]) == 0
-    assert _tree_state(registry) == before
-    receipt = json.loads(receipt_out.read_text(encoding="utf-8"))
-    assert receipt["status"] == "deployed"
-    assert receipt["preserve_configured_controls_state"] is True
-    assert "configured_controls_autostart_registry" not in receipt
-    assert forwarded[0]["preserve_configured_controls_state"] is True
 
 
-def test_cli_reads_the_builder_settings_the_door_cannot_pass(tmp_path, monkeypatch):
-    """The operator door gives a deploy only DOOR_* values (2026-10-13 ARTISAN go-live).
-
-    The deploy reads the four builder keys from the control-plane settings file every
-    service loads, so the provisioned toolchain and new requests select one builder.
-    """
-    settings = tmp_path / "pipeline-control-plane.env"
-    settings.write_text("OTHER_SETTING=1\nexport BLUEPRINT_TASK_OBJECT_AUTHORING_BACKEND='artisan_v1'\n"
-                        'BLUEPRINT_ARTISAN_UPSTREAM_ROOT="/opt/artisan/source"\n'
-                        "BLUEPRINT_ARTISAN_SITE_PACKAGES_ROOT=/opt/artisan/site-packages\n"
-                        "BLUEPRINT_ARTISAN_BLENDER_ROOT=/opt/artisan/blender\n")
-    for key in deploy.BUILDER_SETTING_KEYS:
-        monkeypatch.delenv(key, raising=False)
-    monkeypatch.setattr(deploy, "BUILDER_SETTINGS_FILE", settings)
-    calls = []
-    monkeypatch.setattr(deploy, "trusted_deploy_source", lambda path: True)
-    monkeypatch.setattr(deploy, "deploy_control_plane_commit",
-                        lambda **kwargs: calls.append(kwargs) or {"status": "deployed"})
-    arguments = ["--source-repo", str(tmp_path), "--source-commit", "a" * 40,
-                 "--release-root", str(tmp_path / "releases"), "--state-root", str(tmp_path / "state"),
-                 "--active-link", str(tmp_path / "active")]
-    keys = ("authoring_backend", "artisan_root", "artisan_site_packages_root", "artisan_blender_root")
-    assert deploy.main(arguments) == 0
-    assert {key: calls[0][key] for key in keys} == {
-        "authoring_backend": "artisan_v1", "artisan_root": "/opt/artisan/source",
-        "artisan_site_packages_root": "/opt/artisan/site-packages", "artisan_blender_root": "/opt/artisan/blender"}
-    # A key the process environment names wins over the file.
-    monkeypatch.setenv("BLUEPRINT_TASK_OBJECT_AUTHORING_BACKEND", "astra_cad_blender_v1")
-    assert deploy.main(arguments) == 0 and calls[1]["authoring_backend"] == "astra_cad_blender_v1"
-    monkeypatch.delenv("BLUEPRINT_TASK_OBJECT_AUTHORING_BACKEND")
-    # A symlinked or absent file is not read: ARTISAN stays switched off.
-    link = tmp_path / "linked.env"
-    link.symlink_to(settings)
-    monkeypatch.setattr(deploy, "BUILDER_SETTINGS_FILE", link)
-    assert deploy.main(arguments) == 0
-    assert calls[2]["authoring_backend"] == "astra_cad_blender_v1" and calls[2]["artisan_root"] is None
-    monkeypatch.setattr(deploy, "BUILDER_SETTINGS_FILE", tmp_path / "absent.env")
-    assert deploy.main(arguments) == 0 and calls[3]["authoring_backend"] == "astra_cad_blender_v1"
 
 
 def test_cli_sigterm_unwinds_deploy_and_restores_signal_handler(tmp_path, monkeypatch, capsys):
@@ -1698,44 +1306,26 @@ def _stub_host_deploy(monkeypatch, tmp_path: Path, commit: str) -> dict[str, obj
     source = tmp_path / "source"
     source.mkdir()
     staged = {"source_commit": commit, "release_path": str(release), "created_release_checkout": True}
-    runtime_sources = {"sources": [
-        {"id": "text-to-cad", "path": "/runtime/text-to-cad"},
-        {"id": "multi-agent-cad", "path": "/runtime/Multi-Agent-CAD"},
-    ]}
-    entrypoints = dict.fromkeys(("node", "browser_root", "browser", "node_modules"), "/runtime")
     stubs = {
-        "_prepare_capture_transfer_from_source": lambda *_args: None,
-        "_holding_paid_launch_gate": lambda _locks: contextlib.nullcontext([]),
         "_installed_path_unit_states": lambda _installed: {},
         "_quiesce_active_path_units": lambda _before: [],
         "stage_task_evaluation_control_plane_release": lambda **_kwargs: staged,
         "_install_unit_sandbox_paths": lambda **_kwargs: [],
         "_install_scene_retirement_stores": lambda: {"status": "test_host_step_stub",
             "authority_issued": False, "cleanup_enabled": False},
-        "provision_production_cad_skill_sources": lambda _root: runtime_sources,
-        "validate_splat_render_prerequisites": lambda **_kwargs: {"entrypoints": entrypoints},
-        "_provision_scene_configuration_from_release": lambda **_kwargs: {"environment": {}},
-        "_install_scene_configuration_environment": lambda *_args, **_kwargs: {},
-        "_drain_agent_execution_before_release_switch": lambda **_kwargs: {},
         "_check_candidate_runtime_guard": lambda **_kwargs: {"status": "ready", "phases": []},
         "_move_source_checkout": lambda *_args: None,
         "_surface_commit": lambda *_args, **_kwargs: commit,
         "_install_release_systemd_units": lambda **_kwargs: [],
-        "_install_scene_object_discovery_runtime_directories": lambda: [],
-        "_install_episode_compilation_runtime_directories": lambda: [],
-        "_install_storage_pins_runtime_root": lambda: {},
         # Orchestration isolation only: actual protected runtime acquisition is
         # covered separately; this receipt makes no enabled-runtime claim.
         "_prepare_scene_retirement_runtime": lambda **_kwargs: {
             "status": "test_host_step_stub", "authority_issued": False, "cleanup_enabled": False,
         },
         "_synchronize_shared_control_plane_dependencies": lambda **_kwargs: {"status": "test_host_step_stub"},
-        "_install_configured_controls_runtime_prerequisites": lambda: {},
         "_install_intake_runtime_identity_drop_in": lambda *_args, **_kwargs: {},
-        "_service_account_ids": lambda _account: None,
         "_restart_units": lambda _units: [],
         "_verify_intake_runtime": lambda *_args, **_kwargs: {"commit_proven": True},
-        "_retire_agent_execution": lambda **_kwargs: {"status": "test_host_step_stub"},
         "_restore_installed_path_units": lambda _installed, **_kwargs: [],
         "_retire_unshipped_triggers": lambda _units: [],
         "_pause_triggers_across_switch": lambda _units, **_kwargs: [],
@@ -1751,10 +1341,6 @@ def _stub_host_deploy(monkeypatch, tmp_path: Path, commit: str) -> dict[str, obj
         "state_root": tmp_path / "state",
         "active_link": active,
         "release_provenance": _provenance(tmp_path, commit),
-        "paid_launch_locks": (str(tmp_path / "vast_paid_launch.lock"),),
-        "scene_configuration_runtime_root": tmp_path / "system-runtimes",
-        "scene_preparation_bootstrap_file": tmp_path / "absent-bootstrap.json",
-        "controls_autoprovision_bootstrap_file": tmp_path / "absent-controls-bootstrap.json",
     }
 
 
@@ -1782,114 +1368,6 @@ def test_shared_dependency_sync_precedes_source_switch_and_restart(tmp_path, mon
         assert receipt["shared_runtime_dependencies"]["status"] == "synchronized"
 
 
-@pytest.mark.parametrize("failure", [None, "disk_admission", "paid_gate", "intake_identity"])
-def test_deploy_preserves_superseded_and_interrupted_retirement_trees(
-    tmp_path, monkeypatch, failure,
-) -> None:
-    """Deployment preserves old bytes even when deletion would free admission space."""
-
-    commit = "d" * 40
-    arguments = _stub_host_deploy(monkeypatch, tmp_path, commit)
-    releases = arguments["release_root"]
-    runtimes = arguments["scene_configuration_runtime_root"]
-    current = releases / commit
-    current.mkdir(parents=True)
-    arguments["active_link"].unlink()
-    arguments["active_link"].symlink_to(current, target_is_directory=True)
-    monkeypatch.setattr(deploy, "stage_task_evaluation_control_plane_release", lambda **_kwargs: {
-        "source_commit": commit, "release_path": str(current), "created_release_checkout": False,
-    })
-    retained = []
-    for root in (releases, *(runtimes / name for name in deploy.RELEASE_RUNTIME_COMPONENTS)):
-        for index, old in enumerate(("a" * 40, "b" * 40, "c" * 40, "e" * 40)):
-            tree = root / old
-            (tree / "generated").mkdir(parents=True)
-            (tree / "generated/receipt.json").write_bytes(b'{"generated":"retained"}\n')
-            (tree / "untracked.bin").write_bytes(b"untracked bytes\x00\xff")
-            (tree / "untracked.bin").chmod(0o600)
-            os.link(tree / "untracked.bin", tree / "hardlinked.bin")
-            stamp = time.time() - (10 + index) * 86_400
-            os.utime(tree, (stamp, stamp))
-            retained.append(tree)
-            if root != releases:
-                publication = root / f"{old}.publication.v1.json"
-                publication.write_bytes(b'{"publication":"retained"}\n')
-                os.utime(publication, (stamp, stamp))
-                retained.append(publication)
-        leftover = root / ".retiring" / f"{'f' * 40}-0123456789ab"
-        leftover.mkdir(parents=True)
-        (leftover / "generated.bin").write_bytes(b"interrupted retirement bytes")
-        retained.append(leftover.parent)
-
-    sources = _protection_sources(tmp_path / "protection")
-    arguments["release_protection_sources"] = sources
-    plan = deploy.build_release_retirement_plan(
-        release_root=releases, runtime_root=runtimes, active_link=arguments["active_link"],
-        current_commit=commit,
-        protections=deploy.collect_release_protections(sources, now=time.time(), migrate=False),
-    )
-    assert plan["status"] == "dry_run" and plan["candidates"]
-    for candidate in plan["candidates"]:
-        old = candidate["commit"]
-        expected = {str(releases / old)}
-        for component in deploy.RELEASE_RUNTIME_COMPONENTS:
-            expected.update({str(runtimes / component / old),
-                             str(runtimes / component / f"{old}.publication.v1.json")})
-        assert set(candidate["paths"]) == expected
-    summary = arguments["state_root"] / "release-retention/latest-deploy-retirement.json"
-    summary.parent.mkdir(parents=True)
-    summary.write_bytes(b'{"status":"blocked","alerts":["previous_retirement_failure"]}\n')
-    retained.append(summary)
-
-    def snapshot():
-        result = {}
-        for root in retained:
-            for path in (root, *root.rglob("*")):
-                info = path.lstat()
-                result[str(path)] = (
-                    info.st_ino, info.st_mode, info.st_uid, info.st_gid, info.st_nlink,
-                    info.st_mtime_ns, path.read_bytes() if path.is_file() else None,
-                )
-        return result
-
-    before = snapshot()
-    for name in ("_sweep_retiring_trees", "_retire_superseded_release_trees", "_finish_release_retirement"):
-        monkeypatch.setattr(deploy, name, lambda *args, **kwargs: pytest.fail("deployment requested retirement"))
-
-    if failure == "disk_admission":
-        arguments["disk_reservation_root"] = tmp_path / "disk-reservations"
-        monkeypatch.setattr(deploy, "_install_disk_reservation_runtime_prerequisites", lambda _root: {})
-        monkeypatch.setattr(deploy, "_release_footprint_estimate", lambda *_args, **_kwargs: {
-            "bytes": 4096, "basis": "test_estimate",
-        })
-
-        def refuse_disk(*_args, **_kwargs):
-            raise deploy.ControlPlaneDiskBudgetError("insufficient_headroom")
-
-        monkeypatch.setattr(deploy, "reserve_control_plane_disk", refuse_disk)
-    elif failure:
-        def refuse(*_args, **_kwargs):
-            raise deploy.ControlPlaneDeployError(f"test_{failure}_refused")
-
-        monkeypatch.setattr(deploy, "_holding_paid_launch_gate" if failure == "paid_gate"
-                            else "_verify_intake_runtime", refuse)
-
-    if failure:
-        code = "deploy_disk_budget_exceeded:insufficient_headroom" if failure == "disk_admission" else f"test_{failure}_refused"
-        with pytest.raises(deploy.ControlPlaneDeployError, match=code):
-            deploy.deploy_control_plane_commit(**arguments)
-    else:
-        receipt = deploy.deploy_control_plane_commit(**arguments)
-        retirement = receipt["release_retirement"]
-        assert receipt["status"] == "deployed"
-        assert retirement["status"] == "not_requested"
-        assert retirement["reason"] == "requires_separate_action"
-        assert retirement["retired_bytes"] == 0
-        for key in ("retired_commits", "renamed", "deleted", "direct_delete_fallback", "swept", "startup_swept"):
-            assert retirement[key] == []
-        assert retirement["worktree_prune"]["status"] == "not_requested"
-    assert snapshot() == before
-    assert arguments["active_link"].resolve() == current
 
 
 def test_deploy_reports_and_marks_break_glass_notes(tmp_path, monkeypatch) -> None:
@@ -1934,7 +1412,7 @@ def test_deploy_reports_and_marks_break_glass_notes(tmp_path, monkeypatch) -> No
 def test_deploy_reads_held_units_at_restore_and_warns_on_unreadable_records(tmp_path, monkeypatch) -> None:
     commit = "d" * 40
     args = _stub_host_deploy(monkeypatch, tmp_path, commit)
-    unit = "blueprint-task-evaluation-scene-progression.timer"
+    unit = "blueprint-control-plane-preflight.timer"
     holds = tmp_path / "holds"
     holds.mkdir()
     (holds / f"{unit}.json").write_text(json.dumps({
@@ -1964,7 +1442,7 @@ def test_timer_restore_allows_hold_sweep_to_take_its_lock(tmp_path, monkeypatch,
     restore = deploy._restore_installed_path_units
     arguments = _stub_host_deploy(monkeypatch, tmp_path, "d" * 40)
     timer = "blueprint-pubsub-handoff-listener.timer"
-    held = "blueprint-task-evaluation-scene-progression.timer"
+    held = "blueprint-website-tick.timer"
     root = tmp_path / "holds"
     root.mkdir()
     record = {
@@ -1983,18 +1461,8 @@ def test_timer_restore_allows_hold_sweep_to_take_its_lock(tmp_path, monkeypatch,
     queued = []
     sweep_calls = []
     commands = []
-    paid_lock = tmp_path / "vast_paid_launch.lock"
-    paid_lock.touch()
-
-    @contextlib.contextmanager
-    def paid_gate(_locks):
-        with deploy._holding_paid_launch_locks([str(paid_lock)]):
-            yield []
 
     def sweep_dependency():
-        with paid_lock.open("r") as paid_contender:
-            with pytest.raises(BlockingIOError):
-                fcntl.flock(paid_contender.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         # Independent open descriptions exercise the kernel lock, even in one PID.
         with (root / ".lock").open("a") as contender:
             try:
@@ -2030,7 +1498,6 @@ def test_timer_restore_allows_hold_sweep_to_take_its_lock(tmp_path, monkeypatch,
             queued.clear()
 
     monkeypatch.setattr(deploy, "DEFAULT_DEPLOYED_SYSTEMD_UNITS", (timer, held))
-    monkeypatch.setattr(deploy, "_holding_paid_launch_gate", paid_gate)
     monkeypatch.setattr(deploy, "_restore_installed_path_units", restore)
     monkeypatch.setattr(deploy, "_install_release_systemd_units",
                         lambda **_kwargs: [{"unit": timer}, {"unit": held}])
@@ -2057,8 +1524,6 @@ def test_timer_restore_allows_hold_sweep_to_take_its_lock(tmp_path, monkeypatch,
     assert states[held] == {"enabled": "disabled", "state": "inactive"}
     assert record_path.read_bytes() == original_record
     assert not any(command[-1] == held and "restart" in command for command in commands)
-    with paid_lock.open("r") as paid_contender:
-        fcntl.flock(paid_contender.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 def test_owner_hold_cancels_a_queued_timer_restore(tmp_path, monkeypatch):
@@ -2330,58 +1795,6 @@ def test_no_receipt_path_never_marks_break_glass_notes(tmp_path, monkeypatch, ca
     assert [row["name"] for row in break_glass.unreported_notes(notes)] == [note.name]
 
 
-def test_authority_gated_paid_dispatch_watcher_is_armed_by_default(
-    monkeypatch,
-) -> None:
-    calls: list[tuple[str, ...]] = []
-    unit = "blueprint-rigid-robot-free-probe-runner.path"
-    enabled = "enabled"
-    active = "inactive"
-
-    def completed(argv, **kwargs):
-        nonlocal enabled, active
-        calls.append(tuple(argv))
-        if argv[:2] == ["systemctl", "enable"]:
-            enabled = "enabled"
-        elif argv[:2] == ["systemctl", "restart"]:
-            active = "active"
-        stdout = ""
-        if argv[:2] == ["systemctl", "is-enabled"]:
-            stdout = enabled + "\n"
-        elif argv[:2] == ["systemctl", "is-active"]:
-            stdout = active + "\n"
-        return subprocess.CompletedProcess(argv, 0, stdout=stdout, stderr="")
-
-    monkeypatch.setattr(deploy.subprocess, "run", completed)
-
-    observed = deploy._installed_path_unit_states([{"unit": unit}])
-    restored = deploy._restore_installed_path_units(
-        [{"unit": unit}],
-        before=observed,
-        arm_path_units=False,
-        always_arm_authority_gated_units=(
-            deploy.DEFAULT_ALWAYS_ARM_AUTHORITY_GATED_PATH_UNITS
-        ),
-    )
-
-    assert observed == {unit: {"enabled": "enabled", "state": "inactive"}}
-    assert calls == [
-        ("systemctl", "is-enabled", unit),
-        ("systemctl", "is-active", unit),
-        ("systemctl", "enable", unit),
-        ("systemctl", "restart", unit),
-        ("systemctl", "is-enabled", unit),
-        ("systemctl", "is-active", unit),
-    ]
-    assert restored == [
-        {
-            "unit": unit,
-            "before": {"enabled": "enabled", "state": "inactive"},
-            "requested_intent": "arm_authority_gated_paid_dispatch",
-            "after": {"enabled": "enabled", "state": "active"},
-            "operator_freeze_preserved": False,
-        }
-    ]
 def test_path_unit_state_restore_preserves_an_active_enabled_watcher(monkeypatch) -> None:
     calls: list[tuple[str, ...]] = []
 
@@ -2643,102 +2056,12 @@ def test_active_watcher_is_quiesced_before_release_surfaces_move(monkeypatch) ->
     assert result == [{"unit": unit, "state": "inactive"}]
 
 
-def test_the_deploy_holds_the_lock_for_its_whole_duration(tmp_path: Path) -> None:
-    """Not a check-then-deploy: a launch can start between the two.
-
-    That is not hypothetical. On 2026-08-13 the check passed and the parallel
-    lane acquired the lock 20 seconds later, mid-deploy.
-    """
-
-    import fcntl
-
-    lock = _lock(tmp_path)
-    observed: list[bool] = []
-
-    with deploy._holding_paid_launch_locks([str(lock)]):
-        # A launch trying to start now must be refused, which is what the
-        # adapter's own non-blocking flock does.
-        with lock.open("r", encoding="utf-8") as probe:
-            try:
-                fcntl.flock(probe.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                observed.append(True)
-                fcntl.flock(probe.fileno(), fcntl.LOCK_UN)
-            except BlockingIOError:
-                observed.append(False)
-
-    assert observed == [False], "a launch could start while the deploy held the lock"
-
-    # And released afterwards, or the next launch could never start.
-    with lock.open("r", encoding="utf-8") as probe:
-        fcntl.flock(probe.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        fcntl.flock(probe.fileno(), fcntl.LOCK_UN)
 
 
-def test_a_lock_held_by_a_launch_refuses_the_deploy_by_name(tmp_path: Path) -> None:
-    import fcntl
-
-    lock = _lock(tmp_path)
-    with lock.open("r", encoding="utf-8") as holder:
-        fcntl.flock(holder.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        with pytest.raises(deploy.ControlPlaneDeployError) as excinfo:
-            with deploy._holding_paid_launch_locks([str(lock)]):
-                pass
-        fcntl.flock(holder.fileno(), fcntl.LOCK_UN)
-
-    # Names the run, not the file.
-    assert str(excinfo.value).startswith("deploy_refused_paid_launch_in_flight:")
-    assert "vast_provider_run" in str(excinfo.value)
 
 
-def test_an_absent_lock_is_not_created_by_the_deploy(tmp_path: Path) -> None:
-    """The adapter creates it as the service account at 0600.
-
-    A deploy running as root that created it first would leave a file the
-    service can never open again, taking every paid lane down.
-    """
-
-    absent = tmp_path / "never-launched" / "vast_paid_launch.lock"
-
-    with deploy._holding_paid_launch_locks([str(absent)]):
-        pass
-
-    assert not absent.exists()
-    assert not absent.parent.exists()
 
 
-def test_the_deploy_does_not_move_a_surface_while_refusing(tmp_path: Path, monkeypatch) -> None:
-    """A launch caught taking its slot holds the gate; the deploy refuses, moving nothing."""
-    import fcntl
-
-    from blueprint_pipeline.vast_provider_adapter import vast_launch_gate_path
-
-    real_gate = deploy._holding_paid_launch_gate
-    arguments = _stub_host_deploy(monkeypatch, tmp_path, "a" * 40)
-    monkeypatch.setattr(deploy, "_holding_paid_launch_gate", real_gate)
-    moved: list[str] = []
-    monkeypatch.setattr(
-        deploy, "_move_source_checkout", lambda repo, commit: moved.append(commit)
-    )
-    live_steps = (
-        "_install_release_provenance", "_prepare_scene_retirement_runtime",
-        "_synchronize_shared_control_plane_dependencies", "_install_scene_configuration_environment",
-    )
-    for name in live_steps:
-        monkeypatch.setattr(deploy, name, lambda *_a, _name=name, **_k: moved.append(_name))
-    monkeypatch.setattr(deploy, "PAID_LAUNCH_GATE_WAIT_SECONDS", 0)
-    lock = _lock(tmp_path)
-    gate = vast_launch_gate_path(lock)
-    gate.touch()
-
-    with gate.open("r", encoding="utf-8") as holder:
-        fcntl.flock(holder.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
-        with pytest.raises(deploy.ControlPlaneDeployError, match="deploy_refused_paid_launch_gate_busy"):
-            deploy.deploy_control_plane_commit(**{**arguments, "paid_launch_locks": (str(lock),)})
-        fcntl.flock(holder.fileno(), fcntl.LOCK_UN)
-
-    # Nothing a launch reads moved: not the provenance, interpreter, runtime,
-    # environment, source or release link.
-    assert moved == []
 
 
 def test_runtime_identity_drop_in_is_atomic_and_contains_no_credentials(
@@ -2842,297 +2165,6 @@ def test_intake_version_probe_retries_while_the_restarted_server_binds(
     assert result["source_commit"] == "c" * 40
 
 
-def test_deploy_holds_paid_slot_through_restart_and_runtime_probe(
-    tmp_path: Path, monkeypatch
-) -> None:
-    """A second launch cannot enter during the newly added runtime checks."""
-
-    import fcntl
-
-    commit = "d" * 40
-    source = tmp_path / "source"
-    source.mkdir()
-    active = tmp_path / "active"
-    release = tmp_path / "release"
-    release.mkdir()
-    active.symlink_to(release, target_is_directory=True)
-    lock = _lock(tmp_path)
-    observed: list[str] = []
-
-    # The agent worker's retirement reads and changes systemd; covered by its own tests.
-    monkeypatch.setattr(deploy, "_retire_agent_execution", lambda **_kwargs: {"status": "test_host_step_stub"})
-    monkeypatch.setattr(deploy, "_move_source_checkout", lambda *args: None)
-    monkeypatch.setattr(deploy, "_check_candidate_runtime_guard", lambda **_kwargs: {"status": "ready"})
-    monkeypatch.setattr(
-        deploy,
-        "stage_task_evaluation_control_plane_release",
-        lambda **kwargs: {
-            "source_commit": commit,
-            "release_path": str(release),
-            "created_release_checkout": True,
-        },
-    )
-    monkeypatch.setattr(deploy, "_surface_commit", lambda *args, **kwargs: commit)
-    monkeypatch.setattr(
-        deploy,
-        "_install_intake_runtime_identity_drop_in",
-        lambda *args, **kwargs: {"source_commit": commit},
-    )
-    monkeypatch.setattr(
-        deploy,
-        "_install_release_systemd_units",
-        lambda **kwargs: [
-            {"unit": "blueprint-task-evaluation-launch-dispatcher.service"},
-            {"unit": "blueprint-task-evaluation-launch-dispatcher.path"},
-        ],
-    )
-    monkeypatch.setattr(
-        deploy,
-        "_install_scene_object_discovery_runtime_directories",
-        lambda: [{"path": "/runtime/scene-object-discoveries"}],
-    )
-    monkeypatch.setattr(
-        deploy,
-        "_install_episode_compilation_runtime_directories",
-        lambda: [{"path": "/runtime/episode-compilations/pending"}],
-    )
-    monkeypatch.setattr(
-        deploy,
-        "_install_configured_controls_runtime_prerequisites",
-        lambda: {"plan_root": "/etc/blueprint/configured-controls"},
-    )
-    monkeypatch.setattr(
-        deploy,
-        "validate_splat_render_prerequisites",
-        lambda **kwargs: {
-            "entrypoints": {
-                "node": "/runtime/node",
-                "browser_root": "/runtime/browser",
-                "browser": "/runtime/browser/chrome",
-                "node_modules": "/runtime/node_modules",
-            }
-        },
-    )
-    monkeypatch.setattr(
-        deploy,
-        "_provision_scene_configuration_from_release",
-        lambda **kwargs: {
-            "status": "ready",
-            "environment": {
-                "BLUEPRINT_TASK_EVALUATION_SPLAT_RENDER_RUNTIME_ROOT": "/runtime/splat",
-                "BLUEPRINT_TASK_EVALUATION_SCENE_CONFIGURATION_TOOLCHAIN_ROOT": "/runtime/toolchain",
-                "BLUEPRINT_TASK_EVALUATION_LAUNCH_ACTIVATION_RELEASE_WINDOW_PREFIX": "s3://blueprint-production-inputs/coordinator-release-windows/",
-                "BLUEPRINT_TASK_EVALUATION_LAUNCH_ACTIVATION_DESTINATION_PREFIX": "s3://blueprint-production-inputs/task-evaluation-activations",
-                "BLUEPRINT_ARTISAN_AUTHORING_MAX_COST_USD": "12",
-            },
-        },
-    )
-    monkeypatch.setattr(
-        deploy,
-        "provision_production_cad_skill_sources",
-        lambda _root: {
-            "status": "ready",
-            "sources": [
-                {"id": "text-to-cad", "path": "/runtime/text-to-cad"},
-                {"id": "multi-agent-cad", "path": "/runtime/Multi-Agent-CAD"},
-            ],
-        },
-    )
-    disk_runtime_receipt = {
-        "status": "ready",
-        "account": "blueprint",
-        "repaired_paths": [str(tmp_path / "disk-reservations/.lock")],
-    }
-
-    reserve_calls: list[dict] = []
-    observed_bytes: list[int] = []
-
-    released: list[str] = []
-
-    class Reservation:
-        def receipt(self):
-            return {"reservation_token": "deploy-test"}
-
-        def observe(self, _bytes):
-            observed_bytes.append(_bytes)
-
-        def release(self, *, outcome="completed"):
-            released.append(outcome)
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_exc):
-            return None
-
-    monkeypatch.setattr(
-        deploy,
-        "_install_disk_reservation_runtime_prerequisites",
-        lambda root: disk_runtime_receipt,
-    )
-    monkeypatch.setattr(
-        deploy,
-        "reserve_control_plane_disk",
-        lambda *args, **kwargs: reserve_calls.append(kwargs) or Reservation(),
-    )
-    storage_pins_receipt = {
-        "status": "ready",
-        "path": "/var/lib/blueprint/pipeline-control-plane/storage-pins",
-    }
-    monkeypatch.setattr(
-        deploy,
-        "_install_storage_pins_runtime_root",
-        lambda: storage_pins_receipt,
-    )
-
-    def assert_lock_held(stage: str):
-        with lock.open("r", encoding="utf-8") as probe:
-            with pytest.raises(BlockingIOError):
-                fcntl.flock(probe.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        observed.append(stage)
-
-    def assert_lock_free(stage: str):
-        with lock.open("r", encoding="utf-8") as probe:
-            fcntl.flock(probe.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            fcntl.flock(probe.fileno(), fcntl.LOCK_UN)
-        observed.append(stage)
-
-    # Intake's capture-transfer runtime is prepared with the build, before the
-    # pause: launches stay open while it runs, and nothing they read moves.
-    monkeypatch.setattr(deploy, "_prepare_capture_transfer_from_source",
-        lambda *_args: (assert_lock_free("capture_prerequisites_launches_open") or None))
-    monkeypatch.setattr(
-        deploy, "_prepare_scene_retirement_runtime",
-        lambda **_kwargs: (assert_lock_held("scene_retirement_runtime_prepare") or {
-            "status": "test_host_step_stub", "authority_issued": False, "cleanup_enabled": False,
-        }),
-    )
-    monkeypatch.setattr(deploy, "_install_scene_retirement_stores",
-        lambda: (assert_lock_held("scene_retirement_disabled_stores") or {
-            "status": "test_host_step_stub", "authority_issued": False, "cleanup_enabled": False}))
-    monkeypatch.setattr(deploy, "_synchronize_shared_control_plane_dependencies",
-        lambda **_kwargs: (assert_lock_held("shared_runtime_dependencies") or {"status": "test_host_step_stub"}))
-    monkeypatch.setattr(
-        deploy,
-        "_restart_units",
-        lambda units: (assert_lock_held("restart") or [{"unit": units[0]}]),
-    )
-    monkeypatch.setattr(
-        deploy,
-        "_verify_intake_runtime",
-        lambda *args, **kwargs: (
-            assert_lock_held("runtime_probe")
-            or {"commit_proven": True, "source_commit": commit}
-        ),
-    )
-    monkeypatch.setattr(
-        deploy,
-        "_installed_path_unit_states",
-        lambda installed: {
-            "blueprint-task-evaluation-launch-dispatcher.path": {
-                "enabled": "enabled",
-                "state": "active",
-            }
-        },
-    )
-    monkeypatch.setattr(
-        deploy,
-        "_quiesce_active_path_units",
-        lambda before: (
-            assert_lock_held("path_quiesce")
-            or [
-                {
-                    "unit": "blueprint-task-evaluation-launch-dispatcher.path",
-                    "state": "inactive",
-                }
-            ]
-        ),
-    )
-    monkeypatch.setattr(
-        deploy,
-        "_restore_installed_path_units",
-        lambda installed, **kwargs: (
-            assert_lock_held("path_activation")
-            or [
-                {
-                    "unit": entry["unit"],
-                    "before": {"enabled": "enabled", "state": "active"},
-                    "requested_intent": "preserve",
-                    "after": {"enabled": "enabled", "state": "active"},
-                    "operator_freeze_preserved": False,
-                }
-                for entry in installed
-                if str(entry["unit"]).endswith(".path")
-            ]
-        ),
-    )
-
-    receipt = deploy.deploy_control_plane_commit(
-        source_repo=source,
-        source_commit=commit,
-        release_root=tmp_path / "releases",
-        state_root=tmp_path / "state",
-        active_link=active,
-        release_provenance=_provenance(tmp_path, commit),
-        paid_launch_locks=(str(lock),),
-        intake_runtime_drop_in=tmp_path / "drop-in",
-        scene_configuration_environment_file=tmp_path / "scene-runtime.env",
-        scene_configuration_runtime_root=tmp_path / "system-runtimes",
-        scene_preparation_bootstrap_file=tmp_path / "absent-bootstrap.json",
-        controls_autoprovision_bootstrap_file=tmp_path / "absent-controls-bootstrap.json",
-        disk_reservation_root=tmp_path / "disk-reservations",
-    )
-
-    assert observed == [
-        "capture_prerequisites_launches_open",
-        "path_quiesce",
-        "scene_retirement_runtime_prepare",
-        "shared_runtime_dependencies",
-        "scene_retirement_disabled_stores",
-        "restart",
-        "runtime_probe",
-        "path_activation",
-    ]
-    assert receipt["intake_runtime"]["source_commit"] == commit
-    assert receipt["disk_reservation_runtime"] == disk_runtime_receipt
-    assert receipt["disk_reservation"] == {"reservation_token": "deploy-test"}
-    # The source is not a git checkout here, so the estimate falls back to the
-    # role's footprint; the staged release checkout is what the deploy observed.
-    assert receipt["disk_reservation_estimate"]["basis"] == "declared_default"
-    assert reserve_calls[0]["expected_bytes"] == receipt["disk_reservation_estimate"]["bytes"]
-    assert reserve_calls[0]["workload"] == "control_plane_release"
-    # No toolchain is published for this commit, so its rebuild under the
-    # temporary directory is admitted too, and freed once provisioning ends.
-    staging = receipt["disk_reservation_estimate"]["scene_configuration_staging"]
-    assert staging["basis"] == "declared_default"
-    assert reserve_calls[1]["workload"] == "scene_configuration_staging"
-    assert reserve_calls[1]["expected_bytes"] == deploy.SCENE_CONFIGURATION_STAGING_DECLARED_BYTES
-    assert released == ["completed"]
-    assert len(observed_bytes) == 1 and observed_bytes[0] > 0
-    assert receipt["storage_pins_runtime"] == storage_pins_receipt
-    assert receipt["restarted_units"][0]["unit"] == deploy.DEFAULT_RESTART_UNITS[0]
-    assert receipt["installed_systemd_units"][0]["unit"] == (
-        "blueprint-task-evaluation-launch-dispatcher.service"
-    )
-    assert receipt["episode_compilation_runtime_directories"] == [
-        {"path": "/runtime/episode-compilations/pending"}
-    ]
-    assert receipt["configured_controls_runtime"] == {
-        "plan_root": "/etc/blueprint/configured-controls"
-    }
-    assert "configured_controls_autostart_registry" not in receipt
-    assert receipt["activated_path_units"] == [
-        {
-            "unit": "blueprint-task-evaluation-launch-dispatcher.path",
-            "enabled": "enabled",
-            "state": "active",
-        }
-    ]
-    assert receipt["release_provenance"]["git_sha"] == commit
-    assert Path(receipt["release_provenance"]["path"]).stat().st_mode & 0o777 == 0o440
-    assert receipt["release_retirement"]["status"] == "not_requested"
-    assert receipt["release_retirement"]["retired_bytes"] == 0
-    assert not (tmp_path / "state/release-retention/latest-deploy-retirement.json").exists()
 
 
 def test_disk_reservation_runtime_repairs_root_owned_ledger_and_reports_receipt(
@@ -3301,51 +2333,8 @@ def test_disk_ledger_refusals_name_the_item_never_its_host_path(
     )
 
 
-def test_a_redeploy_that_creates_nothing_records_no_release_footprint(tmp_path: Path) -> None:
-    commit = "a" * 40
-    runtime_root = tmp_path / "system-runtimes"
-    (runtime_root / "splat-render" / commit).mkdir(parents=True)  # an earlier deploy's tree
-    release = tmp_path / "release"
-    release.mkdir()
-    (release / "module.py").write_bytes(b"m" * 4096)
-    before = deploy._release_runtime_trees(runtime_root, commit)
-
-    def created(checkout: bool):
-        return deploy._created_release_usage(
-            created_release_checkout=checkout, release_path=release, runtime_root=runtime_root,
-            commit=commit, runtime_trees_before=before)
-
-    # Nothing new on disk: no sample, rather than a zero that drags the p95 down.
-    assert created(False) is None
-    tree = runtime_root / "scene-configuration" / commit
-    tree.mkdir(parents=True)
-    (tree / "toolchain.bin").write_bytes(b"t" * 4096)
-    assert created(False).allocated_bytes >= 4096
-    assert created(True).allocated_bytes >= created(False).allocated_bytes + 4096
 
 
-def test_unreadable_created_release_is_an_incomplete_measurement(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from blueprint_pipeline.control_plane_disk_usage import TreeUsage
-
-    release = tmp_path / "release"
-    release.mkdir()
-    monkeypatch.setattr(
-        deploy, "tree_usage",
-        lambda _path: TreeUsage(allocated_bytes=4096, unreadable=1),
-    )
-    usage = deploy._created_release_usage(
-        created_release_checkout=True, release_path=release,
-        runtime_root=tmp_path / "runtime", commit="a" * 40,
-        runtime_trees_before=set(),
-    )
-    assert usage is not None and usage.unreadable == 1
-    observed = []
-    reservation = SimpleNamespace(observe=observed.append, measurement_incomplete=False)
-    deploy._observe_created_release_usage(reservation, usage)
-    assert observed == [4096]
-    assert reservation.measurement_incomplete is True
 
 
 def _git_repo_with_commit(tmp_path: Path) -> Path:
@@ -3400,260 +2389,20 @@ def _published_toolchain(runtimes: Path, commit: str, sizes: list[int], *, mtime
     os.utime(manifest, (mtime, mtime))
 
 
-def test_staging_estimate_is_the_newest_published_toolchain(tmp_path: Path) -> None:
-    import math
-    import tempfile
-
-    runtimes = tmp_path / "system-runtimes"
-    _published_toolchain(runtimes, "a" * 40, [1, 2], mtime=1_000)
-    _published_toolchain(runtimes, "b" * 40, [6_000, 4_000], mtime=2_000)
-    estimate = deploy._scene_configuration_staging_estimate(runtimes, "c" * 40)
-    assert estimate == {
-        "bytes": math.ceil(10_000 * deploy.SCENE_CONFIGURATION_STAGING_HEADROOM) + 2 * 4096,
-        "basis": "published_toolchain:" + "b" * 40,
-        "file_count": 2,
-        "target_root": tempfile.gettempdir(),
-    }
-    # A published commit's toolchain is reused, so nothing is staged for it.
-    assert deploy._scene_configuration_staging_estimate(runtimes, "b" * 40) is None
 
 
-def test_staging_estimate_declares_a_full_build_without_a_toolchain(tmp_path: Path) -> None:
-    estimate = deploy._scene_configuration_staging_estimate(tmp_path / "absent", "c" * 40)
-    assert estimate["basis"] == "declared_default"
-    assert estimate["bytes"] == deploy.SCENE_CONFIGURATION_STAGING_DECLARED_BYTES
 
 
-def test_deploy_refuses_before_staging_a_toolchain_the_disk_cannot_hold(tmp_path, monkeypatch) -> None:
-    """2026-10-23: a 10.4 GB provision copy started with 11.7 GB free on root."""
-
-    commit = "d" * 40
-    arguments = _stub_host_deploy(monkeypatch, tmp_path, commit)
-    arguments["disk_reservation_root"] = tmp_path / "disk-reservations"
-    _published_toolchain(arguments["scene_configuration_runtime_root"], "a" * 40, [10_000], mtime=1_000)
-    monkeypatch.setattr(deploy, "_install_disk_reservation_runtime_prerequisites", lambda _root: {})
-    monkeypatch.setattr(deploy, "_release_footprint_estimate", lambda *_args, **_kwargs: {
-        "bytes": 4096, "basis": "test_estimate",
-    })
-    monkeypatch.setattr(deploy, "_provision_scene_configuration_from_release",
-                        lambda **_kwargs: pytest.fail("staged without admission"))
-    calls: list[tuple[str, int]] = []
-    released: list[tuple[str, str]] = []
-
-    class Reservation:
-        def __init__(self, workload: str) -> None:
-            self.workload = workload
-
-        def release(self, *, outcome="completed"):
-            released.append((self.workload, outcome))
-
-    def reserve(role, **kwargs):
-        assert role == "control_plane_deploy"
-        calls.append((kwargs["workload"], kwargs["expected_bytes"]))
-        if kwargs["workload"] == "scene_configuration_staging":
-            raise deploy.ControlPlaneDiskBudgetError("insufficient_headroom")
-        return Reservation(kwargs["workload"])
-
-    monkeypatch.setattr(deploy, "reserve_control_plane_disk", reserve)
-    # A stopped deploy's scratch from hours ago is reclaimed before admission.
-    old = time.time() - 7 * 3600
-    dead = [Path(tempfile.gettempdir()) / "scene-configuration-components-dead",
-            arguments["scene_configuration_runtime_root"] / "scene-configuration" / f".{'e' * 40}.8ouxnrg0"]
-    for path in dead:
-        path.mkdir(parents=True)
-        os.utime(path, (old, old))
-    with pytest.raises(deploy.ControlPlaneDeployError,
-                       match="deploy_disk_budget_exceeded:insufficient_headroom"):
-        deploy.deploy_control_plane_commit(**arguments)
-    assert not any(path.exists() for path in dead)
-    staged = deploy._scene_configuration_staging_estimate(arguments["scene_configuration_runtime_root"], commit)
-    assert calls == [("control_plane_release", 4096), ("scene_configuration_staging", staged["bytes"])]
-    # The release's own reservation does not outlive the refusal.
-    assert released == [("control_plane_release", "blocked")]
 
 
-def test_storage_pins_runtime_repairs_root_owned_directory_and_reports_receipt(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = tmp_path / "storage-pins"
-    root.mkdir(mode=0o700)
-    blueprint_uid = 3101
-    blueprint_gid = 3102
-    ownership = {str(root): (0, 0)}
-    chowns: list[tuple[str, int, int]] = []
-
-    def chown(path: Path, uid: int, gid: int) -> None:
-        chowns.append((str(path), uid, gid))
-        ownership[str(path)] = (uid, gid)
-
-    def stat_reader(path: Path) -> SimpleNamespace:
-        metadata = path.stat()
-        uid, gid = ownership[str(path)]
-        return SimpleNamespace(st_uid=uid, st_gid=gid, st_mode=metadata.st_mode)
-
-    monkeypatch.setattr(
-        deploy,
-        "_service_account_ids",
-        lambda account: (
-            (blueprint_uid, blueprint_gid) if account == "blueprint" else None
-        ),
-    )
-
-    receipt = deploy._install_storage_pins_runtime_root(
-        pins_root=root,
-        chown=chown,
-        stat_reader=stat_reader,
-    )
-
-    assert chowns == [(str(root), blueprint_uid, blueprint_gid)]
-    assert root.stat().st_mode & 0o777 == 0o750
-    assert receipt == {
-        "status": "ready",
-        "path": str(root),
-        "account": "blueprint",
-        "owner_uid": blueprint_uid,
-        "owner_gid": blueprint_gid,
-        "mode": "0750",
-        "repaired": True,
-    }
-
-    repeated = deploy._install_storage_pins_runtime_root(
-        pins_root=root,
-        chown=chown,
-        stat_reader=stat_reader,
-    )
-    assert repeated["repaired"] is False
-    assert len(chowns) == 1
 
 
-def test_episode_compilation_directory_retry_skips_correct_privileged_mutations(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = tmp_path / "episode-compilations"
-    directories = (root, *(root / state for state in ("pending", "processing", "completed", "blocked")))
-    for path in directories:
-        path.mkdir(parents=True, exist_ok=True)
-        path.chmod(0o750)
-    monkeypatch.setattr(
-        deploy, "_service_account_ids", lambda _account: (os.getuid(), os.getgid())
-    )
-
-    def unexpected_mutation(*_args, **_kwargs):
-        raise AssertionError("already-correct directory must not be mutated")
-
-    monkeypatch.setattr(deploy.os, "chown", unexpected_mutation)
-    monkeypatch.setattr(Path, "chmod", unexpected_mutation)
-
-    receipts = deploy._install_episode_compilation_runtime_directories(
-        directories=tuple(str(path) for path in directories), account="test-service"
-    )
-
-    assert [row["path"] for row in receipts] == [str(path) for path in directories]
-    assert all(row["mode"] == "0750" for row in receipts)
 
 
-def test_deploy_restores_dispatcher_access_to_old_gc_stranded_queue(tmp_path, monkeypatch):
-    queue = "/var/lib/blueprint/pipeline-control-plane/task-evaluation-policy-canary-dispatches"
-    expected = {queue, *(f"{queue}/{state}" for state in
-        ("pending", "processing", "completed", "blocked", "stranded"))}
-    assert expected <= set(deploy.DEFAULT_EPISODE_COMPILATION_RUNTIME_DIRECTORIES)
-    stranded = tmp_path / "stranded"
-    stranded.mkdir(mode=0o700)
-    envelope = stranded / "retained.json"
-    envelope.write_bytes(b"immutable queue envelope")
-    envelope.chmod(0o440)
-    monkeypatch.setattr(deploy, "_service_account_ids", lambda _: (os.getuid(), os.getgid()))
-    deploy._install_episode_compilation_runtime_directories(directories=(str(stranded),))
-    assert stranded.stat().st_mode & 0o777 == 0o750
-    assert envelope.read_bytes() == b"immutable queue envelope"
-    assert envelope.stat().st_mode & 0o777 == 0o440
 
 
-def test_configured_controls_prerequisites_skip_correct_cross_owner_state(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = tmp_path / "plans"
-    root.mkdir()
-    secret = tmp_path / "submit-secret"
-    secret.write_bytes(b"not-read-by-installer")
-    service_uid = 1234
-    service_gid = 2345
-    root_uid = 0
-    monkeypatch.setattr(
-        deploy, "_service_account_ids", lambda _account: (service_uid, service_gid)
-    )
-
-    class Metadata:
-        def __init__(self, uid: int, gid: int, mode: int) -> None:
-            self.st_uid = uid
-            self.st_gid = gid
-            self.st_mode = mode
-
-    def metadata(path: Path) -> Metadata:
-        return (
-            Metadata(service_uid, service_gid, 0o40750)
-            if path == root
-            else Metadata(root_uid, service_gid, 0o100440)
-        )
-
-    def unexpected(*_args: object) -> None:
-        raise AssertionError("already-correct cross-owner state must not mutate")
-
-    receipt = deploy._install_configured_controls_runtime_prerequisites(
-        plan_root=str(root),
-        webapp_secret=str(secret),
-        account="blueprint",
-        root_uid=root_uid,
-        chown=unexpected,
-        stat_reader=metadata,
-    )
-    assert receipt["secret_bytes_read"] is False
 
 
-def test_configured_controls_prerequisites_repair_wrong_state(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = tmp_path / "plans"
-    root.mkdir()
-    secret = tmp_path / "submit-secret"
-    secret.write_bytes(b"not-read-by-installer")
-    service_uid, service_gid, root_uid = 1234, 2345, 0
-    monkeypatch.setattr(
-        deploy, "_service_account_ids", lambda _account: (service_uid, service_gid)
-    )
-    calls: list[tuple[str, int, int]] = []
-    reads = {root: 0, secret: 0}
-
-    class Metadata:
-        def __init__(self, uid: int, gid: int, mode: int) -> None:
-            self.st_uid = uid
-            self.st_gid = gid
-            self.st_mode = mode
-
-    def metadata(path: Path) -> Metadata:
-        reads[path] += 1
-        if reads[path] == 1:
-            return Metadata(999, 999, 0o40777 if path == root else 0o100400)
-        return (
-            Metadata(service_uid, service_gid, 0o40750)
-            if path == root
-            else Metadata(root_uid, service_gid, 0o100440)
-        )
-
-    monkeypatch.setattr(Path, "chmod", lambda path, mode: calls.append((str(path), mode, -1)))
-    receipt = deploy._install_configured_controls_runtime_prerequisites(
-        plan_root=str(root),
-        webapp_secret=str(secret),
-        account="blueprint",
-        root_uid=root_uid,
-        chown=lambda path, uid, gid: calls.append((str(path), uid, gid)),
-        stat_reader=metadata,
-    )
-    assert (str(root), service_uid, service_gid) in calls
-    assert (str(secret), root_uid, service_gid) in calls
-    assert (str(root), 0o750, -1) in calls
-    assert (str(secret), 0o440, -1) in calls
-    assert receipt["secret_bytes_read"] is False
 
 
 def test_deploy_refuses_mismatched_promotion_before_moving_source(
@@ -3676,140 +2425,13 @@ def test_deploy_refuses_mismatched_promotion_before_moving_source(
             state_root=tmp_path / "state",
             active_link=tmp_path / "active",
             release_provenance=_provenance(tmp_path, "b" * 40),
-            paid_launch_locks=(),
         )
 
     assert moved == []
 
 
-def test_scene_runtime_failure_blocks_before_source_or_active_release_moves(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    commit = "d" * 40
-    source = tmp_path / "source"
-    source.mkdir()
-    original = tmp_path / "original-release"
-    original.mkdir()
-    active = tmp_path / "active"
-    active.symlink_to(original)
-    staged = tmp_path / "staged-release"
-    staged.mkdir()
-    moved: list[str] = []
-    monkeypatch.setattr(deploy, "_prepare_capture_transfer_from_source", lambda *_args: None)
-    # Isolate the preceding host step so this test reaches its intended splat
-    # prerequisite refusal. This is not proof of an installed or enabled SDK.
-    monkeypatch.setattr(deploy, "_prepare_scene_retirement_runtime", lambda **_kwargs: {
-        "status": "test_host_step_stub", "authority_issued": False, "cleanup_enabled": False,
-    })
-    monkeypatch.setattr(deploy, "_install_scene_retirement_stores", lambda: {
-        "status": "test_host_step_stub", "authority_issued": False, "cleanup_enabled": False})
-    monkeypatch.setattr(deploy, "_synchronize_shared_control_plane_dependencies",
-        lambda **_kwargs: {"status": "test_host_step_stub"})
-    watcher = "blueprint-scene-object-discovery.path"
-    restored: list[dict[str, object]] = []
-    monkeypatch.setattr(
-        deploy,
-        "_install_release_provenance",
-        lambda **kwargs: {"git_sha": commit},
-    )
-    monkeypatch.setattr(
-        deploy,
-        "provision_production_cad_skill_sources",
-        lambda *_args, **_kwargs: {
-            "sources": [
-                {"id": "text-to-cad", "path": str(tmp_path / "text-to-cad")},
-                {
-                    "id": "multi-agent-cad",
-                    "path": str(tmp_path / "Multi-Agent-CAD"),
-                },
-            ]
-        },
-    )
-    monkeypatch.setattr(
-        deploy,
-        "_installed_path_unit_states",
-        lambda _units: {watcher: {"enabled": "enabled", "state": "active"}},
-    )
-    quiesced: list[object] = []
-    monkeypatch.setattr(
-        deploy,
-        "_quiesce_active_path_units",
-        lambda before: quiesced.append(dict(before)) or [{"unit": watcher, "state": "inactive"}],
-    )
-    monkeypatch.setattr(
-        deploy,
-        "_restore_installed_path_units",
-        lambda installed, **kwargs: restored.append(
-            {"installed": installed, **kwargs}
-        ) or [],
-    )
-    monkeypatch.setattr(
-        deploy,
-        "stage_task_evaluation_control_plane_release",
-        lambda **kwargs: {
-            "source_commit": commit,
-            "release_path": str(staged),
-            "created_release_checkout": True,
-        },
-    )
-    monkeypatch.setattr(
-        deploy,
-        "validate_splat_render_prerequisites",
-        lambda **kwargs: (_ for _ in ()).throw(
-            ValueError("splat_render_prerequisite_manifest_invalid")
-        ),
-    )
-    paused: list[str] = []
-    monkeypatch.setattr(
-        deploy, "_holding_paid_launch_gate",
-        lambda _locks: paused.append("gate") or contextlib.nullcontext([]),
-    )
-    monkeypatch.setattr(
-        deploy,
-        "_move_source_checkout",
-        lambda *_args, **_kwargs: moved.append("source"),
-    )
-
-    with pytest.raises(
-        deploy.ControlPlaneDeployError,
-        match=(
-            "deploy_scene_configuration_runtime_invalid:"
-            "splat_render_prerequisite_manifest_invalid"
-        ),
-    ):
-        deploy.deploy_control_plane_commit(
-            source_repo=source,
-            source_commit=commit,
-            release_root=tmp_path / "releases",
-            state_root=tmp_path / "state",
-            active_link=active,
-            release_provenance=_provenance(tmp_path, commit),
-            paid_launch_locks=(),
-        )
-
-    assert moved == []
-    assert active.resolve() == original
-    # The runtime trees are built before anything pauses, so this refusal left
-    # every watcher and the paid-launch gate exactly as they were: nothing was
-    # stopped and nothing needs restoring.
-    assert quiesced == [] and paused == [] and restored == []
 
 
-def test_the_receipt_records_every_slot_it_was_exclusive_with(tmp_path: Path) -> None:
-    """A receipt that under-reports its own guarantee misleads its reader.
-
-    The lock is an N-slot semaphore; recording the single base path the caller
-    named would say "1 lock checked" for a deploy that actually held three.
-    """
-
-    from blueprint_pipeline.vast_provider_adapter import vast_launch_lock_paths
-
-    base = tmp_path / "locks" / "vast_paid_launch.lock"
-    held = deploy._expanded_slots([str(base)])
-
-    assert held == vast_launch_lock_paths(base)
-    assert len(held) > 1, "the semaphore should expand to more than the base path"
-    assert held[0] == base
 
 
 def test_a_deploy_receipt_never_claims_a_lane_that_did_not_run(tmp_path) -> None:
@@ -4054,434 +2676,22 @@ def _release_trees(releases: Path, ages: dict[str, float], *, now: float) -> Non
         os.utime(directory, (stamp, stamp))
 
 
-def test_release_retirement_is_skipped_without_protection_sources_and_applied_with_them(
-    tmp_path: Path,
-) -> None:
-    """The explicit compatibility helper retires only provably unused trees."""
-
-    import time as _time
-
-    releases = tmp_path / "releases"
-    runtimes = tmp_path / "runtimes"
-    no_processes = tmp_path / "proc"
-    no_processes.mkdir()
-    current, superseded = "a" * 40, "b" * 40
-    _release_trees(releases, {current: 3_600, superseded: 10 * 86_400}, now=_time.time())
-    active = tmp_path / "active"
-    active.symlink_to(releases / current, target_is_directory=True)
-
-    def retire(sources):
-        return deploy._retire_superseded_release_trees(
-            release_root=releases,
-            runtime_root=runtimes,
-            active_link=active,
-            current_commit=current,
-            protection_sources=sources,
-            keep_last=1,
-            proc_root=no_processes,
-        )
-
-    # A live launch names a profile this host cannot read: nothing is provable.
-    unreadable = _protection_sources(tmp_path / "unreadable")
-    (unreadable.control_plane_root / "task-evaluation-launches/pending/launch.json").write_text(
-        json.dumps({"launch_profile_id": "never-published"}), encoding="utf-8"
-    )
-    skipped = retire(unreadable)
-    assert skipped["status"] == "skipped"
-    assert skipped["blockers"] == ["release_protection_profile_missing:never-published"]
-    assert skipped["alerts"] == [
-        "release_retirement_blocked:release_protection_profile_missing:never-published"
-    ]
-    assert (releases / superseded).is_dir()
-
-    # Without the publishers' lock root the deploy cannot exclude a publisher.
-    unlocked = retire(
-        _protection_sources(tmp_path / "unlocked", control_plane_root=tmp_path / "absent")
-    )
-    assert unlocked["status"] == "blocked"
-    assert unlocked["blockers"] == ["release_reference_lock_root_unavailable"]
-    assert (releases / superseded).is_dir()
-
-    applied = retire(_protection_sources(tmp_path / "readable"))
-    assert applied["status"] == "applied"
-    assert applied["retired_commits"] == [superseded]
-    assert applied["skipped"] == []
-    assert applied["alerts"] == []
-    assert not (releases / superseded).exists()
-    assert (releases / current).is_dir()
 
 
-def test_deploy_retirement_honors_required_historical_evidence_binding(tmp_path: Path) -> None:
-    """A legacy binding gets a lease on the first deploy and protects until it lapses."""
-    import time
-
-    releases, runtimes = tmp_path / "releases", tmp_path / "runtimes"
-    no_processes = tmp_path / "proc"
-    no_processes.mkdir()
-    now = time.time()
-    current, retained = "a" * 40, "b" * 40
-    _release_trees(releases, {current: 3_600, retained: 10 * 86_400}, now=now)
-    active = tmp_path / "active"
-    active.symlink_to(releases / current, target_is_directory=True)
-    sources = _protection_sources(tmp_path)
-    binding = sources.binding_root / "sam-prefix.json"
-    binding.write_text(json.dumps({
-        "schema_version": "task_evaluation_release_retention_binding.v1",
-        "status": "required", "source_commit": retained,
-        "reason": "Completed prefix replay reopens the original renderer release.",
-    }))
-    before = binding.read_bytes()
-
-    def deploy_at(moment: float) -> dict:
-        return deploy._retire_superseded_release_trees(
-            release_root=releases, runtime_root=runtimes, active_link=active,
-            current_commit=current, protection_sources=sources, keep_last=1,
-            now=lambda: moment, proc_root=no_processes,
-        )
-
-    first = deploy_at(now)
-    assert first["status"] == "applied"
-    assert first["retired_commits"] == []
-    assert first["migrated_binding_count"] == 1
-    assert first["protected_by_kind"] == {
-        "active_release": 1, "current_deploy": 1, "keep_last": 1, "retention_binding": 1,
-    }
-    assert first["lease_protected_tree_count"] == 1
-    assert (releases / retained / "renderer").read_bytes() == b"retained renderer"
-    lease_root = sources.lease_root / "bindings"
-    assert (lease_root / "sam-prefix.json.lease.v1.json").is_file()
-    assert stat.S_IMODE(lease_root.stat().st_mode) == 0o750
-
-    later = deploy_at(now + 15 * 86_400)
-    assert later["status"] == "applied"
-    assert later["retired_commits"] == [retained]
-    assert later["lapsed_count"] == 1 and later["migrated_binding_count"] == 0
-    assert not (releases / retained).exists()
-    assert binding.read_bytes() == before
 
 
-def test_deploy_retirement_creates_missing_protection_roots_on_a_fresh_host(tmp_path: Path) -> None:
-    """A fresh host has no authorizations or bindings yet; that must not read as unreadable."""
-    import time
-
-    releases, runtimes = tmp_path / "releases", tmp_path / "runtimes"
-    no_processes = tmp_path / "proc"
-    no_processes.mkdir()
-    current, superseded = "a" * 40, "b" * 40
-    _release_trees(releases, {current: 3_600, superseded: 10 * 86_400}, now=time.time())
-    active = tmp_path / "active"
-    active.symlink_to(releases / current, target_is_directory=True)
-    sources = _protection_sources(tmp_path)
-    sources.standing_authorization_dir.rmdir()
-    sources.binding_root.rmdir()
-
-    def retire() -> dict:
-        return deploy._retire_superseded_release_trees(
-            release_root=releases, runtime_root=runtimes, active_link=active,
-            current_commit=current, protection_sources=sources, keep_last=1,
-            proc_root=no_processes,
-        )
-
-    # A root that had to be created proves nothing about what used to be in
-    # it, so the deploy that creates one retires nothing and says so.
-    created = retire()
-    assert created["status"] == "skipped" and created["reason"] == "protection_root_created"
-    assert created["alerts"] == [
-        "release_protection_root_created:standing-authorizations",
-        "release_protection_root_created:task-evaluation-release-retention-bindings",
-    ]
-    assert created["created_protection_roots"] == [
-        str(sources.standing_authorization_dir), str(sources.binding_root),
-    ]
-    assert (releases / superseded).is_dir()
-    for root in (sources.standing_authorization_dir, sources.binding_root):
-        assert root.is_dir() and list(root.iterdir()) == []
-        assert stat.S_IMODE(root.stat().st_mode) == 0o750
-
-    # The next deploy finds them present (and empty) and retires normally.
-    applied = retire()
-    assert applied["status"] == "applied" and applied["retired_commits"] == [superseded]
-    assert applied["created_protection_roots"] == []
 
 
-def test_deploy_retirement_holds_publisher_locks_and_writes_its_summary(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Publishers take the reference lock shared; retirement takes every root exclusively."""
-    import contextlib
-    import time
-
-    releases, runtimes = tmp_path / "releases", tmp_path / "runtimes"
-    no_processes = tmp_path / "proc"
-    no_processes.mkdir()
-    now = time.time()
-    current, superseded = "a" * 40, "b" * 40
-    _release_trees(releases, {current: 3_600, superseded: 10 * 86_400}, now=now)
-    active = tmp_path / "active"
-    active.symlink_to(releases / current, target_is_directory=True)
-    sources = _protection_sources(tmp_path)
-    state = tmp_path / "deploy-state"
-    state.mkdir()
-    events: list[tuple] = []
-
-    @contextlib.contextmanager
-    def recorder(root, *, exclusive, **bounded):
-        assert bounded["timeout_seconds"] == deploy.DEFAULT_RELEASE_LOCK_TIMEOUT_SECONDS
-        events.append(("lock", Path(root), exclusive))
-        try:
-            yield
-        finally:
-            events.append(("unlock", Path(root)))
-
-    collect, apply = deploy.collect_release_protections, deploy.apply_release_retirement_plan
-    delete = deploy.delete_retiring_trees
-    monkeypatch.setattr(deploy, "release_reference_lock", recorder)
-    monkeypatch.setattr(
-        deploy, "delete_retiring_trees",
-        lambda roots: events.append(("delete",)) or delete(roots),
-    )
-    monkeypatch.setattr(
-        deploy, "collect_release_protections",
-        lambda *args, **kwargs: events.append(("collect", kwargs["migrate"])) or collect(*args, **kwargs),
-    )
-    monkeypatch.setattr(
-        deploy, "apply_release_retirement_plan",
-        lambda plan, **kwargs: events.append(("apply",)) or apply(plan, **kwargs),
-    )
-    summary_path = state / "release-retention" / "latest-deploy-retirement.json"
-
-    result = deploy._retire_superseded_release_trees(
-        release_root=releases, runtime_root=runtimes, active_link=active,
-        current_commit=current, protection_sources=sources, keep_last=1, state_root=state,
-        now=lambda: now, proc_root=no_processes, summary_path=summary_path,
-    )
-
-    roots = sorted([state.resolve(), sources.control_plane_root.resolve()])
-    # Leftovers are swept and this run's trees deleted only while no lock is held;
-    # under the lock the deploy only collects, plans and renames.
-    assert events == [
-        ("delete",),
-        ("lock", roots[0], True),
-        ("lock", roots[1], True),
-        ("collect", True),
-        ("apply",),
-        ("unlock", roots[1]),
-        ("unlock", roots[0]),
-        ("delete",),
-    ]
-    assert result["status"] == "applied" and result["retired_commits"] == [superseded]
-    assert result["lock_roots"] == [str(root) for root in roots]
-    assert result["summary"] == {"status": "written", "path": str(summary_path), "mode": "0644"}
-    assert stat.S_IMODE(summary_path.stat().st_mode) == 0o644
-    summary = json.loads(summary_path.read_text(encoding="utf-8"))
-    assert summary["schema_version"] == "control_plane_release_retirement_summary.v1"
-    assert summary["generated_at_epoch"] == now
-    assert summary["source_commit"] == current
-    assert summary["retired_commits"] == [superseded]
-    assert summary["alerts"] == [] and summary["lease_protected_tree_count"] == 0
 
 
-def test_deploy_retirement_reports_what_it_moved_deleted_and_swept(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Receipts list every rename and deletion, even when apply stops halfway."""
-    import time
-
-    releases, runtimes = tmp_path / "releases", tmp_path / "runtimes"
-    no_processes = tmp_path / "proc"
-    no_processes.mkdir()
-    now = time.time()
-    current, superseded, older = "a" * 40, "b" * 40, "c" * 40
-    _release_trees(releases, {current: 3_600, superseded: 10 * 86_400, older: 11 * 86_400}, now=now)
-    for component in ("splat-render", "scene-configuration"):
-        _release_trees(runtimes / component, {superseded: 10 * 86_400}, now=now)
-    active = tmp_path / "active"
-    active.symlink_to(releases / current, target_is_directory=True)
-    # A previous deploy stopped after moving a tree aside and before deleting it.
-    leftover = releases / ".retiring" / f"{'d' * 40}-0123456789ab"
-    leftover.mkdir(parents=True)
-    (leftover / "payload").write_bytes(b"x" * 64)
-    sources = _protection_sources(tmp_path)
-
-    import blueprint_pipeline.control_plane_release_retirement as retirement
-
-    stage = retirement._stage_aside
-    moved: list[Path] = []
-
-    def stop_after_two(path: Path, token: str) -> Path:
-        if len(moved) == 2:
-            raise RuntimeError("interrupted")
-        moved.append(stage(path, token))
-        return moved[-1]
-
-    monkeypatch.setattr(retirement, "_stage_aside", stop_after_two)
-    result = deploy._retire_superseded_release_trees(
-        release_root=releases, runtime_root=runtimes, active_link=active,
-        current_commit=current, protection_sources=sources, keep_last=1, proc_root=no_processes,
-    )
-
-    assert result["status"] == "blocked"
-    assert result["blockers"] == ["deploy_release_retirement_failed:RuntimeError"]
-    assert result["swept"] == [{"path": str(leftover), "bytes": 64, "shared_bytes": 0}]
-    assert [row["staged_path"] for row in result["renamed"]] == [str(path) for path in moved]
-    assert sorted(row["path"] for row in result["deleted"]) == sorted(str(path) for path in moved)
-    assert result["retired_bytes"] == sum(row["bytes"] for row in result["deleted"]) > 0
-    for root in (releases, runtimes / "splat-render", runtimes / "scene-configuration"):
-        assert not (root / ".retiring").exists()
-    # What was not moved stays; the next deploy retires it normally.
-    monkeypatch.setattr(retirement, "_stage_aside", stage)
-    again = deploy._retire_superseded_release_trees(
-        release_root=releases, runtime_root=runtimes, active_link=active,
-        current_commit=current, protection_sources=sources, keep_last=1, proc_root=no_processes,
-    )
-    assert again["status"] == "applied" and again["swept"] == [] and again["deletion_failures"] == []
-    assert sorted(path.name for path in releases.iterdir()) == [current]
 
 
-def test_deploy_retirement_locks_the_control_plane_root_once_when_it_is_the_state_root(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """On the host the deploy state root is the control-plane root; one descriptor only."""
-    import contextlib
-    import time
-
-    releases = tmp_path / "releases"
-    no_processes = tmp_path / "proc"
-    no_processes.mkdir()
-    current, superseded = "a" * 40, "b" * 40
-    _release_trees(releases, {current: 3_600, superseded: 10 * 86_400}, now=time.time())
-    active = tmp_path / "active"
-    active.symlink_to(releases / current, target_is_directory=True)
-    sources = _protection_sources(tmp_path)
-    locked: list[Path] = []
-
-    @contextlib.contextmanager
-    def recorder(root, *, exclusive, **_bounded):
-        locked.append(Path(root))
-        yield
-
-    monkeypatch.setattr(deploy, "release_reference_lock", recorder)
-    result = deploy._retire_superseded_release_trees(
-        release_root=releases, runtime_root=tmp_path / "runtimes", active_link=active,
-        current_commit=current, protection_sources=sources, keep_last=1,
-        state_root=sources.control_plane_root, proc_root=no_processes,
-    )
-
-    assert result["status"] == "applied" and result["retired_commits"] == [superseded]
-    assert locked == [sources.control_plane_root.resolve()]
-    assert result["lock_roots"] == [str(sources.control_plane_root.resolve())]
 
 
-def test_deploy_retirement_alerts_when_a_rename_or_a_deletion_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import errno
-    import time
-
-    import blueprint_pipeline.control_plane_release_retirement as retirement
-
-    releases, runtimes = tmp_path / "releases", tmp_path / "runtimes"
-    no_processes = tmp_path / "proc"
-    no_processes.mkdir()
-    now = time.time()
-    current, superseded = "a" * 40, "b" * 40
-    _release_trees(releases, {current: 3_600, superseded: 10 * 86_400}, now=now)
-    for component in ("splat-render", "scene-configuration"):
-        _release_trees(runtimes / component, {superseded: 10 * 86_400}, now=now)
-    active = tmp_path / "active"
-    active.symlink_to(releases / current, target_is_directory=True)
-    stage, remove_tree = retirement._stage_aside, retirement._remove_tree
-
-    def refuse_first_rename(path: Path, token: str) -> Path:
-        if path == releases / superseded:
-            raise OSError(errno.EACCES, "Permission denied")
-        return stage(path, token)
-
-    def refuse_splat_render_removal(path: Path) -> None:
-        if path.parent.parent.name == "splat-render":
-            raise OSError(errno.EBUSY, "Device or resource busy")
-        remove_tree(path)
-
-    monkeypatch.setattr(retirement, "_stage_aside", refuse_first_rename)
-    monkeypatch.setattr(retirement, "_remove_tree", refuse_splat_render_removal)
-    result = deploy._retire_superseded_release_trees(
-        release_root=releases, runtime_root=runtimes, active_link=active,
-        current_commit=current, protection_sources=_protection_sources(tmp_path), keep_last=1,
-        proc_root=no_processes,
-    )
-
-    assert result["status"] == "applied"
-    assert result["skipped"] == [{"commit": superseded, "reason": "rename_failed:PermissionError"}]
-    assert [row["reason"] for row in result["deletion_failures"]] == ["removal_failed:OSError"]
-    assert result["alerts"] == [
-        "release_retirement_rename_failed:1",
-        "release_retirement_deletion_failed:1",
-    ]
 
 
-def test_a_retired_release_can_be_deployed_again_for_a_rollback(tmp_path: Path) -> None:
-    """Retirement deletes a real worktree; Git must forget it so the commit can return."""
-    import time
-
-    from tests.test_task_evaluation_control_plane_release import _git, _source_repo
-
-    repo, first, second = _source_repo(tmp_path)
-    releases, state, active = tmp_path / "releases", tmp_path / "state", tmp_path / "active"
-    for commit in (first, second):
-        deploy.stage_task_evaluation_control_plane_release(
-            source_repo=repo, source_commit=commit, release_root=releases, state_root=state,
-            active_link=active, activate=commit == second,
-        )
-    old = time.time() - 10 * 86_400
-    os.utime(releases / first, (old, old))
-    no_processes = tmp_path / "proc"
-    no_processes.mkdir()
-
-    result = deploy._retire_superseded_release_trees(
-        release_root=releases, runtime_root=tmp_path / "runtimes", active_link=active,
-        current_commit=second, protection_sources=_protection_sources(tmp_path), keep_last=1,
-        proc_root=no_processes, source_repo=repo,
-    )
-
-    assert result["status"] == "applied" and result["retired_commits"] == [first]
-    assert result["worktree_prune"] == {"status": "pruned"}
-    assert not (releases / first).exists()
-    assert str((releases / first).resolve()) not in _git(repo, "worktree", "list", "--porcelain")
-    # Rolling back to the retired commit stages and activates it again.
-    rollback = deploy.stage_task_evaluation_control_plane_release(
-        source_repo=repo, source_commit=first, release_root=releases, state_root=state,
-        active_link=active, activate=True,
-    )
-    assert rollback["created_release_checkout"] is True and rollback["activated"] is True
-    assert _git(releases / first, "rev-parse", "HEAD") == first
 
 
-def test_deploy_retirement_gives_up_when_a_publisher_holds_the_lock(tmp_path: Path) -> None:
-    """A stuck publisher costs this deploy its retirement, never the deploy itself."""
-    import time
-
-    from blueprint_pipeline.task_evaluation_release_reference_lock import release_reference_lock
-
-    releases = tmp_path / "releases"
-    no_processes = tmp_path / "proc"
-    no_processes.mkdir()
-    current, superseded = "a" * 40, "b" * 40
-    _release_trees(releases, {current: 3_600, superseded: 10 * 86_400}, now=time.time())
-    active = tmp_path / "active"
-    active.symlink_to(releases / current, target_is_directory=True)
-    sources = _protection_sources(tmp_path)
-
-    with release_reference_lock(sources.control_plane_root, exclusive=False):
-        result = deploy._retire_superseded_release_trees(
-            release_root=releases, runtime_root=tmp_path / "runtimes", active_link=active,
-            current_commit=current, protection_sources=sources, keep_last=1,
-            proc_root=no_processes, lock_timeout_seconds=0.2,
-        )
-
-    assert result["status"] == "blocked"
-    assert result["blockers"] == ["release_reference_lock_busy"]
-    assert result["alerts"] == ["release_retirement_blocked:release_reference_lock_busy"]
-    assert (releases / superseded).is_dir()
 
 
 def _stage_real_units(tmp_path: Path) -> Path:
@@ -4643,79 +2853,12 @@ def _fake_agent_worker_systemd(load_state="loaded"):
     return systemctl, calls, state
 
 
-def test_drained_agent_worker_is_stopped_disabled_and_recorded_retired(tmp_path, monkeypatch):
-    from tests.test_agent_production_service import fixture
-    from blueprint_pipeline.agent_execution import release
-
-    service, task, _, config_path = fixture(tmp_path)
-    service.enqueue(task.task_id, "fixture-client")
-    service.journal.set_state(task.task_id, "completed", result={"output": {"summary": "retained"}})
-    monkeypatch.setattr(release.time, "sleep", lambda seconds: service.service.tick())
-    monkeypatch.setattr(deploy, "_systemd_unit_state", lambda unit: {"state": "active"})
-    drained = deploy._drain_agent_execution_before_release_switch(expected_commit="b" * 40, config_path=config_path)
-    assert drained["status"] == "drained" and drained["remaining_task_ids"] == []
-    monkeypatch.undo()
-    systemctl, calls, state = _fake_agent_worker_systemd()
-    monkeypatch.setattr(deploy.subprocess, "run", systemctl)
-    result = deploy._retire_agent_execution(pre_activation_drain=drained, config_path=config_path)
-    unit = "blueprint-agent-execution.service"
-    assert result["status"] == "retired"
-    assert result["worker"]["outcome"] == "retired"
-    assert result["worker"]["after"] == {"enabled": "disabled", "state": "inactive"}
-    assert result["pre_activation_drain"]["status"] == "drained"
-    assert ("systemctl", "stop", unit) in calls and ("systemctl", "disable", unit) in calls
-    assert not any(call[1] in {"start", "restart", "enable"} for call in calls)
-    assert state == {"enabled": "disabled", "active": "inactive"}
-    # The worker is retired, not rebound: the config keeps the commit it was drained from.
-    assert json.loads(config_path.read_text())["source_commit"] == "a" * 40
 
 
-@pytest.mark.parametrize("drain_status", ["drained", "reconciliation_pending"])
-def test_pending_agent_cleanup_refuses_the_release_and_leaves_the_worker_running(tmp_path, monkeypatch, drain_status):
-    from tests.test_agent_production_service import fixture
-
-    service, task, _, config_path = fixture(tmp_path)
-    service.enqueue(task.task_id, "fixture-client")  # an open task whose session still needs cleanup
-    systemctl, calls, state = _fake_agent_worker_systemd()
-    monkeypatch.setattr(deploy.subprocess, "run", systemctl)
-    with pytest.raises(deploy.ControlPlaneDeployError, match="deploy_agent_cleanup_reconciliation_pending"):
-        deploy._retire_agent_execution(pre_activation_drain={"status": drain_status}, config_path=config_path)
-    assert calls == []
-    assert state == {"enabled": "enabled", "active": "active"}
 
 
-@pytest.mark.parametrize("load_state", ["loaded", "not-found"])
-def test_absent_agent_config_is_not_configured_and_an_installed_worker_is_still_disabled(tmp_path, monkeypatch, load_state):
-    systemctl, calls, state = _fake_agent_worker_systemd(load_state)
-    monkeypatch.setattr(deploy.subprocess, "run", systemctl)
-    result = deploy._retire_agent_execution(pre_activation_drain={"status": "not_configured"},
-                                            config_path=tmp_path / "absent.json")
-    assert result["status"] == "not_configured"
-    unit = "blueprint-agent-execution.service"
-    if load_state == "not-found":
-        assert result["worker"]["outcome"] == "absent"
-        assert calls == [("systemctl", "show", "--property=LoadState", "--value", unit)]
-    else:
-        assert result["worker"]["outcome"] == "retired"
-        assert state == {"enabled": "disabled", "active": "inactive"}
 
 
-def test_deploy_drains_agent_before_switching_away_from_its_worker(tmp_path, monkeypatch):
-    from tests.test_agent_production_service import fixture
-    from blueprint_pipeline.agent_execution import release
-
-    service, task, _, config_path = fixture(tmp_path)
-    service.enqueue(task.task_id, "fixture-client")
-    service.journal.set_state(task.task_id, "completed", result={"output": {"summary": "retained"}})
-    monkeypatch.setattr(deploy, "_systemd_unit_state", lambda unit: {"state": "active"})
-    monkeypatch.setattr(release.time, "sleep", lambda seconds: service.service.tick())
-    result = deploy._drain_agent_execution_before_release_switch(
-        expected_commit="b" * 40, config_path=config_path,
-    )
-    assert result["status"] == "drained"
-    assert service.journal.task(task.task_id)["cleanup_state"] == "deleted"
-    assert json.loads(config_path.read_text())["source_commit"] == "a" * 40
-    assert (service.journal.root / release.MARKER).is_file()
 
 
 @pytest.mark.slow
@@ -4748,22 +2891,8 @@ print(json.dumps({'status':'ready','source_commit':sys.argv[sys.argv.index('--so
     assert stale.REQUIRED == []
 
 
-@pytest.mark.parametrize('stdout', ['not-json', '', '[]',
-    '{"status":"ready","source_commit":"wrong","environment":{}}'])
-def test_runtime_provision_refuses_invalid_target_receipt(tmp_path, monkeypatch, stdout):
-    monkeypatch.setattr(deploy.subprocess, 'run', lambda *a, **kw: SimpleNamespace(stdout=stdout))
-    with pytest.raises(ValueError, match='scene_configuration_target_release_provision'):
-        deploy._provision_scene_configuration_from_release(
-            repository_root=tmp_path, source_commit='a'*40, readback_user='blueprint')
 
 
-def test_runtime_provision_failure_does_not_fall_back_to_old_builder(tmp_path, monkeypatch):
-    def fail(*a, **kw):
-        raise subprocess.CalledProcessError(1, a[0], stderr='target runtime invalid')
-    monkeypatch.setattr(deploy.subprocess, 'run', fail)
-    with pytest.raises(ValueError, match='scene_configuration_target_release_provision_failed'):
-        deploy._provision_scene_configuration_from_release(
-            repository_root=tmp_path, source_commit='a'*40, readback_user='blueprint')
 
 
 def test_main_runtime_failure_retains_static_diagnostic_without_changing_blocker(tmp_path, monkeypatch, capsys):
@@ -4798,37 +2927,8 @@ def test_failed_capture_preflight_writes_the_advertised_deployment_receipt(tmp_p
     assert emitted["provider_mutation_performed"] is False
 
 
-def test_capture_prerequisites_fail_before_release_staging(tmp_path, monkeypatch):
-    arguments = _stub_host_deploy(monkeypatch, tmp_path, "d" * 40)
-    def refuse(*_args):
-        raise deploy.ControlPlaneDeployError("deploy_capture_transfer_scanner_definitions_not_ready")
-    monkeypatch.setattr(deploy, "_prepare_capture_transfer_from_source", refuse)
-    monkeypatch.setattr(deploy, "stage_task_evaluation_control_plane_release",
-                        lambda **kw: pytest.fail("staged release before prerequisite controls"))
-    with pytest.raises(deploy.ControlPlaneDeployError, match="scanner_definitions_not_ready"):
-        deploy.deploy_control_plane_commit(**arguments)
 
 
-@pytest.mark.parametrize("available", [False, True])
-def test_capture_prerequisites_use_the_exact_target_unit(tmp_path, monkeypatch, available):
-    commit = "a" * 40
-    text = "[Service]\nEnvironment=fixture\n"
-    def git(source, *argv):
-        assert source == tmp_path
-        assert argv == ("show", commit + ":deploy/systemd/blueprint-pipeline-intake.service")
-        return (0, text) if available else (1, "private git diagnostic")
-    calls = []
-    monkeypatch.setattr(deploy, "_git", git)
-    monkeypatch.setattr(deploy, "_prepare_capture_transfer_runtime",
-                        lambda **kw: calls.append(kw) or {"controls": "fixture"})
-    if available:
-        assert deploy._prepare_capture_transfer_from_source(tmp_path, commit) == {"controls": "fixture"}
-        assert calls[0]["unit_text"] == text
-        assert calls[0]["account"] == "blueprint"
-    else:
-        with pytest.raises(deploy.ControlPlaneDeployError, match="^deploy_capture_transfer_unit_unavailable$"):
-            deploy._prepare_capture_transfer_from_source(tmp_path, commit)
-        assert calls == []
 
 
 @pytest.mark.parametrize('invalid_field', [None, 'store', 'phase', 'reason'])
@@ -5031,7 +3131,7 @@ class _FakeSystemd:
 
 def _unit(state: str, pid: str = "0", load: str = "loaded") -> dict[str, str]:
     return {"LoadState": load, "ActiveState": state, "MainPID": pid,
-            "TriggeredBy": "blueprint-task-evaluation-scene-progression.timer"}
+            "TriggeredBy": "blueprint-control-plane-preflight.timer"}
 
 
 def test_drain_waits_only_for_the_run_already_in_flight(monkeypatch) -> None:
@@ -5040,10 +3140,10 @@ def test_drain_waits_only_for_the_run_already_in_flight(monkeypatch) -> None:
     monkeypatch.setattr(deploy.time, "sleep", lambda _seconds: None)
 
     drained = deploy._drain_service_units(
-        ("blueprint-task-evaluation-scene-progression.service",), wait_seconds=1800
+        ("blueprint-control-plane-preflight.service",), wait_seconds=1800
     )
 
-    assert list(drained) == ["blueprint-task-evaluation-scene-progression.service"]
+    assert list(drained) == ["blueprint-control-plane-preflight.service"]
     assert sum(call[2].endswith(".service") for call in systemd.calls) == 3
 
 
@@ -5052,7 +3152,7 @@ def test_drain_refuses_while_a_trigger_could_start_another_run(monkeypatch) -> N
 
     with pytest.raises(deploy.ControlPlaneDeployError, match="deploy_drain_trigger_active"):
         deploy._drain_service_units(
-            ("blueprint-task-evaluation-scene-progression.service",), wait_seconds=1800
+            ("blueprint-control-plane-preflight.service",), wait_seconds=1800
         )
 
 
@@ -5063,9 +3163,9 @@ def test_drain_times_out_instead_of_waiting_forever(monkeypatch) -> None:
     monkeypatch.setattr(deploy.subprocess, "run", _FakeSystemd([_unit("activating", "4242")]))
 
     with pytest.raises(deploy.ControlPlaneDeployError,
-                       match="deploy_drain_timeout:blueprint-task-evaluation-scene-progression.service"):
+                       match="deploy_drain_timeout:blueprint-control-plane-preflight.service"):
         deploy._drain_service_units(
-            ("blueprint-task-evaluation-scene-progression.service",), wait_seconds=300
+            ("blueprint-control-plane-preflight.service",), wait_seconds=300
         )
 
 
@@ -5079,8 +3179,8 @@ def test_drain_accepts_an_uninstalled_unit_and_refuses_a_foreign_name(monkeypatc
             deploy._drain_service_units((name,), wait_seconds=0)
 
 
-PROGRESSION = "blueprint-task-evaluation-scene-progression.service"
-PROGRESSION_TIMER = "blueprint-task-evaluation-scene-progression.timer"
+PROGRESSION = "blueprint-control-plane-preflight.service"
+PROGRESSION_TIMER = "blueprint-control-plane-preflight.timer"
 
 
 def _drain_harness(monkeypatch, tmp_path, *, trigger=PROGRESSION_TIMER, drain=None):
@@ -5102,11 +3202,6 @@ def _drain_harness(monkeypatch, tmp_path, *, trigger=PROGRESSION_TIMER, drain=No
         timer_state["state"] = "inactive"
         return [{"unit": unit, "state": "inactive"} for unit in active]
 
-    @contextlib.contextmanager
-    def gate(_locks):
-        order.append("gate")
-        yield []
-
     def restore(installed, *, before, **_kwargs):
         order.append(("restore", tuple(entry["unit"] for entry in installed),
                       tuple(sorted(unit for unit, state in before.items() if state.get("state") == "active"))))
@@ -5115,7 +3210,6 @@ def _drain_harness(monkeypatch, tmp_path, *, trigger=PROGRESSION_TIMER, drain=No
 
     monkeypatch.setattr(deploy, "_installed_path_unit_states", unit_states)
     monkeypatch.setattr(deploy, "_quiesce_active_path_units", quiesce)
-    monkeypatch.setattr(deploy, "_holding_paid_launch_gate", gate)
     monkeypatch.setattr(deploy, "_restore_installed_path_units", restore)
     monkeypatch.setattr(deploy, "_verify_deferred_path_unit_starts", lambda *_a, **_k: None)
     monkeypatch.setattr(deploy, "_systemd_show", lambda unit, *_props: {"TriggeredBy": trigger})
@@ -5133,7 +3227,7 @@ def _drain_harness(monkeypatch, tmp_path, *, trigger=PROGRESSION_TIMER, drain=No
     return kwargs, order
 
 
-def test_drain_stops_only_its_triggers_before_the_paid_gate_and_full_quiesce(
+def test_drain_stops_only_its_triggers_before_the_full_quiesce(
     tmp_path, monkeypatch
 ) -> None:
     kwargs, order = _drain_harness(monkeypatch, tmp_path)
@@ -5144,12 +3238,11 @@ def test_drain_stops_only_its_triggers_before_the_paid_gate_and_full_quiesce(
 
     # The release is built before anything pauses. Then the spend guard and
     # every other watcher stay live while runs finish: only the drained
-    # service's own trigger stops before the gate is taken.
-    assert order[:6] == [
+    # service's own trigger stops before the full quiesce.
+    assert order[:5] == [
         "stage",
         ("quiesce", (PROGRESSION_TIMER,)),
         ("drain", (PROGRESSION,), 1800),
-        "gate",
         # The full quiesce still records the trigger's true prior intent ...
         ("quiesce", (PROGRESSION_TIMER,)),
         "stage",  # the activation, which moves the release link
@@ -5160,7 +3253,7 @@ def test_drain_stops_only_its_triggers_before_the_paid_gate_and_full_quiesce(
     assert receipt["drained_units"] == {PROGRESSION: 12.5}
 
 
-def test_a_failed_drain_restarts_its_triggers_and_never_takes_the_gate(
+def test_a_failed_drain_restarts_its_triggers_and_pauses_nothing_else(
     tmp_path, monkeypatch
 ) -> None:
     def timeout(units, *, wait_seconds):
@@ -5171,7 +3264,6 @@ def test_a_failed_drain_restarts_its_triggers_and_never_takes_the_gate(
     with pytest.raises(deploy.ControlPlaneDeployError, match="deploy_drain_timeout"):
         deploy.deploy_control_plane_commit(**kwargs, drain_units=(PROGRESSION,), drain_seconds=1800)
 
-    assert "gate" not in order
     assert order[-1] == ("restore", (PROGRESSION_TIMER,), (PROGRESSION_TIMER,))
 
 
@@ -5187,7 +3279,7 @@ def test_a_later_deploy_failure_rearms_drained_triggers(tmp_path, monkeypatch) -
     with pytest.raises(deploy.ControlPlaneDeployError, match="deploy_scene_retirement_runtime_unproven"):
         deploy.deploy_control_plane_commit(**kwargs, drain_units=(PROGRESSION,), drain_seconds=1800)
 
-    assert order.index("gate") < order.index("scene_runtime")
+    assert order.index("scene_runtime") > order.index(("quiesce", (PROGRESSION_TIMER,)))
     restores = [step for step in order if isinstance(step, tuple) and step[0] == "restore"]
     assert restores and all(PROGRESSION_TIMER in step[2] for step in restores)
 
@@ -5218,34 +3310,6 @@ def test_drain_refuses_a_trigger_the_deploy_does_not_restore(tmp_path, monkeypat
     assert order == []
 
 
-def test_the_atlas_provider_poll_keeps_running_through_a_deploy(tmp_path, monkeypatch) -> None:
-    """Polling an operation already bought cannot spend, so no deploy stops it (2026-10-30)."""
-    kwargs, _order = _drain_harness(monkeypatch, tmp_path)
-    snapshot = deploy._installed_path_unit_states
-    quiesce_candidates: list[str] = []
-    rearmed: list[tuple[str, ...]] = []
-
-    def observed(installed):
-        quiesce_candidates.extend(entry["unit"] for entry in installed)
-        return snapshot(installed)
-
-    def restore(installed, *, before, always_arm_units=(), **_kwargs):
-        rearmed.append(tuple(always_arm_units))
-        return []
-
-    monkeypatch.setattr(deploy, "_installed_path_unit_states", observed)
-    monkeypatch.setattr(deploy, "_restore_installed_path_units", restore)
-
-    deploy.deploy_control_plane_commit(**kwargs, drain_units=(PROGRESSION,), drain_seconds=1800)
-
-    exempt = set(deploy.DEPLOY_EXEMPT_TRIGGER_UNITS)
-    assert exempt == {"blueprint-website-atlas-provider-poll.timer", "blueprint-website-atlas-provider-poll.path",
-                      "blueprint-gpu-spend-guard.timer"}
-    # Every watcher the drain and the full quiesce may stop is snapshotted first; the poll never is.
-    assert PROGRESSION_TIMER in quiesce_candidates and not exempt & set(quiesce_candidates)
-    assert "blueprint-website-atlas-preview.timer" in quiesce_candidates
-    # The deploy still installs the units and re-arms the triggers as no-spend watchers.
-    assert exempt <= set(deploy.DEFAULT_DEPLOYED_SYSTEMD_UNITS) and rearmed and exempt <= set(rearmed[-1])
 
 
 def test_two_releases_in_a_row_never_stop_the_spend_guard_that_keeps_the_budget_report_fresh(
@@ -5274,7 +3338,7 @@ def test_two_releases_in_a_row_never_stop_the_spend_guard_that_keeps_the_budget_
         monkeypatch.setattr(deploy, "_verify_deferred_path_unit_starts", lambda *_a, **_k: None)
         deploy.deploy_control_plane_commit(**kwargs)
 
-    assert "blueprint-website-atlas-preview.timer" in stopped
+    assert "blueprint-website-tick.timer" in stopped
     assert guard not in snapshotted and guard not in stopped
     assert len(rearmed) == 2 and all(guard in units for units in rearmed)
 
@@ -5306,7 +3370,6 @@ def _switch_order(monkeypatch, tmp_path, *, fail_install: bool = False):
     monkeypatch.setattr(deploy, "_install_release_systemd_units", recorded(
         "install_units", [], deploy.ControlPlaneDeployError("deploy_systemd_unit_install_failed:x")
         if fail_install else None))
-    monkeypatch.setattr(deploy, "_install_scene_object_discovery_runtime_directories", recorded("after_units", []))
     monkeypatch.setattr(deploy, "_restart_units", recorded("restart_intake", []))
     monkeypatch.setattr(deploy, "_restore_installed_path_units", recorded("rearm_all", []))
     return kwargs, order
@@ -5316,7 +3379,7 @@ def test_the_spend_guard_is_stopped_only_across_the_switch_and_started_first_aft
     """The budget report never goes stale: the guard misses one switch (~30 s), not the whole 6-7 min pause."""
     kwargs, order = _switch_order(monkeypatch, tmp_path)
     receipt = deploy.deploy_control_plane_commit(**kwargs)
-    assert order == ["retire_unshipped", "pause", "move", "install_units", "resume", "after_units",
+    assert order == ["retire_unshipped", "pause", "move", "install_units", "resume",
                      "restart_intake", "rearm_all"]
     assert deploy.SWITCH_PAUSED_TRIGGER_UNITS == (GUARD,) and GUARD in deploy.DEPLOY_EXEMPT_TRIGGER_UNITS
     assert receipt["switch_pause"]["units"] == [GUARD] and receipt["switch_pause"]["resumed"] == [{"unit": GUARD}]
@@ -5496,26 +3559,6 @@ def test_the_switch_pause_stops_only_an_active_unheld_guard_and_restarts_it_afte
     assert calls == []
 
 
-def test_a_deploy_arms_a_newly_installed_provider_poll_trigger_as_no_spend(monkeypatch) -> None:
-    unit, calls, state = "blueprint-website-atlas-provider-poll.path", [], {"enabled": "disabled", "active": "inactive"}
-
-    def completed(argv, **kwargs):
-        calls.append(tuple(argv))
-        if argv[1:2] == ["enable"]:
-            state["enabled"] = "enabled"
-        elif argv[1:2] == ["restart"]:
-            state["active"] = "active"
-        stdout = {"is-enabled": state["enabled"], "is-active": state["active"]}.get(argv[1], "")
-        return subprocess.CompletedProcess(argv, 0, stdout=stdout + "\n", stderr="")
-
-    monkeypatch.setattr(deploy.subprocess, "run", completed)
-    restored = deploy._restore_installed_path_units(
-        [{"unit": unit}], before={}, arm_path_units=False,
-        always_arm_units=(*deploy.DEFAULT_ALWAYS_ARM_PATH_UNITS, *deploy.DEPLOY_EXEMPT_TRIGGER_UNITS))
-
-    assert ("systemctl", "enable", unit) in calls and ("systemctl", "restart", unit) in calls
-    assert restored[0]["requested_intent"] == "arm_no_spend"
-    assert restored[0]["after"] == {"enabled": "enabled", "state": "active"}
 
 
 def test_deploy_without_drain_units_never_waits(tmp_path, monkeypatch) -> None:
@@ -5583,10 +3626,10 @@ def test_the_attestation_wait_follows_the_build_and_precedes_every_pause(tmp_pat
     )
 
     labels = [step if isinstance(step, str) else step[0] for step in order]
-    assert labels[:4] == ["capture", "stage", "provision", "await"]
+    assert labels[:2] == ["stage", "await"]
     assert ("await", "d" * 40, 900) in order
     # The trusted verification stays where it was, after every pause.
-    assert labels.index("await") < labels.index("quiesce") < labels.index("gate") < labels.index("scene_runtime")
+    assert labels.index("await") < labels.index("quiesce") < labels.index("scene_runtime")
     assert receipt["attestation_wait_seconds"] == 61.5
     assert receipt["attestation_wait"]["status"] == "listed"
     assert "scene_source_attestation_listed" in receipt["stage_timings_seconds"]
@@ -5626,7 +3669,7 @@ def test_a_commit_without_an_attestation_fails_with_nothing_paused(tmp_path, mon
             **kwargs, drain_units=(PROGRESSION,), drain_seconds=1800, attestation_wait_seconds=900,
         )
 
-    assert order == ["capture", "stage", "provision", "await"]
+    assert order == ["stage", "await"]
     assert failure.value.runtime_diagnostic == {"phase": "await_attestation", "reason": "deadline"}
 
 
@@ -5992,14 +4035,11 @@ def _recording_deploy(monkeypatch, tmp_path):
     """A stubbed deploy whose every build, pause and live-surface step records itself."""
     kwargs, order = _drain_harness(monkeypatch, tmp_path)
     steps = {
-        "_prepare_capture_transfer_from_source": ("capture", None),
-        "_provision_scene_configuration_from_release": ("provision", {"environment": {}}),
         "_install_release_provenance": ("provenance", {}),
         "_prepare_scene_retirement_runtime": ("scene_runtime", {"status": "test_host_step_stub"}),
         "_synchronize_shared_control_plane_dependencies": ("shared_interpreter", {"status": "test_host_step_stub"}),
         "_install_scene_retirement_stores": ("retirement_stores", {"status": "test_host_step_stub"}),
         "_install_unit_sandbox_paths": ("sandbox_paths", []),
-        "_install_scene_configuration_environment": ("scene_environment", {}),
         "_move_source_checkout": ("source", None),
         "_restart_units": ("restart", []),
     }
@@ -6024,48 +4064,17 @@ def test_the_release_is_built_while_every_trigger_and_launch_stays_live(tmp_path
     labels = [step if isinstance(step, str) else step[0] for step in order]
     first_pause = labels.index("quiesce")
     # Only this commit's own trees are written while triggers and launches run ...
-    assert labels[:first_pause] == ["capture", "stage", "provision"]
-    assert labels.index("gate") > labels.index("provision")
+    assert labels[:first_pause] == ["stage"]
     # ... and every step that changes what a running unit or a new launch reads
     # happens with the drained triggers stopped, the gate held and every
     # watcher quiesced, in the order it always had.
-    paused = labels.index("quiesce", labels.index("gate"))
+    paused = labels.index("quiesce")
     live = ["provenance", "scene_runtime", "shared_interpreter", "retirement_stores",
-            "sandbox_paths", "scene_environment", "source", "activate", "restart", "restore"]
+            "sandbox_paths", "source", "activate", "restart", "restore"]
     assert [label for label in labels if label in live] == live
     assert all(labels.index(label) > paused for label in live)
 
 
-def test_a_paid_run_in_a_restarted_unit_refuses_before_anything_moves(tmp_path, monkeypatch) -> None:
-    """Launches stay open during the build, so the restart check runs as soon as the gate is held."""
-    kwargs, order = _recording_deploy(monkeypatch, tmp_path)
-    pid = 424242
-    proc = tmp_path / "proc"
-    (proc / str(pid)).mkdir(parents=True)
-    (proc / str(pid) / "cgroup").write_text(
-        "0::/system.slice/blueprint-pipeline-intake.service\n", encoding="utf-8")
-    in_flight = [{"slot": "vast_paid_launch.lock", "holder": "/run/job", "pid": pid}]
-
-    @contextlib.contextmanager
-    def gate(_locks):
-        order.append("gate")
-        yield in_flight
-
-    check = deploy._require_in_flight_runs_outside_units
-    monkeypatch.setattr(deploy, "_holding_paid_launch_gate", gate)
-    monkeypatch.setattr(deploy, "_require_in_flight_runs_outside_units",
-                        lambda runs, units: check(runs, units, proc_root=proc))
-
-    with pytest.raises(deploy.ControlPlaneDeployError,
-                       match="deploy_refused_paid_launch_in_restarted_unit:blueprint-pipeline-intake.service"):
-        deploy.deploy_control_plane_commit(**kwargs, drain_units=(PROGRESSION,), drain_seconds=1800)
-
-    labels = [step if isinstance(step, str) else step[0] for step in order]
-    # Refused before the full quiesce and before any live surface; the drain's
-    # own trigger is armed again.
-    assert labels[:5] == ["capture", "stage", "provision", "quiesce", "drain"]
-    assert labels[5:7] == ["gate", "restore"] and len(labels) == 7
-    assert order[-1] == ("restore", (PROGRESSION_TIMER,), (PROGRESSION_TIMER,))
 
 
 def test_a_failure_inside_the_pause_restores_the_exact_watcher_state(tmp_path, monkeypatch) -> None:
@@ -6084,11 +4093,11 @@ def test_a_failure_inside_the_pause_restores_the_exact_watcher_state(tmp_path, m
     monkeypatch.setattr(deploy, "_move_source_checkout", lambda *_args: moved.append("source"))
 
     def unwritable(*_args, **_kwargs):
-        raise deploy.ControlPlaneDeployError("deploy_scene_configuration_environment_unwritable")
+        raise deploy.ControlPlaneDeployError("deploy_unit_sandbox_path_install_failed")
 
-    monkeypatch.setattr(deploy, "_install_scene_configuration_environment", unwritable)
+    monkeypatch.setattr(deploy, "_install_unit_sandbox_paths", unwritable)
 
-    with pytest.raises(deploy.ControlPlaneDeployError, match="environment_unwritable"):
+    with pytest.raises(deploy.ControlPlaneDeployError, match="sandbox_path_install_failed"):
         deploy.deploy_control_plane_commit(**kwargs)
 
     assert moved == []
@@ -6129,7 +4138,6 @@ def test_the_receipt_measures_how_long_jobs_stood_still(tmp_path, monkeypatch) -
         monkeypatch.setattr(deploy, name, step)
 
     # Shaped like the 18:03 deploy of 2026-10-30, in whole seconds.
-    costs("_provision_scene_configuration_from_release", 1255, {"environment": {}})
     costs("_prepare_scene_retirement_runtime", 227, {"status": "test_host_step_stub"})
     costs("_verify_intake_runtime", 60, {"commit_proven": True})
     costs("_await_scene_source_attestation", 600, {"status": "listed", "polls": 8, "wait_seconds": 600.0})
@@ -6141,80 +4149,26 @@ def test_the_receipt_measures_how_long_jobs_stood_still(tmp_path, monkeypatch) -
 
     stages = receipt["stage_timings_seconds"]
     assert list(stages) == [
-        "admission_and_deploy_lock", "capture_transfer_prerequisites", "release_checkout_staged",
-        "runtime_trees_provisioned", "scene_source_attestation_listed", "triggers_paused",
-        "scene_retirement_runtime_and_shared_dependencies",
-        "unit_sandbox_paths", "scene_configuration_environment_installed", "candidate_runtime_guard",
-        "release_activated",
-        "controls_autoprovision_installed", "units_and_directories_installed",
-        "intake_restarted_and_proven", "agent_activated_and_triggers_rearmed",
+        "admission_and_deploy_lock", "release_checkout_staged", "release_footprint_observed",
+        "scene_source_attestation_listed", "triggers_paused",
+        "scene_retirement_runtime_and_shared_dependencies", "unit_sandbox_paths",
+        "candidate_runtime_guard", "release_activated", "units_and_directories_installed",
+        "intake_restarted_and_proven", "triggers_rearmed",
     ]
-    assert stages["runtime_trees_provisioned"] == 1255
     assert stages["scene_source_attestation_listed"] == 600
     assert receipt["attestation_wait_seconds"] == 600.0
     # Neither the build nor the attestation wait is part of the pause; the switch-side steps are.
     assert receipt["trigger_pause_seconds"] == {
-        "drained_triggers": 287, "all_triggers": 287, "paid_launch_gate": 287,
+        "drained_triggers": 287, "all_triggers": 287,
     }
 
 
-def test_a_failed_release_provisioning_prints_its_own_error(tmp_path, capsys):
-    """2026-10-13: the deploy receipt kept only the code and the builder's error was lost."""
-    scripts = tmp_path / "scripts"
-    scripts.mkdir()
-    (scripts / "provision_task_evaluation_scene_configuration_release.py").write_text(
-        "import sys\nprint('builder exploded: service readback ran out of memory', file=sys.stderr)\nsys.exit(3)\n")
-    with pytest.raises(ValueError, match="scene_configuration_target_release_provision_failed"):
-        deploy._provision_scene_configuration_from_release(
-            repository_root=tmp_path, source_commit="a" * 40, readback_user="blueprint")
-    error = capsys.readouterr().err
-    assert "scene_configuration_target_release_provision_failed: CalledProcessError" in error
-    assert "builder exploded: service readback ran out of memory" in error
 
 
-def test_release_provisioning_has_room_for_the_artisan_runtime(tmp_path, monkeypatch):
-    """2026-10-13: provisioning ARTISAN's 10.8 GB runtime ran past the old 30 min limit."""
-    import re
-
-    seen = {}
-
-    def run(command, **kwargs):
-        seen.update(kwargs)
-        return SimpleNamespace(stdout=json.dumps({"status": "ready", "source_commit": "a" * 40,
-                                                  "environment": {}}))
-    monkeypatch.setattr(deploy.subprocess, "run", run)
-    deploy._provision_scene_configuration_from_release(
-        repository_root=tmp_path, source_commit="a" * 40, readback_user="blueprint")
-    door = (REPO_ROOT / "deploy/operator-door/operator_door/spool_runner.py").read_text()
-    door_hours = int(re.search(
-        r'"deploy": _LaunchSpec\("blueprint-operator-door-deploy", "door-deploy.sh", "(\d+)h"', door).group(1))
-    assert seen["timeout"] == deploy.SCENE_CONFIGURATION_PROVISION_TIMEOUT_SECONDS
-    # Room for the runtime, and still inside the door's whole-deploy limit with the
-    # remaining steps' share left over.
-    assert 2 * 3600 <= seen["timeout"] <= door_hours * 3600 - 30 * 60
 
 
-def test_the_source_checkout_is_given_back_before_git_runs_as_its_owner(tmp_path, monkeypatch):
-    steps = []
-    monkeypatch.setattr(deploy, "checkout_owner", lambda repo: (995, 986))
-    monkeypatch.setattr(deploy, "repair_checkout_ownership",
-                        lambda repo, owner_uid, owner_gid: steps.append(("repair", owner_uid, owner_gid)))
-    monkeypatch.setattr(deploy, "_git", lambda repo, *arguments: steps.append(arguments[0]) or (0, ""))
-    deploy._move_source_checkout(tmp_path, "a" * 40)
-    assert steps == [("repair", 995, 986), "status", "fetch", "checkout"]
-    steps.clear()
-    monkeypatch.setattr(deploy, "checkout_owner", lambda repo: None)
-    deploy._move_source_checkout(tmp_path, "a" * 40)
-    assert steps == ["status", "fetch", "checkout"]
 
 
-def test_deploy_git_runs_with_the_checkout_owners_identity(tmp_path, monkeypatch):
-    seen = {}
-    monkeypatch.setattr(deploy, "git_run_options", lambda repo: {"user": 995, "group": 986})
-    monkeypatch.setattr(deploy.subprocess, "run", lambda argv, **kwargs: seen.update(kwargs) or
-                        subprocess.CompletedProcess(argv, 0, stdout="head\n", stderr=""))
-    assert deploy._git(tmp_path, "rev-parse", "HEAD") == (0, "head")
-    assert (seen["user"], seen["group"]) == (995, 986)
 
 
 def _controls_lane_installed(tmp_path, monkeypatch):
@@ -6230,48 +4184,10 @@ def _controls_lane_installed(tmp_path, monkeypatch):
     return kwargs, config_root, previous
 
 
-def test_controls_lane_with_a_cleared_robot_asset_does_not_block_the_release(tmp_path, monkeypatch):
-    """2026-11-12: a cleared development folder held a bootstrap binding's robot
-    USD; the release activated, then refused at this step and stayed half-switched."""
-    kwargs, config_root, previous = _controls_lane_installed(tmp_path, monkeypatch)
-    armed = {name: Path(previous[name]["path"]).read_bytes() for name in ("config", "catalog", "environment")}
-    Path(kwargs["catalog"]["bindings"]["franka-droid"]["robot_asset_usd"]["path"]).unlink()
-
-    installation = deploy._install_controls_autoprovision_lane(
-        bootstrap=config_root / "controls-autoprovision-bootstrap.json")
-    assert installation["status"] == "blocked"
-    assert installation["blocker"] == "controls_autoprovision_asset_invalid"
-    assert installation["configuration_written"] is False
-    # Nothing new is armed: the last installed configuration is left exactly as it was.
-    assert {name: Path(previous[name]["path"]).read_bytes() for name in armed} == armed
 
 
-def test_blocked_lane_receipt_says_whether_the_installer_wrote_before_it_failed(tmp_path, monkeypatch):
-    from blueprint_pipeline import task_evaluation_controls_autoprovision_installation as installer
-    _kwargs, config_root, previous = _controls_lane_installed(tmp_path, monkeypatch)
-    bootstrap = config_root / "controls-autoprovision-bootstrap.json"
-
-    def fails_after_writing_the_catalog(*, bootstrap_path):
-        Path(previous["catalog"]["path"]).write_text("{}")
-        raise ValueError("controls_autoprovision_unmanaged_file")
-
-    monkeypatch.setattr(installer, "install_controls_autoprovision", fails_after_writing_the_catalog)
-    installation = deploy._install_controls_autoprovision_lane(bootstrap=bootstrap)
-    assert installation["blocker"] == "controls_autoprovision_unmanaged_file"
-    assert installation["configuration_written"] is True
-    unreadable = tmp_path / "unreadable-bootstrap.json"
-    unreadable.write_text("not json")
-    monkeypatch.setattr(installer, "install_controls_autoprovision",
-                        lambda *, bootstrap_path: (_ for _ in ()).throw(ValueError("controls_autoprovision_bootstrap_scope_invalid")))
-    installation = deploy._install_controls_autoprovision_lane(bootstrap=unreadable)
-    assert installation["configuration_written"] == "not_determined"
 
 
-def test_release_installs_the_controls_lane_through_the_non_blocking_step():
-    source = (REPO_ROOT / "scripts" / "deploy_control_plane_commit.py").read_text()
-    body = source[source.index("def deploy_control_plane_commit("):]
-    assert "install_controls_autoprovision(" not in body
-    assert "_install_controls_autoprovision_lane(" in body
 
 
 # A failed release is harmless (2026-11-15): a release whose own runtime guard
@@ -6280,24 +4196,18 @@ def test_release_installs_the_controls_lane_through_the_non_blocking_step():
 _REAL_SUBPROCESS_RUN = subprocess.run
 
 
-def _candidate_release(release: Path, tmp_path: Path, profiles: dict[str, str] | None) -> Path:
-    """A candidate checkout with the repository's own code and an intake unit naming a profile directory."""
+_GUARD_FLAGS = ("PRIVACY_PIPELINE_ENABLED", "PRIVACY_FAIL_CLOSED", "PIPELINE_SYNC_REQUIRED",
+                "RETRIEVAL_REQUIRE_PRIVACY_SAFE_VIDEO")
+
+
+def _candidate_release(release: Path, tmp_path: Path, *, missing: str | None = None) -> None:
+    """A candidate checkout with the repository's own code and an intake unit naming the guard's settings."""
     (release / "deploy" / "systemd").mkdir(parents=True, exist_ok=True)
     if not (release / "src").exists():
         (release / "src").symlink_to(REPO_ROOT / "src", target_is_directory=True)
-    profile_dir = tmp_path / "profiles"
-    catalog = tmp_path / "served" / "catalog.json"
     lines = ["[Service]", "Environment=BLUEPRINT_LAUNCH_PROOF_MODE=production"]
-    if profiles is not None:
-        profile_dir.mkdir(exist_ok=True)
-        for name, text in profiles.items():
-            (profile_dir / name).write_text(text, encoding="utf-8")
-        env_file = tmp_path / "pipeline-control-plane.env"
-        env_file.write_text(f"BLUEPRINT_TASK_EVALUATION_LAUNCH_PROFILE_DIR={profile_dir}\n", encoding="utf-8")
-        lines += [f"Environment=BLUEPRINT_TASK_EVALUATION_LAUNCH_PUBLIC_CATALOG_PATH={catalog}",
-                  f"EnvironmentFile=-{env_file}", f"EnvironmentFile=-{tmp_path / 'absent.env'}"]
+    lines += [f"Environment={flag}=true" for flag in _GUARD_FLAGS if flag != missing]
     (release / "deploy" / "systemd" / "blueprint-pipeline-intake.service").write_text("\n".join(lines) + "\n")
-    return catalog
 
 
 def _only_the_candidate_probe(argv, *args, **kwargs):
@@ -6306,27 +4216,24 @@ def _only_the_candidate_probe(argv, *args, **kwargs):
     return _REAL_SUBPROCESS_RUN(argv, *args, **kwargs)
 
 
-@pytest.mark.parametrize("profiles, status", [(None, "ready"), ({}, "ready"),
-                                              ({"retired.json": "{}"}, "blocked")])
-def test_the_candidate_guard_projects_the_catalog_read_only(tmp_path, profiles, status) -> None:
+@pytest.mark.parametrize("missing, status", [(None, "ready"), ("PRIVACY_FAIL_CLOSED", "blocked")])
+def test_the_candidate_guard_runs_the_candidates_own_runtime_guard_read_only(tmp_path, missing, status) -> None:
     release = tmp_path / "candidate"
-    catalog = _candidate_release(release, tmp_path, profiles)
+    _candidate_release(release, tmp_path, missing=missing)
     drop_in = tmp_path / "dropin" / "90-identity.conf"
     if status == "ready":
+        # The shipped intake unit passes the shipped guard, on this very checkout.
+        release = REPO_ROOT
         receipt = deploy._check_candidate_runtime_guard(release_path=release, intake_runtime_drop_in=drop_in)
         assert receipt["status"] == "ready" and receipt["catalog_rewritten"] is False
-        expected = "not_configured" if profiles is None else "projected"
-        assert receipt["phases"][0]["phase"] == "launch_profile_catalog"
-        assert receipt["phases"][0]["status"] == expected
+        assert receipt["phases"][0]["phase"] == "runtime_guard"
     else:
         with pytest.raises(deploy.ControlPlaneDeployError,
-                           match="^deploy_candidate_runtime_guard_blocked:launch_profile_catalog$") as raised:
+                           match="^deploy_candidate_runtime_guard_blocked:runtime_guard$") as raised:
             deploy._check_candidate_runtime_guard(release_path=release, intake_runtime_drop_in=drop_in)
         row = raised.value.candidate_runtime_guard
-        assert row["phase"] == "launch_profile_catalog"
-        assert any("published_profile_invalid:retired.json" in blocker for blocker in row["blockers"])
-    # The served catalog is never written before the switch.
-    assert not catalog.exists()
+        assert row["phase"] == "runtime_guard"
+        assert "missing_or_false_PRIVACY_FAIL_CLOSED" in row["blockers"]
 
 
 def _deploy_through_main(monkeypatch, tmp_path, arguments) -> dict:
@@ -6344,15 +4251,13 @@ def test_a_blocked_candidate_guard_refuses_before_the_switch(tmp_path, monkeypat
     real_guard = deploy._check_candidate_runtime_guard
     arguments = _stub_host_deploy(monkeypatch, tmp_path, "d" * 40)
     release = Path(os.readlink(arguments["active_link"]))
-    _candidate_release(release, tmp_path, {"broken.json": "{}"})
+    _candidate_release(release, tmp_path, missing="PRIVACY_FAIL_CLOSED")
     monkeypatch.setattr(deploy, "_check_candidate_runtime_guard", real_guard)
     monkeypatch.setattr(deploy.subprocess, "run", _only_the_candidate_probe)
     steps: list[str] = []
     monkeypatch.setattr(deploy, "_move_source_checkout", lambda *_args: steps.append("source"))
     monkeypatch.setattr(deploy, "_retire_unshipped_triggers", lambda _units: steps.append("retire") or [])
     monkeypatch.setattr(deploy, "_restart_units", lambda _units: steps.append("restart") or [])
-    monkeypatch.setattr(deploy, "_drain_agent_execution_before_release_switch",
-                        lambda **_kwargs: steps.append("agent_drain") or {})
     restored: list[str] = []
     real_restore = deploy._restore_path_unit_states_on_deploy_failure
 
@@ -6368,10 +4273,10 @@ def test_a_blocked_candidate_guard_refuses_before_the_switch(tmp_path, monkeypat
     monkeypatch.setattr(deploy, "_restore_path_unit_states_on_deploy_failure", restore)
     blocked = _deploy_through_main(monkeypatch, tmp_path, arguments)
     assert blocked["status"] == "blocked"
-    assert blocked["blockers"] == ["deploy_candidate_runtime_guard_blocked:launch_profile_catalog"]
-    assert blocked["candidate_runtime_guard"]["phase"] == "launch_profile_catalog"
+    assert blocked["blockers"] == ["deploy_candidate_runtime_guard_blocked:runtime_guard"]
+    assert blocked["candidate_runtime_guard"]["phase"] == "runtime_guard"
     assert "release_return" not in blocked
-    # Nothing switched, nothing restarted, the agent was not drained, triggers were restored.
+    # Nothing switched, nothing restarted, triggers were restored.
     assert steps == []
     assert restored == ["restored"]
     assert Path(os.readlink(arguments["active_link"])) == release
@@ -6513,21 +4418,6 @@ def test_a_failed_return_is_reported_once_and_never_retried(tmp_path, monkeypatc
     assert len([step for step in steps if step[0] == "restart"]) == 2
 
 
-def test_a_paid_run_in_flight_stops_the_return_before_any_restart(tmp_path, monkeypatch) -> None:
-    arguments, release, previous, steps = _switching_deploy(monkeypatch, tmp_path, restarts=[
-        deploy.ControlPlaneDeployError(f"deploy_unit_restart_failed:{INTAKE}"),
-    ])
-    checks: list[int] = []
-
-    def in_flight(_runs, _units):
-        checks.append(1)
-        if len(checks) > 2:  # the two checks before the first restart pass; a run appeared after
-            raise deploy.ControlPlaneDeployError(f"deploy_refused_paid_launch_in_restarted_unit:{INTAKE}")
-
-    monkeypatch.setattr(deploy, "_require_in_flight_runs_outside_units", in_flight)
-    blocked = _deploy_through_main(monkeypatch, tmp_path, arguments)
-    assert blocked["release_return"]["failed_step"] == "paid_runs_in_flight"
-    assert len([step for step in steps if step[0] == "restart"]) == 1
 
 
 def test_a_fresh_host_has_no_previous_release_to_return_to(tmp_path, monkeypatch) -> None:

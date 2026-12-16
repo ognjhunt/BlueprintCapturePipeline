@@ -9,7 +9,6 @@ import functools
 import json
 import os
 import re
-import shutil
 import threading
 from collections import namedtuple
 from pathlib import Path
@@ -811,21 +810,12 @@ def test_every_role_ttl_outlives_its_worker_units_start_timeout():
     for role, names in ROLE_WORKER_UNITS.items():
         ttl = disk_budget.ROLE_TTL_SECONDS.get(role, disk_budget.DEFAULT_TTL_SECONDS)
         for name in names:
+            if not (units / name).exists():
+                continue  # the unit of a lane that was removed (2026-12-16); the declared role stays inert
             timeout = _start_timeout_seconds((units / name).read_text(encoding="utf-8"))
             assert ttl >= timeout, f"{role} TTL {ttl}s < {name} TimeoutStartSec {timeout}s"
 
 
-def test_the_launch_dispatcher_outlives_a_scene_configuration_allocator():
-    # The dispatcher gives its allocator child the profile's hard TTL + 300 s, and
-    # hashes and stages the bundle before it and publishes the result after it.
-    # A shorter unit timeout ends an admitted paid run and reaps its allocator.
-    from blueprint_pipeline.task_evaluation_scene_configuration_runtime_budget import (
-        REQUIRED_PARENT_TTL_SECONDS,
-    )
-    unit = Path(__file__).resolve().parents[1] / "deploy" / "systemd" / (
-        "blueprint-task-evaluation-launch-dispatcher.service")
-    timeout = _start_timeout_seconds(unit.read_text(encoding="utf-8"))
-    assert timeout >= REQUIRED_PARENT_TTL_SECONDS + 300 + 3600
 
 
 def test_a_symlinked_lock_is_refused_and_its_target_untouched(tmp_path):
@@ -1065,45 +1055,3 @@ def _cache_fixture_disk_reservation(root):
     )
 
 
-def test_cache_fixture_reservation_keeps_admission_and_history_in_its_installation(
-    tmp_path, monkeypatch
-):
-    from blueprint_pipeline.control_plane_disk_budget import ControlPlaneDiskBudgetError
-    from blueprint_pipeline.host_resident_launch_inputs import configured_launch_input_roots
-
-    roots_before = configured_launch_input_roots(env={})
-    # Use the real small sandbox filesystem; retain the proportional floor.
-    monkeypatch.setenv("BLUEPRINT_CONTROL_PLANE_DISK_FLOOR_BYTES", "0")
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    reserve = _cache_fixture_disk_reservation(tmp_path)
-    reservation = reserve(
-        "g1_checkpoint_cache",
-        target_root=workspace,
-        expected_bytes=4096,
-        minimum_bytes=4096,
-        workspace=workspace,
-        fresh=True,
-        evictor=None,
-    )
-    with reservation:
-        assert reservation.path.parent == tmp_path / "actual-cache-reservation-ledger"
-        entry = json.loads(reservation.path.read_bytes())
-        assert entry["role"] == "g1_checkpoint_cache"
-        assert entry["expected_bytes"] == 4096
-        assert entry["device"] == workspace.stat().st_dev
-        reservation.renew()
-        (workspace / "payload").write_bytes(b"cache bytes")
-        with pytest.raises(ControlPlaneDiskBudgetError, match="disk_budget_exceeded"):
-            reserve(
-                "g1_checkpoint_cache",
-                target_root=workspace,
-                expected_bytes=shutil.disk_usage(workspace).total + 1,
-                evictor=None,
-            )
-    assert not reservation.path.exists()
-    samples = (reservation.reservation_root / "history/g1_checkpoint_cache.jsonl").read_text()
-    sample = json.loads(samples.strip())
-    assert sample["outcome"] == "completed"
-    assert sample["observed_bytes"] > 0
-    assert configured_launch_input_roots(env={}) == roots_before

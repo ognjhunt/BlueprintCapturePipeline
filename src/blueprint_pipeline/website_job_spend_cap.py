@@ -1,13 +1,13 @@
-"""One number: the most one website job may spend (owner decision 2026-11-19, "One cap at $40").
+"""One number: the most one website job may spend (owner decision 2026-12-16, one cap at $75).
 
-Everything a website job spends counts against it: every paid provider (Gemini, Meta SAM, World Labs,
-OpenAI including ARTISAN, Vast) and every retry. The account's monthly limit
+Everything a website job spends counts against it: every paid provider (SpAItial, Gemini,
+OpenAI including ARTISAN) and every retry. The account's monthly limit
 (``account_monthly_spend``) still applies on top. Nothing raises the cap: there are no owner grants and
 no automatic extensions.
 
 The figure lives in one committed file, ``config/website_job_spend_cap.v1.json``. Blueprint-WebApp
 mirrors it byte for byte (``contracts/pipeline/website-job-spend-cap.v1.json``) and enforces it on the
-job's ledger; the Pipeline enforces it on each scene intent. Changing it is a money decision for the
+job's ledger; the Pipeline reads the same figure. Changing it is a money decision for the
 owner, made in a reviewed commit to this file and its mirror.
 
 A file that is missing or does not validate raises ``website_job_spend_cap_unavailable``: money fails

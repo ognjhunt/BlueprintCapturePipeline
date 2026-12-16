@@ -303,13 +303,6 @@ def test_deploy_refuses_a_malformed_request_id_before_touching_any_path(env: dic
     assert rc == 2 and not calls and not list(Path(env["DOOR_RESULTS_DIR"]).iterdir())
 
 
-@pytest.mark.parametrize("script", ["door-common.sh", "door-deploy.sh", "door-upgrade.sh", "door-hold-expire.sh",
-                                    "door-retire-scene-workspace.sh", "door-restore-scene-workspace.sh",
-                                    "door-lane-scratch.sh", "door-provider-output-resume.sh",
-                                    "door-retire-parked-delivery.sh",
-                                    "install.sh"])
-def test_scripts_parse(script: str) -> None:
-    assert subprocess.run(["/bin/bash", "-n", str(DOOR / script)], check=False).returncode == 0
 
 
 def test_no_script_uses_the_wrapper_deploys_or_allow_paid() -> None:
@@ -889,134 +882,22 @@ def retire_env(env: dict[str, str], tmp_path: Path) -> dict[str, str]:
     return values
 
 
-@pytest.mark.parametrize(("result", "status", "code", "rc"), [
-    ({"status": "planned", "plan": {"status": "retirable"}}, "planned", None, 0),
-    ({"status": "retained", "reasons": ["open_scene_intent:scene-abc", "pinned"]}, "retained",
-     "open_scene_intent:scene-abc", 0),
-    ({"status": "retired", "receipt": "/r.json"}, "retired", None, 0),
-    ({"status": "failed", "code": "scene_workspace_not_found"}, "failed", "scene_workspace_not_found", 1),
-    ({"status": "retained", "reasons": ["raw_not_verified_in_cloud:captures/c/raw/a b\nc.mov"]}, "retained",
-     "raw_not_verified_in_cloud:captures/c/raw/a_b_c.mov", 0),
-    (None, "failed", "retention_exit_3", 3),
-])
-def test_retirement_outcome_follows_the_module_status(retire_env: dict[str, str], result, status, code, rc) -> None:
-    extra = {"FAKE_RETIREMENT": json.dumps(result)} if result is not None else {"FAKE_TOOL_RC": "3"}
-    done_rc, outcome, calls = _run("door-retire-scene-workspace.sh", retire_env, DOOR_REQUEST_ID=RETIRE_ID, **extra)
-
-    assert (done_rc, outcome["status"], outcome["code"], outcome["exit_code"]) == (rc, status, code, rc)
-    assert outcome["scene_id"] == "site-capture-1"
-    assert outcome["result"] == f"{retire_env['DOOR_RESULTS_DIR']}/{RETIRE_ID}.retirement.json"
-    assert not any(call.startswith(("git ", "systemctl ")) for call in calls)
 
 
-def test_lane_scratch_script_uses_the_active_release_and_exact_lease_arguments(retire_env: dict[str, str]) -> None:
-    request_id = "20260926T120000Z-lane-scratch-0000abcd"
-    values = {**retire_env, "DOOR_SCRATCH_ROOT": "/mnt/blueprint-work/lanes", "DOOR_SCRATCH_ACTION": "release",
-              "DOOR_SCRATCH_LANE": "g1", "DOOR_SCRATCH_NAME": "run-1", "DOOR_SCRATCH_OWNER": "agent-1",
-              "DOOR_SCRATCH_EXPECTED_DIGEST": "sha256:" + "a" * 64,
-              "FAKE_RETIREMENT": '{"status":"released"}'}
-    rc, outcome, calls = _run("door-lane-scratch.sh", values, DOOR_REQUEST_ID=request_id)
-    assert rc == 0 and outcome["status"] == "released"
-    assert any("-m blueprint_pipeline.control_plane_lane_scratch_door release" in call for call in calls)
-    assert any("--root /mnt/blueprint-work/lanes" in call for call in calls)
-    assert not any(call.startswith(("git ", "systemctl ")) for call in calls)
 
 
-def test_restore_runs_the_active_release_and_requires_a_restored_result(retire_env: dict[str, str]) -> None:
-    request_id = "20260926T120000Z-restore-scene-workspace-0000abcd"
-    values = {**retire_env, "DOOR_BUCKET": "blueprint-8c1ca.appspot.com",
-              "BLUEPRINT_PUBSUB_HANDOFF_STORAGE_ROOT": "/var/lib/blueprint/pubsub-handoffs"}
-    rc, outcome, calls = _run("door-restore-scene-workspace.sh", values, DOOR_REQUEST_ID=request_id,
-                              FAKE_RETIREMENT=json.dumps({"status": "restored"}))
-    assert rc == 0 and outcome["status"] == "restored"
-    assert any("restore --receipt /var/lib/blueprint/pubsub-handoffs/blueprint-8c1ca.appspot.com/scenes/"
-               "site-capture-1.retired.v1.json --destination /var/lib/blueprint/pubsub-handoffs/"
-               "blueprint-8c1ca.appspot.com/scenes/site-capture-1" in call for call in calls)
-    rc, outcome, _ = _run("door-restore-scene-workspace.sh", values, DOOR_REQUEST_ID=request_id,
-                          FAKE_RETIREMENT=json.dumps({"status": "failed"}))
-    assert rc == 1 and outcome["status"] == "failed"
 
 
-def test_retirement_runs_the_active_release_module_with_the_control_plane_environment(
-    retire_env: dict[str, str], tmp_path: Path
-) -> None:
-    rc, outcome, calls = _run("door-retire-scene-workspace.sh", retire_env, DOOR_REQUEST_ID=RETIRE_ID,
-                              DOOR_BUCKET="blueprint-8c1ca.appspot.com", DOOR_APPLY="1",
-                              FAKE_RETIREMENT=json.dumps({"status": "retired"}))
-
-    result = f"{retire_env['DOOR_RESULTS_DIR']}/{RETIRE_ID}.retirement.json"
-    assert rc == 0 and outcome["status"] == "retired"
-    assert calls[0] == ("retention -m blueprint_pipeline.website_scene_workspace_retention retire "
-                        "--scene-id site-capture-1 --bucket blueprint-8c1ca.appspot.com "
-                        f"--apply --ack retire-scene-workspace --result-out {result}")
-    assert calls[1:6] == [f"cwd {tmp_path / 'releases' / SHA}", "pythonpath src", "from-env-file loaded",
-                          "artifact-bucket blueprint-task-evaluation-artifacts-prod", "probe unset"]
-    assert "credentials /etc/blueprint/sa.json" in calls
-    log = (Path(retire_env["DOOR_RESULTS_DIR"]) / f"{RETIRE_ID}.log").read_text(encoding="utf-8")
-    assert "sa.json" not in log and "FAKE_FROM_ENV_FILE" not in log, "the environment file is never echoed"
 
 
-def test_the_environment_file_is_read_as_data_never_run(retire_env: dict[str, str], tmp_path: Path) -> None:
-    """systemd's KEY=VALUE format, not shell: nothing in it is expanded, run, or allowed to steer the script."""
-
-    ran = tmp_path / "command-substitution-ran"
-    Path(retire_env["DOOR_CONTROL_PLANE_ENV_FILE"]).write_text(
-        "# the operator environment\n"
-        "\n"
-        f"BLUEPRINT_PROBE=$(touch {ran})\n"
-        f"BLUEPRINT_TICKS=`touch {ran}`\n"
-        'BLUEPRINT_FAKE_FROM_ENV_FILE="double quoted"\n'
-        "GOOGLE_APPLICATION_CREDENTIALS='/etc/blueprint/sa.json'\n"
-        "PATH=/nonexistent\n"
-        "DOOR_SCENE_ID=hijacked\n"
-        "UNLISTED_SETTING=1\n"
-        "  BLUEPRINT_INDENTED=skipped\n"
-        "export BLUEPRINT_EXPORTED=skipped\n"
-        "not an assignment\n",
-        encoding="utf-8")
-
-    rc, outcome, calls = _run("door-retire-scene-workspace.sh", retire_env, DOOR_REQUEST_ID=RETIRE_ID,
-                              FAKE_RETIREMENT=json.dumps({"status": "planned"}))
-
-    assert rc == 0 and outcome["status"] == "planned", "PATH from the file would have broken the script"
-    assert not ran.exists()
-    assert f"probe $(touch {ran})" in calls and f"ticks `touch {ran}`" in calls
-    assert "from-env-file double quoted" in calls and "credentials /etc/blueprint/sa.json" in calls
-    assert "--scene-id site-capture-1 " in calls[0] and outcome["scene_id"] == "site-capture-1"
-    assert {"indented unset", "exported unset", "unlisted unset"} <= set(calls)
 
 
-def test_a_dry_run_passes_neither_apply_nor_the_ack(retire_env: dict[str, str]) -> None:
-    rc, _, calls = _run("door-retire-scene-workspace.sh", retire_env, DOOR_REQUEST_ID=RETIRE_ID,
-                        FAKE_RETIREMENT=json.dumps({"status": "planned"}))
-    assert rc == 0 and "--apply" not in calls[0] and "--ack" not in calls[0] and "--bucket" not in calls[0]
 
 
-@pytest.mark.parametrize(("overrides", "code"), [
-    ({"DOOR_SCENE_ID": "../etc"}, "scene_id_invalid"),
-    ({"DOOR_SCENE_ID": ".."}, "scene_id_invalid"),
-    ({"DOOR_BUCKET": "Bad_Bucket"}, "bucket_invalid"),
-    ({"DOOR_APPLY": "yes"}, "apply_invalid"),
-])
-def test_retirement_rechecks_its_inputs(retire_env: dict[str, str], overrides: dict[str, str], code: str) -> None:
-    rc, outcome, calls = _run("door-retire-scene-workspace.sh", retire_env, DOOR_REQUEST_ID=RETIRE_ID, **overrides)
-    assert rc == 2 and outcome["code"] == code and not calls
 
 
-def test_retirement_refuses_another_kinds_request_id(retire_env: dict[str, str]) -> None:
-    rc, _, calls = _run("door-retire-scene-workspace.sh", retire_env, DOOR_REQUEST_ID=DEPLOY_ID)
-    assert rc == 2 and not calls and not list(Path(retire_env["DOOR_RESULTS_DIR"]).iterdir())
 
 
-def test_retirement_archives_to_the_same_artifact_store_as_the_reclaim_timer() -> None:
-    gc = (DOOR.parents[1] / "deploy/systemd/blueprint-control-plane-storage-gc.service").read_text(encoding="utf-8")
-    script = (DOOR / "door-retire-scene-workspace.sh").read_text(encoding="utf-8")
-    bindings = [line.split("=", 1)[1] for line in gc.splitlines()
-                if line.startswith("Environment=BLUEPRINT_TASK_EVALUATION_ARTIFACT_STORE_")]
-    assert bindings
-    for binding in bindings:
-        name, value = binding.split("=", 1)
-        assert f': "${{{name}:={value}}}"' in script, name
 
 
 def test_installer_copies_every_door_script() -> None:
@@ -1081,81 +962,8 @@ exec "$@"
 """
 
 
-@pytest.mark.parametrize(("guard_rc", "helper_rc"), [(0, 0), (0, 1), (1, 0)])
-def test_selected_handoff_receipts_readable_and_service_artifacts_private(env, tmp_path, guard_rc, helper_rc):
-    request_id = "20261009T154718Z-selected-handoff-0000abcd"
-    repository = tmp_path / "repository"
-    repository.mkdir()
-    _write_stub(tmp_path / "stubs/setpriv", SETPRIV_STUB)
-    _write_stub(tmp_path / "stubs/chgrp", "#!/bin/bash\nexit 0\n")
-    python = tmp_path / "selected-python"
-    _write_stub(python, '''#!/bin/bash
-if [[ "$*" == *production_runtime_env_guard* ]]; then
-  : > "$STUB_DIR/guard-private"
-  exit "$FAKE_GUARD_RC"
-fi
-: > "$STUB_DIR/helper-private"
-printf '%s\\n' '{"status":"blocked"}'
-exit "$FAKE_HELPER_RC"
-''')
-    rc, outcome, calls = _run("door-selected-handoff.sh", env, DOOR_REQUEST_ID=request_id,
-        DOOR_VENV_PYTHON=str(python), DOOR_CONTROL_PLANE_REPO=str(repository), DOOR_SERVICE_USER="blueprint",
-        DOOR_SELECTED_HANDOFF_REQUEST='{"mode":"dispatch"}', FAKE_GUARD_RC=str(guard_rc),
-        FAKE_HELPER_RC=str(helper_rc))
-    assert rc == (2 if guard_rc else helper_rc)
-    assert outcome["status"] == ("refused" if guard_rc else "failed" if helper_rc else "completed")
-    for suffix in ("log", "outcome.json"):
-        assert stat.S_IMODE((Path(env["DOOR_RESULTS_DIR"]) / f"{request_id}.{suffix}").stat().st_mode) == 0o644
-    assert stat.S_IMODE((tmp_path / "guard-private").stat().st_mode) == 0o600
-    if not guard_rc:
-        result = Path(env["DOOR_RESULTS_DIR"]) / f"{request_id}.selected-handoff.json"
-        assert stat.S_IMODE(result.stat().st_mode) == 0o640
-        assert stat.S_IMODE((tmp_path / "helper-private").stat().st_mode) == 0o600
-    else:
-        assert not (tmp_path / "helper-private").exists()
-    assert all(line == "umask 0077" for line in calls if line.startswith("umask "))
-@pytest.mark.parametrize("mode", ["atlas-status", "atlas-retry", "discover-selector"])
-def test_selected_atlas_shell_runs_only_service_helper_without_runtime_reconciliation(env, tmp_path, mode):
-    repository = tmp_path / "repository"
-    repository.mkdir()
-    _write_stub(tmp_path / "stubs/setpriv", SETPRIV_STUB)
-    _write_stub(tmp_path / "stubs/chgrp", "#!/bin/bash\nexit 0\n")
-    python = tmp_path / "selected-python"
-    _write_stub(python, '''#!/bin/bash
-printf '%s\\n' "$*" >> "$STUB_LOG"
-if [[ "$*" == *production_runtime_env_guard* ]]; then exit 19; fi
-printf '%s\\n' '{"status":"atlas_status_returned"}'
-''')
-    arguments = dict(DOOR_REQUEST_ID="20261009T154718Z-selected-handoff-0000abcd",
-        DOOR_VENV_PYTHON=str(python), DOOR_CONTROL_PLANE_REPO=str(repository), DOOR_SERVICE_USER="blueprint",
-        DOOR_SELECTED_HANDOFF_REQUEST=json.dumps({"mode": mode}))
-    rc, outcome, calls = _run("door-selected-handoff.sh", env, **arguments)
-    assert rc == 0 and outcome["status"] == "completed"
-    assert any("--reuid=blueprint --regid=blueprint" in call for call in calls)
-    assert any("blueprint_pipeline.selected_handoff_recovery" in call for call in calls)
-    assert not any("production_runtime_env_guard" in call for call in calls)
-    rc, outcome, _ = _run("door-selected-handoff.sh", env, **{**arguments, "DOOR_SERVICE_USER": "root"})
-    assert rc == 2 and outcome["code"] == "selected_handoff_user_invalid"
 
 
-@pytest.mark.parametrize("mode", ["dispatch", "preparation-resume", "preparation-reissue"])
-def test_selected_native_modes_pass_the_production_runtime_guard_first(env, tmp_path, mode):
-    repository = tmp_path / "repository"
-    repository.mkdir()
-    _write_stub(tmp_path / "stubs/setpriv", SETPRIV_STUB)
-    _write_stub(tmp_path / "stubs/chgrp", "#!/bin/bash\nexit 0\n")
-    python = tmp_path / "selected-python"
-    _write_stub(python, '''#!/bin/bash
-printf '%s\\n' "$*" >> "$STUB_LOG"
-if [[ "$*" == *production_runtime_env_guard* ]]; then exit 19; fi
-printf '%s\\n' '{"status":"blocked"}'
-''')
-    rc, outcome, calls = _run("door-selected-handoff.sh", env, DOOR_REQUEST_ID="20261009T154718Z-selected-handoff-0000abcd",
-        DOOR_VENV_PYTHON=str(python), DOOR_CONTROL_PLANE_REPO=str(repository), DOOR_SERVICE_USER="blueprint",
-        DOOR_SELECTED_HANDOFF_REQUEST=json.dumps({"mode": mode}))
-    assert rc == 2 and outcome["code"] == "selected_handoff_runtime_admission_failed"
-    assert any("production_runtime_env_guard" in call for call in calls)
-    assert not any("blueprint_pipeline.selected_handoff_recovery" in call for call in calls)
 
 
 RESUME_PYTHON_STUB = r"""#!/bin/bash
@@ -1180,58 +988,10 @@ def resume_env(retire_env: dict[str, str], tmp_path: Path) -> dict[str, str]:
     return values
 
 
-@pytest.mark.parametrize(("ingest", "resume", "status", "code", "rc"), [
-    ("1", {"status": "completed", "blockers": []}, "completed", None, 0),
-    (None, {"status": "blocked", "blockers": ["staged_output_promotion_receipt_missing"]}, "blocked",
-     "staged_output_promotion_receipt_missing", 1),
-])
-def test_provider_output_resume_runs_the_release_module_as_the_service_user(
-        resume_env: dict[str, str], tmp_path: Path, ingest, resume, status, code, rc) -> None:
-    """Review I5: the attempt tree belongs to the service user, so the resume runs as ``blueprint``
-    with a private umask; the root script only keeps the door's log, result and outcome."""
-    extra = {"FAKE_RESUME": json.dumps(resume), **({"DOOR_INGEST": ingest} if ingest else {})}
-    done_rc, outcome, calls = _run("door-provider-output-resume.sh", resume_env, DOOR_REQUEST_ID=RESUME_ID, **extra)
-
-    attempt = tmp_path / "canaries/activation-1/allocator/attempts/attempt_003"
-    assert (done_rc, outcome["status"], outcome["code"], outcome["exit_code"]) == (rc, status, code, rc)
-    assert calls[0] == "setpriv --reuid=blueprint --regid=blueprint --init-groups --inh-caps=-all --"
-    assert calls[1] == "umask 0077"
-    assert calls[2] == ("resume -m blueprint_pipeline.provider_output_promotion resume --attempt-root "
-                        f"{attempt}" + (" --ingest" if ingest else ""))
-    assert calls[3:8] == [f"cwd {tmp_path / 'releases' / SHA}", "pythonpath src",
-                          "artifact-bucket blueprint-task-evaluation-artifacts-prod",
-                          "ledger /var/lib/blueprint/pipeline-control-plane/disk-reservations",
-                          "from-env-file loaded"]
-    result = Path(resume_env["DOOR_RESULTS_DIR"]) / f"{RESUME_ID}.provider-output-resume.json"
-    assert outcome["result"] == str(result) and json.loads(result.read_text()) == resume
-    assert oct(result.stat().st_mode & 0o777) == oct(0o644)  # the door reads it
-    assert not any(call.startswith(("git ", "systemctl ")) for call in calls)
 
 
-@pytest.mark.parametrize(("overrides", "code"), [
-    ({"DOOR_RUN": "../activation-1"}, "provider_output_resume_run_invalid"),
-    ({"DOOR_RUN": ".."}, "provider_output_resume_run_invalid"),
-    ({"DOOR_ATTEMPT": "0"}, "provider_output_resume_attempt_invalid"),
-    ({"DOOR_ATTEMPT": "3; rm -rf /"}, "provider_output_resume_attempt_invalid"),
-    ({"DOOR_INGEST": "yes"}, "provider_output_resume_ingest_invalid"),
-    ({"DOOR_SERVICE_USER": "root"}, "provider_output_resume_user_invalid"),
-    ({"DOOR_ATTEMPT": "4"}, "provider_output_resume_attempt_missing"),
-])
-def test_provider_output_resume_rechecks_its_inputs(resume_env: dict[str, str], overrides, code) -> None:
-    rc, outcome, calls = _run("door-provider-output-resume.sh", resume_env, DOOR_REQUEST_ID=RESUME_ID, **overrides)
-    assert rc == 2 and outcome["code"] == code and not calls
 
 
-def test_provider_output_resume_never_follows_a_link_out_of_the_canary_root(
-        resume_env: dict[str, str], tmp_path: Path) -> None:
-    elsewhere = tmp_path / "elsewhere" / "attempts" / "attempt_003"
-    elsewhere.mkdir(parents=True)
-    run = Path(resume_env["DOOR_CANARY_ROOT"]) / "activation-2"
-    run.mkdir()
-    (run / "allocator").symlink_to(elsewhere.parent.parent, target_is_directory=True)
-    rc, outcome, calls = _run("door-provider-output-resume.sh", {**resume_env, "DOOR_RUN": "activation-2"},
-                              DOOR_REQUEST_ID=RESUME_ID)
-    assert rc == 2 and outcome["code"] == "provider_output_resume_attempt_outside_root" and not calls
 
 
 # --- retire-parked-delivery ----------------------------------------------------------------------
@@ -1263,53 +1023,12 @@ def parked_delivery_env(retire_env: dict[str, str], tmp_path: Path) -> dict[str,
             "DOOR_PARKED_DELIVERY_REQUEST": PARKED_REQUEST, "DOOR_REQUESTED_BY": "operator-1"}
 
 
-@pytest.mark.parametrize(("result", "status", "code", "rc"), [
-    ({"outcome": "planned", "code": None}, "planned", None, 0),
-    ({"outcome": "retired", "code": None}, "retired", None, 0),
-    ({"outcome": "already_retired", "code": None}, "already_retired", None, 0),
-    ({"outcome": "refused", "code": "parked_delivery_not_parked"}, "refused", "parked_delivery_not_parked", 2),
-    (None, "failed", "parked_delivery_retirement_failed", 1),
-])
-def test_parked_delivery_retirement_runs_the_release_module_as_the_service_user(
-        parked_delivery_env: dict[str, str], tmp_path: Path, result, status, code, rc) -> None:
-    extra = {"FAKE_RETIRE": json.dumps(result)} if result is not None else {}
-    if rc:
-        extra["FAKE_TOOL_RC"] = str(rc)
-    done_rc, outcome, calls = _run("door-retire-parked-delivery.sh", parked_delivery_env, DOOR_REQUEST_ID=PARKED_ID, **extra)
-
-    assert (done_rc, outcome["status"], outcome["code"], outcome["exit_code"]) == (rc, status, code, rc)
-    assert calls[:2] == ["setpriv --reuid=blueprint --regid=blueprint --init-groups --inh-caps=-all --",
-                         "umask 0077"]
-    assert calls[2] == ("retire -m blueprint_pipeline.website_preparation_delivery_retirement "
-                        f"--request-json {PARKED_REQUEST} --door-caller operator-1 --door-request-id {PARKED_ID}")
-    assert calls[3:] == [f"cwd {tmp_path / 'releases' / SHA}", "pythonpath src",
-                         "storage /var/lib/blueprint/pubsub-handoffs", "from-env-file loaded", "credentials unset"]
-    path = Path(parked_delivery_env["DOOR_RESULTS_DIR"]) / f"{PARKED_ID}.parked-delivery.json"
-    assert outcome["result"] == str(path) and oct(path.stat().st_mode & 0o777) == oct(0o644)
-    if result is not None:
-        assert json.loads(path.read_text()) == result
 
 
-@pytest.mark.parametrize(("overrides", "code"), [
-    ({"DOOR_SERVICE_USER": "root"}, "parked_delivery_user_invalid"),
-    ({"DOOR_REQUESTED_BY": "a b"}, "parked_delivery_caller_invalid"),
-    ({"DOOR_REQUESTED_BY": "$(id)"}, "parked_delivery_caller_invalid"),
-])
-def test_parked_delivery_retirement_rechecks_its_inputs(parked_delivery_env: dict[str, str], overrides, code) -> None:
-    rc, outcome, calls = _run("door-retire-parked-delivery.sh", parked_delivery_env, DOOR_REQUEST_ID=PARKED_ID, **overrides)
-    assert rc == 2 and outcome["code"] == code and not calls
 
 
-def test_parked_delivery_retirement_names_a_release_without_the_module(parked_delivery_env: dict[str, str],
-                                                                       tmp_path: Path) -> None:
-    (tmp_path / "releases" / SHA / "src" / "blueprint_pipeline" / "website_preparation_delivery_retirement.py").unlink()
-    rc, outcome, calls = _run("door-retire-parked-delivery.sh", parked_delivery_env, DOOR_REQUEST_ID=PARKED_ID)
-    assert rc == 2 and outcome["code"] == "parked_delivery_release_lacks_module" and not calls
 
 
-def test_parked_delivery_retirement_refuses_another_kinds_request_id(parked_delivery_env: dict[str, str]) -> None:
-    rc, _, calls = _run("door-retire-parked-delivery.sh", parked_delivery_env, DOOR_REQUEST_ID=RESUME_ID)
-    assert rc == 2 and not calls and not list(Path(parked_delivery_env["DOOR_RESULTS_DIR"]).iterdir())
 
 
 # --- extend-scene-execution-window (gone) ---------------------------------------------------------

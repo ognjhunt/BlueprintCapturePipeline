@@ -5,7 +5,7 @@ Hermetic like ``test_website_company_clip``: temporary capture roots, real local
 synthetic clips, fakes for the WebApp, the store and the bucket. Nothing is paid for.
 """
 # Covers: src/blueprint_pipeline/website_company_clip.py
-# Covers: src/blueprint_pipeline/website_atlas_preview_http.py
+# Covers: src/blueprint_pipeline/website_company_clip_http.py
 # Covers: src/blueprint_pipeline/sharing_statement.py
 from __future__ import annotations
 
@@ -334,14 +334,14 @@ def test_the_pass_stops_for_a_hold_and_keeps_to_its_time_budget(tmp_path, monkey
     assert counts == {"published": 1, "deferred": 1, "stopped_time_budget": 1}
 
 
-def test_the_atlas_preview_pass_hands_its_stop_check_to_the_clip_pass(monkeypatch, tmp_path):
-    from blueprint_pipeline import website_atlas_preview
+def test_the_website_tick_hands_its_stop_check_to_the_clip_pass(monkeypatch, tmp_path):
+    from blueprint_pipeline import website_tick
     seen = {}
     monkeypatch.setattr(clip, "tick", lambda root, **kw: seen.update(kw) or {"current": 1})
 
     def stop():
         return None
-    assert website_atlas_preview.company_clip_tick(tmp_path, stop) == {"current": 1}
+    assert website_tick.company_clip_tick(tmp_path, stop) == {"current": 1}
     assert seen == {"stop_reason": stop}
 
 
@@ -406,16 +406,17 @@ def _app(capture: Path, world: World, monkeypatch, *, storage_root: bool = True)
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from blueprint_pipeline import website_atlas_preview_http as http
+    from blueprint_pipeline import website_capture_store as store
+    from blueprint_pipeline import website_company_clip_http as http
 
     def admission(request: Request):
         request.state.intake_client_id = request.headers.get("x-test-client", "")
     app = FastAPI()
-    http.register_website_atlas_preview_routes(app, require_admission=admission)
+    http.register_website_company_clip_routes(app, require_admission=admission)
     if storage_root:
-        monkeypatch.setenv(http.HANDOFF_STORAGE_ROOT_ENV, str(capture.parents[4]))
+        monkeypatch.setenv(store.HANDOFF_STORAGE_ROOT_ENV, str(capture.parents[4]))
     else:
-        monkeypatch.delenv(http.HANDOFF_STORAGE_ROOT_ENV, raising=False)
+        monkeypatch.delenv(store.HANDOFF_STORAGE_ROOT_ENV, raising=False)
     real = clip.open_company_clip
     bucket = _Bucket(world.objects)
     monkeypatch.setattr(clip, "open_company_clip", lambda **kw: real(**kw, client=bucket, bucket="b"))

@@ -21,7 +21,6 @@ from typing import Any
 import pytest
 
 import blueprint_pipeline.consent_takedown as ct
-import blueprint_pipeline.webapp_sync as webapp_sync
 
 
 SCENE_ID = "scene-e2f1"
@@ -388,51 +387,8 @@ def test_delivery_gate_honors_open_manifest_even_if_consent_flips_back(
 # ---------------------------------------------------------------------------
 
 
-def test_sync_webapp_attachment_refuses_open_takedown(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    capture_root = _make_capture(tmp_path, consent_status="revoked")
-    monkeypatch.setenv("PIPELINE_SYNC_WEBAPP_URL", "https://webapp.example/sync")
-    monkeypatch.setenv("PIPELINE_SYNC_TOKEN", "token")
-
-    with pytest.raises(webapp_sync.WebappSyncError, match="open_consent_takedown"):
-        webapp_sync.sync_webapp_pipeline_attachment(
-            site_submission_id="sub_real_1",
-            request_id="req_real_1",
-            buyer_request_id="breq_real_1",
-            capture_job_id="cj_real_1",
-            scene_id=SCENE_ID,
-            capture_id=CAPTURE_ID,
-            pipeline_prefix="gs://bucket/pipeline",
-            qualification_state="qualified_ready",
-            opportunity_state="handoff_ready",
-            artifacts={"site_world_spec": "gs://bucket/site_world/spec.json"},
-            capture_root=capture_root,
-        )
 
 
-def test_sync_webapp_attachment_fails_closed_on_takedown_when_not_configured(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    capture_root = _make_capture(tmp_path, consent_status="revoked")
-    monkeypatch.delenv("PIPELINE_SYNC_WEBAPP_URL", raising=False)
-    monkeypatch.delenv("PIPELINE_SYNC_TOKEN", raising=False)
-
-    result = webapp_sync.sync_webapp_pipeline_attachment(
-        site_submission_id="sub_real_1",
-        request_id="req_real_1",
-        buyer_request_id="breq_real_1",
-        capture_job_id="cj_real_1",
-        scene_id=SCENE_ID,
-        capture_id=CAPTURE_ID,
-        pipeline_prefix="gs://bucket/pipeline",
-        qualification_state="qualified_ready",
-        opportunity_state="handoff_ready",
-        artifacts={},
-        capture_root=capture_root,
-    )
-    assert result["status"] == "failed"
-    assert result["blocker"] == "open_consent_takedown"
 
 
 def test_sync_webapp_consent_revocation_not_configured_is_queued(

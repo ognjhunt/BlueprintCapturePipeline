@@ -8,7 +8,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import sys
 import time
 from pathlib import Path
@@ -1173,153 +1172,16 @@ def test_every_launched_unit_is_a_named_service_the_door_can_inspect(config: Doo
         assert UNIT_NAME.fullmatch(_result(config, request_id)["unit"])
 
 
-@pytest.mark.parametrize(("body", "extra_env"), [
-    ({"kind": "retire-scene-workspace", "scene_id": "site-capture-with-a-long-name-1"}, {}),
-    ({"kind": "retire-scene-workspace", "scene_id": "s", "bucket": "blueprint-8c1ca.appspot.com", "apply": True},
-     {"DOOR_BUCKET": "blueprint-8c1ca.appspot.com", "DOOR_APPLY": "1"}),
-])
-def test_retire_scene_workspace_launches_a_bounded_sandboxed_service(config: DoorConfig, body: dict,
-                                                                   extra_env: dict) -> None:
-    request_id = _spooled(config, body)
-    runner = FakeRunner()
-    process_spool(config, runner=runner)
-
-    label = hashlib.sha256(body["scene_id"].encode("utf-8")).hexdigest()[:12]
-    unit = f"blueprint-operator-door-retire-{label}-{request_id[-8:]}.service"
-    results = str(Path(config.spool_root) / "results")
-    env = {"DOOR_REQUEST_ID": request_id, "DOOR_RESULTS_DIR": results, "DOOR_VENV_PYTHON": DoorConfig().venv_python,
-           "DOOR_SCENE_ID": body["scene_id"], **extra_env}
-    assert [call for call in runner.calls if call[0] == "systemd-run"] == [[
-        "systemd-run", f"--unit={unit}", "--collect", "--service-type=exec",
-        "--property=TimeoutStartSec=2h", "--setenv=PYTHONDONTWRITEBYTECODE=1", "--property=RuntimeMaxSec=2h",
-        "--property=ProtectSystem=strict", "--property=PrivateTmp=yes", "--property=NoNewPrivileges=yes",
-        "--property=PrivateDevices=yes", "--property=ProtectHome=yes",
-        "--property=ProtectKernelTunables=yes", "--property=ProtectControlGroups=yes",
-        "--property=CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_CHOWN CAP_SYS_PTRACE",
-        "--property=AmbientCapabilities=CAP_DAC_OVERRIDE",
-        "--property=ReadWritePaths=/var/lib/blueprint/pubsub-handoffs "
-        "/var/lib/blueprint/pipeline-control-plane/disk-reservations "
-        f"/var/lib/blueprint/pipeline-control-plane/storage-pins {results}",
-        *(f"--setenv={key}={value}" for key, value in env.items()),
-        "--", "/bin/bash", "/opt/blueprint/operator-door/door-retire-scene-workspace.sh",
-    ]]
-    assert _result(config, request_id) == {**_result(config, request_id), "status": "launched", "unit": unit}
-    # A retirement is not a deploy: it neither waits for nor blocks one.
-    assert not any(call[:2] == ["systemctl", "list-units"] for call in runner.calls)
 
 
-def test_a_retirement_unit_never_names_its_scene(config: DoorConfig) -> None:
-    """A scene id is caller text; in a unit name it could match `blueprint-*deploy*` and block deploys."""
-
-    request_id = _spooled(config, {"kind": "retire-scene-workspace", "scene_id": "site-deploy-1"})
-    process_spool(config, runner=FakeRunner())
-
-    unit = _result(config, request_id)["unit"]
-    assert "deploy" not in unit and "site" not in unit
-    assert re.fullmatch(r"blueprint-operator-door-retire-[0-9a-f]{12}-[0-9a-f]{8}\.service", unit)
 
 
-def test_restore_launches_the_active_release_in_a_bounded_sandbox(config: DoorConfig) -> None:
-    request_id = _spooled(config, {"kind": "restore-scene-workspace", "scene_id": "scene-1",
-                                   "bucket": "blueprint-8c1ca.appspot.com"})
-    runner = FakeRunner()
-    process_spool(config, runner=runner)
-    [call] = [row for row in runner.calls if row[0] == "systemd-run"]
-    assert call[1].startswith("--unit=blueprint-operator-door-restore-")
-    assert "--property=RuntimeMaxSec=2h" in call
-    assert "--property=ProtectHome=yes" in call
-    assert "--setenv=DOOR_BUCKET=blueprint-8c1ca.appspot.com" in call
-    assert call[-1] == "/opt/blueprint/operator-door/door-restore-scene-workspace.sh"
-    assert _result(config, request_id)["status"] == "launched"
 
 
-def test_lane_scratch_renew_launches_only_the_configured_root(config: DoorConfig) -> None:
-    request_id = _spooled(config, {"kind": "lane-scratch", "action": "renew", "root": "inputs",
-                                   "lane": "g1", "name": "run-1", "owner": "agent-1",
-                                   "expected_digest": "sha256:" + "a" * 64, "ttl_seconds": 3600})
-    runner = FakeRunner()
-    process_spool(config, runner=runner)
-    [call] = [row for row in runner.calls if row[0] == "systemd-run"]
-    assert "--property=RuntimeMaxSec=2min" in call
-    assert "--property=ProtectSystem=strict" in call
-    assert "--property=ReadWritePaths=/var/lib/blueprint/task-evaluation-inputs/lanes " \
-           + str(Path(config.spool_root) / "results") in call
-    assert "--setenv=DOOR_SCRATCH_ROOT=/var/lib/blueprint/task-evaluation-inputs/lanes" in call
-    assert "--setenv=DOOR_SCRATCH_LANE=g1" in call
-    assert "--setenv=DOOR_SCRATCH_ACTION=renew" in call
-    assert call[-1] == "/opt/blueprint/operator-door/door-lane-scratch.sh"
-    assert _result(config, request_id)["status"] == "launched"
 
 
-def test_provider_output_resume_launches_the_release_module(config: DoorConfig) -> None:
-    """Review I5: the transient unit is sandboxed to the canary tree, the disk ledger and its
-    result; the script runs the active release's resume as ``blueprint`` with a private umask."""
-    request_id = _spooled(config, {"kind": "provider-output-resume", "run": "activation-1", "attempt": 3,
-                                   "ingest": True})
-    runner = FakeRunner()
-    process_spool(config, runner=runner)
-
-    [call] = [row for row in runner.calls if row[0] == "systemd-run"]
-    label = hashlib.sha256(b"activation-1/3").hexdigest()[:12]
-    unit = f"blueprint-operator-door-output-resume-{label}-{request_id[-8:]}.service"
-    results = str(Path(config.spool_root) / "results")
-    canaries = "/var/lib/blueprint/pipeline-control-plane/task-evaluation-policy-canaries"
-    assert call[1] == f"--unit={unit}"
-    assert "--property=RuntimeMaxSec=2h" in call and "--property=TimeoutStartSec=2h" in call
-    for sandbox in ("ProtectSystem=strict", "PrivateTmp=yes", "NoNewPrivileges=yes", "PrivateDevices=yes",
-                    "ProtectHome=yes", "ProtectKernelTunables=yes", "ProtectControlGroups=yes"):
-        assert f"--property={sandbox}" in call, sandbox
-    assert (f"--property=ReadWritePaths={canaries} "
-            f"/var/lib/blueprint/pipeline-control-plane/disk-reservations {results}") in call
-    for value in (f"DOOR_CANARY_ROOT={canaries}", "DOOR_RUN=activation-1", "DOOR_ATTEMPT=3", "DOOR_INGEST=1",
-                  "DOOR_SERVICE_USER=blueprint", "DOOR_CONTROL_PLANE_REPO=/opt/blueprint/task-evaluation-control-plane"):
-        assert f"--setenv={value}" in call, value
-    assert call[-1] == "/opt/blueprint/operator-door/door-provider-output-resume.sh"
-    assert _result(config, request_id) == {**_result(config, request_id), "status": "launched", "unit": unit}
-    # Without ingest the script is told nothing more; a resume never waits for or blocks a deploy.
-    plain = _spooled(config, {"kind": "provider-output-resume", "run": "activation-1", "attempt": 3})
-    runner = FakeRunner()
-    process_spool(config, runner=runner)
-    [call] = [row for row in runner.calls if row[0] == "systemd-run"]
-    assert not any(value.startswith("--setenv=DOOR_INGEST") for value in call)
-    assert not any(row[:2] == ["systemctl", "list-units"] for row in runner.calls)
-    assert _result(config, plain)["status"] == "launched"
 
 
-@pytest.mark.parametrize("apply", [False, True])
-def test_parked_delivery_retirement_launches_the_release_module(config: DoorConfig, apply: bool) -> None:
-    """One 5 min unit named by a hash of the capture and the mode, with no network and every secret
-    hidden; only that capture, the delivery index beside the captures and the result are writable."""
-    capture = "bucket/scenes/site-a/captures/walkthrough-a"
-    body = {"kind": "retire-parked-delivery", "capture": capture, "approval_evidence": "owner: retire the 7",
-            "apply": apply}
-    request_id = _spooled(config, body)
-    runner = FakeRunner()
-    process_spool(config, runner=runner)
-
-    [call] = [row for row in runner.calls if row[0] == "systemd-run"]
-    label = hashlib.sha256((capture + ("/apply" if apply else "/plan")).encode()).hexdigest()[:12]
-    unit = f"blueprint-operator-door-parked-delivery-{label}-{request_id[-8:]}.service"
-    assert call[1] == f"--unit={unit}" and "owner" not in unit
-    assert "--property=RuntimeMaxSec=5min" in call
-    for sandbox in ("ProtectSystem=strict", "PrivateTmp=yes", "NoNewPrivileges=yes", "PrivateDevices=yes",
-                    "ProtectHome=yes", "UMask=0077", "PrivateNetwork=yes", "RestrictAddressFamilies=AF_UNIX"):
-        assert f"--property={sandbox}" in call, sandbox
-    results = str(Path(config.spool_root) / "results")
-    # The capture path is optional ("-"): a retired workspace leaves only its hint (2026-11-06, 226/NAMESPACE).
-    assert (f"--property=ReadWritePaths=-/var/lib/blueprint/pubsub-handoffs/{capture} "
-            f"/var/lib/blueprint/pubsub-handoffs/.website_preparation_pending {results}") in call
-    # The script records who asked; the runner must pass the authenticated caller (2026-11-06: it did not).
-    assert "--setenv=DOOR_REQUESTED_BY=cloud" in call
-    [hidden] = [value.removeprefix("--property=InaccessiblePaths=").split() for value in call
-                if value.startswith("--property=InaccessiblePaths=")]
-    assert hidden == [f"-{path}" for path in config.hidden_paths]
-    assert "--setenv=DOOR_SERVICE_USER=blueprint" in call
-    [request] = [value.removeprefix("--setenv=DOOR_PARKED_DELIVERY_REQUEST=") for value in call
-                 if value.startswith("--setenv=DOOR_PARKED_DELIVERY_REQUEST=")]
-    assert json.loads(request) == body
-    assert call[-1] == "/opt/blueprint/operator-door/door-retire-parked-delivery.sh"
-    assert _result(config, request_id)["status"] == "launched"
 
 
 def test_canonical_provenance_is_staged_private_and_not_in_environment(config: DoorConfig) -> None:
@@ -1382,34 +1244,6 @@ def test_canonical_provenance_cannot_replace_existing_results_symlink(config: Do
 _PRIOR_SELECTED = "20261009T154718Z-selected-handoff-9ef60661"
 
 
-@pytest.mark.parametrize("mode", ["atlas-status", "atlas-retry", "preparation-resume", "preparation-reissue",
-                                  "discover-selector"])
-def test_selected_atlas_runner_keeps_service_user_and_only_exact_job_write_path(config, mode):
-    from tests.test_operator_door_requests import _selected_request
-    body = {**_selected_request(), "mode": mode}
-    if mode in {"atlas-retry", "preparation-resume", "preparation-reissue"}:
-        body["atlas_status_digest"] = "sha256:" + "c" * 64
-    if mode == "discover-selector":
-        fields = {"kind", "mode", "bucket", "scene_id", "capture_id", "marker_generation"}
-        body = {key: value for key, value in body.items() if key in fields}
-    request_id = _spooled(config, body)
-    runner = FakeRunner()
-    process_spool(config, runner=runner)
-    assert _result(config, request_id)["status"] == "launched"
-    launch = next(call for call in runner.calls if call[0] == "systemd-run")
-    env = dict(part.removeprefix("--setenv=").split("=", 1) for part in launch if part.startswith("--setenv="))
-    assert env["DOOR_SERVICE_USER"] == "blueprint"
-    assert json.loads(env["DOOR_SELECTED_HANDOFF_REQUEST"]) == body
-    writable = str(Path(config.spool_root) / "results")
-    if mode == "atlas-retry":
-        writable += (f" /var/lib/blueprint/pubsub-handoffs/{body['bucket']}/scenes/{body['scene_id']}"
-                     f"/captures/{body['capture_id']}/pipeline/atlas")
-    if mode in {"preparation-resume", "preparation-reissue"}:
-        writable += " /var/lib/blueprint"
-    assert f"--property=ReadWritePaths={writable}" in launch
-    assert "--property=ReadWritePaths=/var/lib/blueprint" not in launch
-    assert "--property=ProtectSystem=strict" in launch
-    assert launch[-1].endswith("door-selected-handoff.sh")
 
 
 def _preclaim_evidence(config, *, native_status="capture_owner_observation_unavailable_retryable", prior=_PRIOR_SELECTED):
@@ -1434,130 +1268,10 @@ def _preclaim_evidence(config, *, native_status="capture_owner_observation_unava
     return {**selection, "resume_request_id": prior}, native_path, outcome_path
 
 
-@pytest.mark.parametrize("launch_rc", [0, 1])
-@pytest.mark.parametrize("native_status", [
-    "capture_owner_observation_unavailable_retryable",
-    "capture_source_membership_unavailable_retryable",
-])
-def test_selected_preclaim_recovery_is_linked_exclusive_and_keeps_original_evidence(config, monkeypatch, launch_rc, native_status):
-    import operator_door.spool_runner as module
-
-    body, native_path, outcome_path = _preclaim_evidence(config, native_status=native_status)
-    before = (native_path.read_bytes(), outcome_path.read_bytes())
-    syncs = []
-    real_fsync = os.fsync
-    def sync(fd):
-        syncs.append(os.fstat(fd).st_mode)
-        real_fsync(fd)
-    monkeypatch.setattr(module.os, "fsync", sync)
-    request_id = _spooled(config, body)
-    runner = FakeRunner(systemd_run_rc=launch_rc)
-    process_spool(config, runner=runner)
-    launch = next(call for call in runner.calls if call[0] == "systemd-run")
-    env = dict(part.removeprefix("--setenv=").split("=", 1) for part in launch if part.startswith("--setenv="))
-    assert json.loads(env["DOOR_SELECTED_HANDOFF_REQUEST"]) == {key: value for key, value in body.items() if key != "resume_request_id"}
-    marker_path = native_path.parent / f"{_PRIOR_SELECTED}.selected-handoff-recovery.json"
-    marker = json.loads(marker_path.read_text())
-    assert marker["request_id"] == request_id and marker["prior_request_id"] == _PRIOR_SELECTED
-    assert marker["selector_sha256"] == json.loads(before[0])["selector_sha256"]
-    assert marker_path.stat().st_mode & 0o777 == 0o600
-    import stat
-    assert any(stat.S_ISREG(mode) for mode in syncs) and any(stat.S_ISDIR(mode) for mode in syncs)
-    assert (native_path.read_bytes(), outcome_path.read_bytes()) == before
-    second_id = _spooled(config, body)
-    runner.calls.clear()
-    process_spool(config, runner=runner)
-    assert not any(call[0] == "systemd-run" for call in runner.calls)
-    assert _result(config, second_id)["code"] == "selected_handoff_recovery_already_consumed"
-    assert json.loads(marker_path.read_text()) == marker
 
 
-@pytest.mark.parametrize("mutation", [
-    "schema", "completed", "postlease", "unknown", "status_list", "status_dict", "hash", "admission", "membership", "disposition", "mode",
-    "blockers", "outcome_schema", "outcome_status", "outcome_code", "outcome_exit_bool", "outcome_path",
-    "missing", "symlink", "writable", "oversize", "duplicate", "nonfinite", "foreign_owner", "self",
-])
-def test_selected_preclaim_recovery_refuses_untrusted_or_ineligible_evidence(config, monkeypatch, mutation):
-    body, native_path, outcome_path = _preclaim_evidence(config)
-    native = json.loads(native_path.read_text())
-    outcome = json.loads(outcome_path.read_text())
-    changes = {"schema": ("schema_version", "wrong"), "completed": ("status", "native_handler_returned"),
-               "postlease": ("native_status", "provider_failed_retryable"), "unknown": ("native_status", "unknown"),
-               "status_list": ("native_status", []), "status_dict": ("native_status", {}),
-               "hash": ("selector_sha256", "0" * 64), "admission": ("current_admission_verified", False),
-               "membership": ("source_membership_verified", False), "disposition": ("native_disposition", "terminal_success"),
-               "mode": ("mode", "inspect"), "blockers": ("blockers", [])}
-    outcome_changes = {"outcome_schema": ("schema", "wrong"), "outcome_status": ("status", "completed"),
-                       "outcome_code": ("code", "script_exited_early"), "outcome_exit_bool": ("exit_code", True),
-                       "outcome_path": ("result", "/other/result")}
-    if mutation in changes:
-        key, value = changes[mutation]
-        native[key] = value
-        native_path.write_text(json.dumps(native))
-    if mutation in outcome_changes:
-        key, value = outcome_changes[mutation]
-        outcome[key] = value
-        outcome_path.write_text(json.dumps(outcome))
-    if mutation == "missing":
-        native_path.unlink()
-    if mutation == "symlink":
-        native_path.unlink()
-        native_path.symlink_to(outcome_path)
-    if mutation == "writable":
-        native_path.chmod(0o660)
-    if mutation == "oversize":
-        native_path.write_text(" " * 16385)
-    if mutation == "duplicate":
-        native_path.write_text('{"x": 1, "x": 2}')
-    if mutation == "nonfinite":
-        native_path.write_text('{"x": NaN}')
-    if mutation == "foreign_owner":
-        import operator_door.spool_runner as module
-        real_fstat = os.fstat
-        from types import SimpleNamespace
-        def foreign(fd):
-            info = real_fstat(fd)
-            return SimpleNamespace(st_uid=info.st_uid + 1, st_mode=info.st_mode, st_size=info.st_size, st_nlink=info.st_nlink)
-        monkeypatch.setattr(module.os, "fstat", foreign)
-    request_id = _spooled(config, body)
-    if mutation == "self":
-        pending = Path(config.spool_root) / "pending" / f"{request_id}.json"
-        document = json.loads(pending.read_text())
-        document["request"]["resume_request_id"] = request_id
-        pending.write_text(json.dumps(document))
-    runner = FakeRunner()
-    process_spool(config, runner=runner)
-    assert not any(call[0] == "systemd-run" for call in runner.calls)
-    assert _result(config, request_id)["status"] == "refused"
-    assert not (native_path.parent / f"{_PRIOR_SELECTED}.selected-handoff-recovery.json").exists()
 
 
-def test_selected_staging_recovery_links_failed_successor_without_resetting_history(config):
-    body, original_native, original_outcome = _preclaim_evidence(config)
-    original_bytes = (original_native.read_bytes(), original_outcome.read_bytes())
-    first_id = _spooled(config, body)
-    process_spool(config, runner=FakeRunner())
-    original_marker = original_native.parent / f"{_PRIOR_SELECTED}.selected-handoff-recovery.json"
-    marker_bytes = original_marker.read_bytes()
-    successor_body, failed_native, failed_outcome = _preclaim_evidence(
-        config, prior=first_id, native_status="capture_source_membership_unavailable_retryable")
-    failed_bytes = (failed_native.read_bytes(), failed_outcome.read_bytes())
-    second_id = _spooled(config, successor_body)
-    runner = FakeRunner()
-    process_spool(config, runner=runner)
-    assert any(call[0] == "systemd-run" for call in runner.calls)
-    new_marker_path = failed_native.parent / f"{first_id}.selected-handoff-recovery.json"
-    new_marker = json.loads(new_marker_path.read_bytes())
-    assert new_marker["prior_request_id"] == first_id and new_marker["request_id"] == second_id
-    assert original_marker.read_bytes() == marker_bytes
-    assert (original_native.read_bytes(), original_outcome.read_bytes()) == original_bytes
-    assert (failed_native.read_bytes(), failed_outcome.read_bytes()) == failed_bytes
-    duplicate_id = _spooled(config, successor_body)
-    runner.calls.clear()
-    process_spool(config, runner=runner)
-    assert not any(call[0] == "systemd-run" for call in runner.calls)
-    assert _result(config, duplicate_id)["code"] == "selected_handoff_recovery_already_consumed"
-    assert json.loads(new_marker_path.read_bytes()) == new_marker
 
 
 def test_the_door_has_no_scene_window_extension_unit() -> None:

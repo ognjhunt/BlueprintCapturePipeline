@@ -5,8 +5,6 @@ operator must clear: the next pass (or the next run of the stage) asks again by 
 """
 from __future__ import annotations
 
-import json
-from types import SimpleNamespace
 
 import pytest
 
@@ -27,72 +25,11 @@ def limit(monkeypatch):
     return state
 
 
-def test_agent_task_is_not_started_while_refused_and_starts_on_a_later_pass(limit, monkeypatch):
-    from blueprint_pipeline.agent_execution import production
-    from blueprint_pipeline.agent_execution import supervision
-    from blueprint_pipeline.agent_execution.contracts import AgentExecutionError
-
-    monkeypatch.setattr(supervision, "ownership_event", lambda *_args: None)
-    started = []
-    service = SimpleNamespace(
-        validate_admission=lambda task: None, _ownership=lambda record: {},
-        journal=SimpleNamespace(record_event=lambda *_args: None),
-        service=SimpleNamespace(enqueue=lambda task: started.append(task) or {"state": "queued"}))
-    record = SimpleNamespace(task=SimpleNamespace(task_id="task-1", run_id="run-1",
-                                                  admission=SimpleNamespace(inference_budget_usd=0.25)),
-                             supervision=None)
-    with pytest.raises(AgentExecutionError, match=production.ACCOUNT_LIMIT_WAIT):
-        production.ProductionAgentService._enqueue_record(service, record, _run_lock_held=True)
-    assert started == []  # nothing admitted with the provider; autostart skips it and asks again
-    # The month is asked for room for the task's whole inference budget, not only whether it is under its limit.
-    assert limit["asked"][-1]["maximum_cost_usd"] == 0.25
-    limit["blockers"] = []
-    production.ProductionAgentService._enqueue_record(service, record, _run_lock_held=True)
-    assert started == [record.task]
 
 
-def test_removal_analysis_without_a_website_job_blocks_the_stage_by_name(limit, monkeypatch):
-    from blueprint_pipeline import clean_plate_removal_analysis_gemini as analysis
-
-    monkeypatch.setattr(analysis, "_analyze_removal_targets", lambda **_kw: pytest.fail("Gemini called"))
-    plan = analysis.analyze_removal_targets(video_path="/nonexistent.mp4")
-    assert plan["status"] == "blocked" and plan["blockers"] == [REACHED]
-    limit["blockers"] = []
-    monkeypatch.setattr(analysis, "_analyze_removal_targets", lambda **_kw: {"status": "completed"})
-    assert analysis.analyze_removal_targets(video_path="/nonexistent.mp4") == {"status": "completed"}
 
 
-def test_background_review_without_a_website_job_refuses_before_the_review(limit, monkeypatch, tmp_path):
-    from blueprint_pipeline import website_image_completion as completion
-
-    monkeypatch.setattr(completion, "_camera_changed_review", lambda *_args: None)
-    monkeypatch.setattr(completion, "_verify_completed_background", lambda **_kw: pytest.fail("Gemini called"))
-    with pytest.raises(paid_resource_admission.PaidResourceAdmissionBlocked):
-        completion.verify_completed_background(frames=[], original_frames=[], plan={}, output_root=tmp_path)
 
 
-def test_operator_runtime_refuses_before_any_live_call(limit):
-    from blueprint_pipeline import agent_operator_runtime as runtime
-
-    config = runtime.OperatorRunConfig(adapter="a", model="m", prompt="p", plan_context={})
-    for run in (runtime.run_agents_sdk_operator, runtime.run_codex_cli_operator):
-        with pytest.raises(paid_resource_admission.PaidResourceAdmissionBlocked):
-            run(config)
 
 
-@pytest.mark.parametrize("module", ["hosted_model_inference_preflight", "hosted_image_generation_preflight"])
-def test_hosted_probe_is_a_blocked_record_with_no_request(limit, tmp_path, module):
-    import importlib
-
-    preflight = importlib.import_module(f"blueprint_pipeline.{module}")
-    sent = []
-    kwargs = {"output_path": tmp_path / "preflight.json",
-              "http_post": lambda *args: sent.append(args) or (500, b"{}")}
-    if module == "hosted_model_inference_preflight":
-        kwargs.update(backend=next(iter(preflight.BACKENDS)), secret_loader=lambda _backend: ("key", "test"))
-        record = preflight.materialize_hosted_model_inference_preflight(**kwargs)
-    else:
-        kwargs.update(secret_loader=lambda: ("key", "test"))
-        record = preflight.materialize_hosted_image_generation_preflight(**kwargs)
-    assert sent == [] and REACHED in record["blockers"]
-    assert REACHED in json.dumps(json.loads((tmp_path / "preflight.json").read_text()))

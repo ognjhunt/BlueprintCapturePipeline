@@ -5,7 +5,7 @@ clips, fakes for the WebApp, the store and the bucket.
 """
 # Covers: src/blueprint_pipeline/permission_recheck.py
 # Covers: src/blueprint_pipeline/website_company_clip.py
-# Covers: src/blueprint_pipeline/website_atlas_preview_http.py
+# Covers: src/blueprint_pipeline/website_company_clip_http.py
 from __future__ import annotations
 
 import json
@@ -36,16 +36,17 @@ def _client(storage_root: Path | None, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from blueprint_pipeline import website_atlas_preview_http as http
+    from blueprint_pipeline import website_capture_store as store
+    from blueprint_pipeline import website_company_clip_http as http
 
     def admission(request: Request):
         request.state.intake_client_id = request.headers.get("x-test-client", "")
     app = FastAPI()
-    http.register_website_atlas_preview_routes(app, require_admission=admission)
+    http.register_website_company_clip_routes(app, require_admission=admission)
     if storage_root is None:
-        monkeypatch.delenv(http.HANDOFF_STORAGE_ROOT_ENV, raising=False)
+        monkeypatch.delenv(store.HANDOFF_STORAGE_ROOT_ENV, raising=False)
     else:
-        monkeypatch.setenv(http.HANDOFF_STORAGE_ROOT_ENV, str(storage_root))
+        monkeypatch.setenv(store.HANDOFF_STORAGE_ROOT_ENV, str(storage_root))
     return TestClient(app)
 
 

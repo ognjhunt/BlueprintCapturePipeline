@@ -80,35 +80,3 @@ def test_the_sibling_webapp_mirror_is_the_pipelines_file_byte_for_byte(pipeline,
                   "update the mirror in the same change set")
 
 
-def test_the_sibling_webapps_further_object_rules_are_the_pipelines_copy():
-    """The WebApp's ``additional_objects`` rules, read from its source, against the Pipeline's copy: at most
-    ``ADDITIONAL_OBJECTS_MAX`` rows (taskEvaluationSceneIntake.ts ``ADDITIONAL_OBJECTS_MAX``), each exactly a rank of
-    2 to that plus one and a subject, ranks rising (``additionalObjects``), on a pick-and-place task alone
-    (``sponsoredSceneTask``); a subject removed before reconstruction or designed and never a test environment's
-    (websiteSceneSponsorship.ts ``WEBSITE_SUBJECT_ORIGINS``, ``validateWebsiteSponsoredIntake``)."""
-    import re
-
-    from blueprint_pipeline import task_evaluation_scene_intent_contracts as contracts
-    sibling = sibling_webapp()
-    if sibling is None:
-        pytest.skip("no sibling Blueprint-WebApp checkout")
-    intake = (sibling / "server/utils/taskEvaluationSceneIntake.ts").read_text(encoding="utf-8")
-    sponsorship = (sibling / "server/utils/websiteSceneSponsorship.ts").read_text(encoding="utf-8")
-    where = (f"the WebApp checkout at {sibling} reads further objects otherwise than task_evaluation_scene_intent_contracts:"
-             " change both in the same change set (or set BLUEPRINT_WEBAPP_CHECKOUT to a current checkout)")
-    maximum = re.search(r"export const ADDITIONAL_OBJECTS_MAX = (\d+);", intake)
-    assert maximum and int(maximum[1]) == contracts.ADDITIONAL_OBJECTS_MAX, where
-    rows = re.search(r"export const additionalObjects = z\s*\.array\(z\.object\(\{ rank: z\.number\(\)\.int\(\)"
-                     r"\.min\((\d+)\)\.max\(ADDITIONAL_OBJECTS_MAX \+ (\d+)\), subject: mapping \}\)\.strict\(\)\)"
-                     r"\s*\.min\(1\)\s*\.max\(ADDITIONAL_OBJECTS_MAX\)\s*\.refine\(\(rows\) => rows\.every\(\(row, index\)"
-                     r" => index === 0 \|\| row\.rank > rows\[index - 1\]\.rank\)", intake)
-    assert rows and (int(rows[1]), contracts.ADDITIONAL_OBJECTS_MAX + int(rows[2])) == contracts.ADDITIONAL_OBJECT_RANKS, where
-    # On the sponsored pick-and-place task alone: the public command and every other strategy refuse the key.
-    assert re.findall(r"\badditional_objects\b: \w+", intake) == ["additional_objects: additionalObjects"], where
-    assert "z.object({ ...pickAndPlaceFields, additional_objects: additionalObjects.optional() }).strict()" in intake, where
-    origins = re.search(r"const WEBSITE_SUBJECT_ORIGINS = new Set\(\[([^\]]*)\]\);", sponsorship)
-    assert origins and tuple(re.findall(r'"([a-z_]+)"', origins[1])) == contracts.ADDITIONAL_OBJECT_ORIGINS, where
-    refusal = re.search(r"request\.task\?\.additional_objects \?\? \[\]\)\.some\([^)]*\) =>\s*"
-                        r"!WEBSITE_SUBJECT_ORIGINS\.has\(row\?\.subject\?\.geometry_origin\) \|\| "
-                        r'Object\.hasOwn\(row\?\.subject \?\? \{\}, "(\w+)"\)\)', sponsorship)
-    assert refusal and (refusal[1],) == contracts.ADDITIONAL_OBJECT_FORBIDDEN_SUBJECT_FIELDS, where

@@ -50,15 +50,6 @@ def test_restricted_installer_preserves_credentials_and_recovers_old_door(
         path.write_bytes(b"development-only synthetic credential\n")
         path.chmod((0o600, 0o600, 0o644)[index])
     before = _credentials(credentials)
-    # Installer tests must never modify tracked profile/license/controller bytes,
-    # even if a shell install command changes shape in a future revision.
-    repository = DOOR.parents[1]
-    scripted_sources = [repository / "config/policy_runtimes" / name for name in (
-        "scripted_robot_baseline_registration_profile.json", "scripted_robot_baseline_license.txt")]
-    scripted_sources += [repository / "src/blueprint_pipeline" / name for name in (
-        "scripted_robot_baseline.py", "scripted_robot_baseline_runtime.py", "scripted_robot_grasp_frames.py",
-        "scripted_robot_robotiq_runtime.py")]
-    source_before = _credentials(scripted_sources)
     units = tmp_path / "systemd"
     units.mkdir()
     for name in ("blueprint-operator-door.service", "blueprint-operator-door-runner.service",
@@ -158,7 +149,6 @@ else:
     result = subprocess.run(["/bin/bash", str(DOOR / "install.sh"), "--upgrade"],
                             env=environment, capture_output=True, text=True, timeout=30)
     assert _credentials(credentials) == before
-    assert _credentials(scripted_sources) == source_before
     assert caddy.read_text() == "development-only Caddy fixture\n"
     # Stubbing ownership tools must not conceal any attempted credential ownership change.
     mutation_log = calls.read_text() if calls.exists() else ""
@@ -195,9 +185,6 @@ else:
         assert len(retained) == 1 and retained[0].read_bytes() == content, name
     if case == "success":
         assert result.returncode == 0, result.stderr
-        # The door no longer installs public or scripted policies (2026-11-14): it carries none of their files.
-        assert not (door / "operator_door" / "scripted-baseline-source").exists()
-        assert not (door / "operator_door" / "scripted_robot_baseline_registration_profile.json").exists()
         assert "DISPATCHER_HOLD_ONLY = True" in (
             door / "operator_door" / "admitted_controls.py").read_text()
         assert (door / "INSTALLED_COMMIT").read_text() == "b" * 40 + "\n"
