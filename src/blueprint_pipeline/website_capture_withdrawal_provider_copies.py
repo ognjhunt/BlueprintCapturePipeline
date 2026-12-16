@@ -7,10 +7,10 @@ Beta journey step: site withdrawal. What a website job leaves at each provider, 
   creation in ``review-media-<digest>.json`` (``website_review_media.v1``), with whether the
   job's own cleanup deleted it. The SDK client offers ``files.delete``: called here.
 - Meta (the hosted SAM 3.1 API): the walkthrough video uploaded for segmentation
-  (``meta_sam31._upload_video``). Its ``file_id`` is recorded in ``uploaded-video.json``, and
+  (the Meta video upload of older jobs). Its ``file_id`` is recorded in ``uploaded-video.json``, and
   the job's cleanup in ``video-cleanup.json``. ``DELETE /v1/files/<id>`` exists: called here.
   An upload with an intent but no recorded id (``video-upload-intent.json`` alone) is unknown.
-- World Labs (Atlas previews): the job's assets, named by ``website_atlas_preview.atlas_asset_ids``
+- World Labs (Atlas previews): the job's assets, named by ``atlas_asset_ids``
   in its retained records; the job deletes them itself (``provider_cleanup``) and
   ``DELETE /assets/<id>`` is called here for any it did not. Operation records stay at
   World Labs 30 days with no delete endpoint.
@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from .core.common import write_json
+from .provider_copy_deleters import ProviderAnswer, production_deleters
 
 LEDGER_SCHEMA = "website_withdrawal_provider_copies.v1"
 LEDGER_FILENAME = "provider_copies.json"
@@ -46,6 +47,8 @@ ID_NOT_RECORDED = "id_not_recorded"
 OWNER_RESOLVED = "owner_resolved"
 SETTLED = DONE | {OWNER_RESOLVED}
 # Providers whose API offers a delete for the copies a website job leaves there.
+#: The World Labs preview job's own record, in the capture's ``pipeline/atlas/`` folder (older jobs only).
+ATLAS_JOB_FILE = "preview_job.json"
 DELETABLE_PROVIDERS = frozenset({"gemini", "meta", "world_labs"})
 NOT_DELETED_AT_PROVIDER = (
     {"provider": "openai", "reason": "requests are sent with store=False and image edits return bytes; OpenAI "
@@ -86,14 +89,6 @@ def record_provider_admission(site: Path, provider: str) -> None:
             write_json(ledger_path, ledger)
 
 
-class ProviderAnswer(Exception):
-    """A provider's refusal with its HTTP status (404 means the copy is already gone)."""
-
-    def __init__(self, status: int | None, code: str):
-        super().__init__(code)
-        self.status = status
-
-
 def _read(path: Path) -> dict[str, Any] | None:
     try:
         if path.is_symlink() or path.stat().st_size > 4 * 1024 * 1024:
@@ -102,6 +97,31 @@ def _read(path: Path) -> dict[str, Any] | None:
     except (OSError, ValueError):
         return None
     return value if isinstance(value, dict) else None
+
+
+def atlas_asset_ids(job_dir: Path) -> list[str]:
+    """Every World Labs asset a job uploaded or received, from its own retained records."""
+    found: set[str] = set()
+
+    def walk(value: Any) -> None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key == "asset_id" and isinstance(item, str):
+                    found.add(item)
+                elif key == "created_assets" and isinstance(item, list):
+                    found.update(row for row in item if isinstance(row, str))
+                else:
+                    walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+    # A resubmitted pose sets its failed attempt aside, uploads and all, under atlas_pose_attempts/.
+    for path in sorted({*job_dir.rglob("atlas_pose/submission.json"), *job_dir.rglob("result.json"),
+                        *job_dir.rglob("atlas_pose_attempts/*/submission.json"),
+                        *job_dir.rglob("atlas_posed_rgbd_result.json")}):
+        if not path.is_symlink():
+            walk(json.loads(path.read_text()))
+    return sorted(found)
 
 
 def _discover(site: Path) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
@@ -139,10 +159,7 @@ def _discover(site: Path) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any
         if journal not in path.parents and not (path.parent / "uploaded-video.json").exists():
             unknown.append({"provider": "meta", "kind": "file", "source": str(path),
                             "reason": "an upload was started but no file id was recorded, so it cannot be deleted"})
-    from .website_atlas_preview import atlas_asset_ids
-    from .website_atlas_preview_store import JOB_FILE
-
-    for job_path in sorted(site.glob(f"captures/*/pipeline/atlas/{JOB_FILE}")):
+    for job_path in sorted(site.glob(f"captures/*/pipeline/atlas/{ATLAS_JOB_FILE}")):
         job = _read(job_path) or {}
         deleted = set((job.get("provider_cleanup") or {}).get("deleted") or [])
         for asset in atlas_asset_ids(job_path.parent):
@@ -226,51 +243,6 @@ def _save_row(ledger_path: Path, key: str, row: Mapping[str, Any]) -> None:
         ledger = _read(current) or {"schema_version": LEDGER_SCHEMA, "copies": {}}
         ledger["copies"][key] = dict(row)
         write_json(current, ledger)
-
-
-def production_deleters() -> dict[str, Callable[[str], Any]]:
-    """Delete one copy by id through each provider's existing client; raises ``ProviderAnswer`` on a refusal."""
-
-    def gemini(name: str) -> Any:
-        from google import genai
-        from google.genai import errors, types
-
-        from .clean_plate_removal_analysis_gemini import _api_key
-        with genai.Client(api_key=_api_key()[0], http_options=types.HttpOptions(
-                timeout=30_000, retry_options=types.HttpRetryOptions(attempts=1))) as client:
-            try:
-                client.files.delete(name=name)
-            except errors.APIError as error:
-                raise ProviderAnswer(getattr(error, "code", None), "gemini_files_delete_refused") from None
-        return {"deleted": True}
-
-    def meta(file_id: str) -> Any:
-        from urllib.error import HTTPError
-        from urllib.request import Request
-
-        from .meta_sam31 import meta_api_key
-        from .semantic_teacher_image_edit_worker import _open_no_redirect
-        request = Request("https://api.meta.ai/v1/files/" + file_id, method="DELETE",
-                          headers={"Authorization": "Bearer " + meta_api_key()})
-        try:
-            with _open_no_redirect(request, timeout=30) as response:
-                value = json.loads(response.read(100_000))
-        except HTTPError as error:
-            raise ProviderAnswer(error.code, "meta_files_delete_refused") from None
-        if value.get("deleted") is not True:
-            raise ProviderAnswer(None, "meta_files_delete_not_confirmed")
-        return {"deleted": True}
-
-    def world_labs(asset_id: str) -> Any:
-        from . import website_atlas_pose as pose
-        base, key = pose.atlas_api_config()
-        try:
-            pose.AtlasClient(base_url=base, api_key=key).call("DELETE", f"/assets/{pose._safe_id(asset_id)}")
-        except pose.AtlasHttpError as error:
-            raise ProviderAnswer(error.status, "world_labs_asset_delete_refused") from None
-        return {"deleted": True}
-
-    return {"gemini": gemini, "meta": meta, "world_labs": world_labs}
 
 
 def apply_providers(section: Mapping[str, Any], deleters: Mapping[str, Callable[[str], Any]] | None) -> list[dict]:

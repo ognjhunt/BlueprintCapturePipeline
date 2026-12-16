@@ -46,16 +46,13 @@ A path is eligible only when it is one of three kinds, each under a fixed parent
 * ``authority_ended_scene_workspace``: a website scene working copy under
   ``/var/lib/blueprint/pubsub-handoffs/<bucket>/scenes/``. Every capture in it must have ended
   for good because its authority ended (ledger ``terminal_authority_ended``) more than seven
-  days ago, exactly as the manifest recorded it, and the workspace retention's own checks may
-  hold it only for that reason or for recent activity. Retention keeps such a scene local
-  (``authority_ended_capture_kept_local``) because archiving it would copy revoked derivatives;
-  this deletes it instead. The capture's raw upload in Firebase Storage and any other copy are
+  days ago, exactly as the manifest recorded it, and no live pin, process, unit file or queue
+  message may name it. Archiving a scene whose authority ended would copy revoked derivatives, so
+  nothing archives it; this deletes it instead. The capture's raw upload in Firebase Storage and any other copy are
   not touched.
 
 Every path is also refused while a live storage pin names it, lies inside it or contains it, a
-queue message in a live state names it (``pending`` and ``processing`` of every queue root, and
-every queue and state in ``control_plane_release_leases.LIVE_QUEUE_STATES``, such as SAM
-preparation jobs ``waiting_external``), a live process uses it, a systemd unit file names it, or a
+queue message in a live state names it (``pending`` and ``processing`` of every queue root), a live process uses it, a systemd unit file names it, or a
 sibling symlink points into it. The paths are opened one component at a time
 without following a link, a folder holding another mount is refused, and the deletion itself
 never follows a symlink.
@@ -96,6 +93,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as _dt
+import fcntl
 import hashlib
 import json
 import os
@@ -213,10 +211,10 @@ _BUCKET = re.compile(r"[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]\Z")
 _INSTANT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
 _PAYLOAD_DIGEST = re.compile(r"[0-9a-f]{64}\Z")  # the listener ledger's own format
 _NAME_CHARS = "A-Za-z0-9_.-"
-#: Retention reasons that still let an authority-ended scene be deleted. Recent activity is
-#: allowed because the preparation status wake-up rewrites a small delivery file in it; leases,
-#: locks, pins, queues, processes and open intents are not.
-_SCENE_REASONS_ALLOWED = frozenset({"authority_ended_capture_kept_local", "recently_active"})
+#: The listener's job ledger, whose terminal status proves a capture's authority ended.
+LEDGER_FILE = "pipeline_job_ledger.json"
+LEDGER_LOCK = f".{LEDGER_FILE}.lock"
+TERMINAL_AUTHORITY_STATUS = "terminal_authority_ended"
 
 
 class OwnerApprovedDeletionError(ValueError):
@@ -455,17 +453,97 @@ def _sibling_link_targets(parent: Path) -> list[Path]:
     return targets
 
 
+_EXITED = (FileNotFoundError, ProcessLookupError)
+PIN_KINDS = ("preparation", "compilation", "activation")
+
+
+def live_pinned_paths(pins_root: Path, *, now: float) -> set[str] | None:
+    """Paths of every live storage pin (older lanes wrote them), or ``None`` when any pin cannot be read."""
+
+    root = Path(pins_root).expanduser()
+    paths: set[str] = set()
+    if not root.is_dir():
+        return paths
+    for kind in PIN_KINDS:
+        directory = root / kind
+        if not directory.is_dir() or directory.is_symlink():
+            continue
+        for path in sorted(directory.glob("*.json")):
+            try:
+                pin = json.loads(path.read_bytes())
+            except (OSError, ValueError):
+                return None
+            if not isinstance(pin, dict) or pin.get("released_at_epoch") is not None:
+                continue
+            try:
+                live = float(pin.get("expires_at_epoch", 0)) > now
+            except (TypeError, ValueError):
+                live = False
+            if live:
+                paths.update(str(item) for item in pin.get("paths") or [])
+    return paths
+
+
+def process_reference_index(*, process_root: Path = Path("/proc"), ignored_process_ids: Sequence[int] = ()
+                            ) -> Callable[[Path], bool]:
+    """One sweep of the process table: ``index(root)`` is true when a process names the root.
+
+    It reads each process's command line, environment, working directory and open descriptors once.
+    When any entry could not be read, every root counts as referenced. A missing process root raises.
+    """
+
+    if not process_root.is_dir():
+        raise ValueError("process_inventory_unavailable")
+    blobs: list[bytes] = []
+    targets: list[str] = []
+    unreadable = False
+    try:
+        processes = list(process_root.iterdir())
+    except OSError:
+        return lambda _root: True
+    for process in processes:
+        if not process.name.isdigit() or int(process.name) in ignored_process_ids:
+            continue
+        for name in ("cmdline", "environ"):
+            try:
+                blobs.append((process / name).read_bytes())
+            except _EXITED:
+                continue
+            except OSError:
+                unreadable = True
+        try:
+            descriptors = list((process / "fd").iterdir())
+        except _EXITED:
+            continue
+        except OSError:
+            unreadable, descriptors = True, []
+        for descriptor in (process / "cwd", *descriptors):
+            try:
+                targets.append(os.readlink(descriptor))
+            except _EXITED:
+                continue
+            except OSError:
+                unreadable = True
+
+    def referenced(root: Path) -> bool:
+        needle = str(root)
+        return (unreadable or any(needle.encode() in blob for blob in blobs)
+                or any(target == needle or target.startswith(needle + "/") for target in targets))
+
+    return referenced
+
+
 class References:
     """What can still need a path, read once per run. Anything unreadable counts as a reference."""
 
     def __init__(self, *, pins_root: Path, queue_roots: Sequence[Path], unit_texts: Sequence[tuple[str, str]],
                  process_index: Callable[[Path], bool], now: float) -> None:
-        from .control_plane_release_leases import LIVE_QUEUE_STATES
-        from .control_plane_storage_pins import live_pinned_paths
         from .website_scene_workspace_queue import QueueInventoryUnavailable, queue_reference_text
 
-        self.pinned = live_pinned_paths(pins_root, now=lambda: now)
-        self.live_states = LIVE_QUEUE_STATES  # every live state the repository lists, for each such queue
+        pinned = live_pinned_paths(pins_root, now=now)
+        self.pins_unreadable = pinned is None
+        self.pinned = pinned or set()
+        self.live_states: Mapping[str, tuple[str, ...]] = {}
         try:
             self.queue_text: str | None = queue_reference_text(list(queue_roots), live_states=self.live_states)
         except QueueInventoryUnavailable:
@@ -482,6 +560,8 @@ class References:
         from .website_scene_workspace_queue import tolerant_queue_reference_text
 
         reasons = []
+        if self.pins_unreadable:
+            reasons.append("pin_inventory_unreadable")
         if _pinned(path, self.pinned):
             reasons.append("pinned")
         queue_text = self.queue_text
@@ -502,24 +582,18 @@ class References:
         return reasons
 
 
-def build_references(*, pins_root: Path, queue_roots: Sequence[Path], intent_root: Path | None,
-                     now: float, unit_directories: Sequence[Path] = UNIT_DIRECTORIES,
-                     process_root: Path = Path("/proc"), live_queue_root: Path | None = None) -> References:
-    """``live_queue_root``: where the queues of ``LIVE_QUEUE_STATES`` live; each is read as well."""
-
-    from .completed_replay_cache_retention import process_reference_index
-    from .control_plane_release_leases import LIVE_QUEUE_STATES
-    from .website_scene_workspace_retention import scene_queue_roots
+def build_references(*, pins_root: Path, queue_roots: Sequence[Path], now: float,
+                     unit_directories: Sequence[Path] = UNIT_DIRECTORIES,
+                     process_root: Path = Path("/proc")) -> References:
+    """The references of one run: pins, queue messages, unit files and live processes."""
 
     try:
         index = process_reference_index(process_root=process_root, ignored_process_ids=(os.getpid(),))
     except ValueError:
         def index(_path: Path) -> bool:
             return True
-    live = [Path(live_queue_root) / name for name in LIVE_QUEUE_STATES] if live_queue_root is not None else []
-    roots = tuple(dict.fromkeys([*scene_queue_roots(queue_roots, intent_root), *live]))
-    return References(pins_root=pins_root, queue_roots=roots, unit_texts=unit_file_texts(unit_directories),
-                      process_index=index, now=now)
+    return References(pins_root=pins_root, queue_roots=tuple(dict.fromkeys(queue_roots)),
+                      unit_texts=unit_file_texts(unit_directories), process_index=index, now=now)
 
 
 # --- live state: the configuration and registries that name paths ---------------------------------
@@ -948,22 +1022,10 @@ def _check_folder(entry: Mapping[str, Any], references: References, *, link_targ
     return reasons, identity
 
 
-def _scene_context(path: Path, *, pins_root: Path, queue_roots: Sequence[Path], intent_root: Path | None,
-                   unreadable: list[dict[str, str]] | None = None) -> Any:
-    from .website_scene_workspace_retention import RetentionContext, binding_root_for, scene_queue_roots
-
-    storage_root = path.parent.parent.parent
-    return RetentionContext(storage_root=storage_root, pins_root=pins_root,
-                            queue_roots=scene_queue_roots(queue_roots, intent_root), intent_root=intent_root,
-                            binding_root=binding_root_for(intent_root), unreadable_references=unreadable)
-
-
 def _ledger_records(path: Path, capture_ids: Sequence[str]) -> list[dict[str, Any]] | None:
-    from .website_scene_workspace_retention import LISTENER_FILES, TERMINAL_AUTHORITY_STATUS
-
     records = []
     for capture_id in capture_ids:
-        ledger_path = path / "captures" / capture_id / LISTENER_FILES["ledger"]
+        ledger_path = path / "captures" / capture_id / LEDGER_FILE
         try:
             if ledger_path.is_symlink():
                 return None
@@ -977,11 +1039,8 @@ def _ledger_records(path: Path, capture_ids: Sequence[str]) -> list[dict[str, An
     return records
 
 
-def _check_scene(entry: Mapping[str, Any], references: References, *, pins_root: Path,
-                 queue_roots: Sequence[Path], intent_root: Path | None, now: float,
+def _check_scene(entry: Mapping[str, Any], references: References, *, now: float,
                  ) -> tuple[list[str], dict[str, Any] | None]:
-    from .website_scene_workspace_retention import _capture_ids, _evaluate
-
     path = Path(entry["path"])
     try:
         parent_fd = _open_directory(path.parent)
@@ -1012,13 +1071,6 @@ def _check_scene(entry: Mapping[str, Any], references: References, *, pins_root:
     # intent: those are recorded (UNREADABLE_REFERENCES) and skipped. A pin, a process, a queue message or
     # an open intent naming it still keep it: those mean it is in use right now.
     unreadable: list[dict[str, str]] | None = [] if entry["class"] in PRIVACY_REQUIRED_CLASSES else None
-    context = _scene_context(path, pins_root=pins_root, queue_roots=queue_roots, intent_root=intent_root,
-                             unreadable=unreadable)
-    evaluation = _evaluate(context=context, bucket=path.parent.parent.name, scene_id=path.name, scene=path, now=now,
-                           index=None, process_checker=references.process_index)
-    if "authority_ended_capture_kept_local" not in evaluation.reasons:
-        reasons.append("retention_did_not_prove_authority_ended")
-    reasons.extend(reason for reason in evaluation.reasons if reason not in _SCENE_REASONS_ALLOWED)
     reasons.extend(reason for reason in references.reasons(path, unreadable) if reason not in reasons)
     identity["capture_ids"] = sorted(capture_ids)
     if unreadable:
@@ -1075,8 +1127,7 @@ class Settings:
                  launch_profile_catalog: Path = DEFAULT_LAUNCH_PROFILE_CATALOG,
                  registry_roots: Sequence[Path] = DEFAULT_REGISTRY_ROOTS,
                  release_roots: Sequence[Path] = (DEFAULT_RELEASE_ROOT,),
-                 door_roots: Sequence[Path] = (DEFAULT_DOOR_ROOT,), mountinfo: Path = MOUNTINFO,
-                 live_queue_root: Path = _CONTROL_PLANE) -> None:
+                 door_roots: Sequence[Path] = (DEFAULT_DOOR_ROOT,), mountinfo: Path = MOUNTINFO) -> None:
         self.pins_root, self.queue_roots, self.intent_root = Path(pins_root), tuple(map(Path, queue_roots)), intent_root
         self.inputs_root, self.handoff_root = Path(inputs_root), Path(handoff_root)
         self.unit_directories, self.process_root = tuple(unit_directories), Path(process_root)
@@ -1084,12 +1135,10 @@ class Settings:
         self.launch_profile_catalog, self.registry_roots = Path(launch_profile_catalog), tuple(map(Path, registry_roots))
         self.release_roots, self.door_roots = tuple(map(Path, release_roots)), tuple(map(Path, door_roots))
         self.mountinfo = Path(mountinfo)
-        self.live_queue_root = Path(live_queue_root)
 
     def references(self, now: float) -> References:
-        return build_references(pins_root=self.pins_root, queue_roots=self.queue_roots, intent_root=self.intent_root,
-                                now=now, unit_directories=self.unit_directories, process_root=self.process_root,
-                                live_queue_root=self.live_queue_root)
+        return build_references(pins_root=self.pins_root, queue_roots=self.queue_roots, now=now,
+                                unit_directories=self.unit_directories, process_root=self.process_root)
 
     def live_state(self) -> LiveState:
         return scan_live_state(config_root=self.config_root, intent_root=self.intent_root,
@@ -1114,8 +1163,7 @@ def _check(entry: Mapping[str, Any], references: References, settings: Settings,
     try:
         if entry["class"] in _FOLDER_CLASSES:
             return _check_folder(entry, references, link_targets=link_targets, mountinfo=settings.mountinfo)
-        return _check_scene(entry, references, pins_root=settings.pins_root, queue_roots=settings.queue_roots,
-                            intent_root=settings.intent_root, now=now)
+        return _check_scene(entry, references, now=now)
     except Exception as error:  # noqa: BLE001 - a check that cannot finish keeps the path
         return [f"check_failed:{type(error).__name__}"], None
 
@@ -1206,9 +1254,64 @@ def _remove_aside(parent: Path, aside: str, identity: Mapping[str, Any]) -> str 
         os.close(parent_fd)
 
 
-def _scene_locks(path: Path, capture_ids: Sequence[str]) -> Any:
-    from .website_scene_workspace_retention import _CaptureLocks
+def _capture_ids(scene: Path) -> list[str] | None:
+    captures = scene / "captures"
+    try:
+        if not stat.S_ISDIR(os.lstat(captures).st_mode):
+            return None
+        names = sorted(os.listdir(captures))
+    except OSError:
+        return None
+    ids = []
+    for name in names:
+        try:
+            if stat.S_ISDIR(os.lstat(captures / name).st_mode):
+                ids.append(name)
+        except OSError:
+            continue
+    return ids
 
+
+class _CaptureLocks:
+    """The listener's own per-capture ledger locks, taken in sorted order without waiting.
+
+    The lock files are opened read-only and never created, so taking them changes nothing
+    in the workspace; closing the descriptors releases them.
+    """
+
+    def __init__(self, scene: Path, capture_ids: Sequence[str]) -> None:
+        self._paths = [scene / "captures" / capture_id / LEDGER_LOCK for capture_id in sorted(capture_ids)]
+        self._descriptors: list[int] = []
+        self.refusal: str | None = None
+
+    def __enter__(self) -> "_CaptureLocks":
+        try:
+            for path in self._paths:
+                try:
+                    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                except OSError:
+                    self.refusal = "candidate_changed"  # the lock the plan saw is gone or replaced
+                    return self
+                self._descriptors.append(descriptor)
+                if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+                    self.refusal = "candidate_changed"
+                    return self
+                try:
+                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:  # BlockingIOError: the listener holds it right now
+                    self.refusal = "candidate_busy"
+                    return self
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        while self._descriptors:
+            os.close(self._descriptors.pop())
+
+
+def _scene_locks(path: Path, capture_ids: Sequence[str]) -> Any:
     return _CaptureLocks(path, capture_ids)
 
 

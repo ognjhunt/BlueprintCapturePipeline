@@ -84,7 +84,7 @@ from typing import Any
 from .common import write_json
 from .decision_evidence_contracts import canonical_digest, cross_runtime_canonical_digest
 from . import company_share_permission as permission
-from .website_atlas_preview_store import capture_name_matches_request, capture_withdrawn
+from .website_capture_store import capture_name_matches_request, capture_withdrawn
 
 logger = logging.getLogger(__name__)
 
@@ -558,7 +558,7 @@ def clip_lock(capture_root: Path) -> Iterator[None]:
 
 def _archive(path: Path, *, identity: Mapping[str, str]) -> dict[str, Any]:
     """The private artifact store only, never the legacy fallback, with its bytes proven."""
-    from .task_evaluation_configured_scene_object_store import (
+    from .artifact_object_store import (
         publish_configured_scene_artifact, verify_dedicated_artifact_store)
     verify_dedicated_artifact_store()
     filename = clip_filename(identity["capture_id"], identity["request_id"])
@@ -871,8 +871,8 @@ def open_company_clip(*, request_id: str, capture_id: str, digest: str, storage_
             or archive.get("digest") != digest or _hidden(archive)
             or not _basis_still_holds(roots[0], capture_id, manifest)):
         raise CompanyClipUnavailable("website_company_clip_unavailable")
-    from .task_evaluation_configured_scene_object_keys import LARGE_ARTIFACT_KEY_PREFIX
-    from .task_evaluation_configured_scene_object_store import _artifact_object_store_client, _object_missing
+    from .artifact_object_store import LARGE_ARTIFACT_KEY_PREFIX
+    from .artifact_object_store import _artifact_object_store_client, _object_missing
     if client is None or bucket is None:
         client, bucket = _artifact_object_store_client()
     key = f"{LARGE_ARTIFACT_KEY_PREFIX}/{ARTIFACT_KIND}/sha256/{digest[7:]}/{clip_filename(capture_id, request_id)}"

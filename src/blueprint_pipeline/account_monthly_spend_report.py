@@ -330,7 +330,7 @@ def build_report(*, now: float, policy: Mapping[str, Any] | None, policy_error: 
     ``cap_status: missing`` and names the refusal every new paid admission gets.
     """
 
-    from .paid_spend_meter import SOURCE_ATLAS, public_view
+    from .paid_spend_meter import public_view
 
     period = month_of(now)
     prior = _same_month(previous, period)
@@ -383,7 +383,7 @@ def build_report(*, now: float, policy: Mapping[str, Any] | None, policy_error: 
             held_sources[source] = {"status": "stale", "held_usd": usd(prior_holds[source]),
                                     "held_from_previous_report": True}
             gaps.append(f"account_monthly_spend_holds_held_at_last_count:{source}")
-    held = sum((amount for name, amount in by_source.items() if name != SOURCE_ATLAS), Decimal(0))
+    held = sum(by_source.values(), Decimal(0))
     counted_total = spend + held
     limit = effective_limit(policy, period) if policy is not None else None
     fraction = float(counted_total / limit) if limit else None
@@ -402,7 +402,7 @@ def build_report(*, now: float, policy: Mapping[str, Any] | None, policy_error: 
         "limit_usd": None if limit is None else str(limit),
         "alert_lines_usd": {str(percent): usd(limit * percent / 100) for percent in ALERT_PERCENTS} if limit else None,
         "spend_usd": usd(spend), "held_usd": usd(held), "counted_usd": usd(counted_total),
-        "held_by_source_usd": {name: usd(amount) for name, amount in sorted(by_source.items()) if name != SOURCE_ATLAS},
+        "held_by_source_usd": {name: usd(amount) for name, amount in sorted(by_source.items())},
         **({"held_sources_kept": held_sources} if held_sources else {}),
         # Holds whose attempt ended in an earlier month: listed under ``meter``, counted nowhere above.
         "old_unsettled_held_usd": usd(exact.get("old_unsettled_held_usd", Decimal(0))),
@@ -450,8 +450,7 @@ def refresh_report(*, now: float | None = None, environ: Mapping[str, str] | Non
     observation = read_provider_observation(env)
     readings = collect_readings(now=moment, environ=env, observation=observation,
                                 billing_export_path=billing_export_path, audit_root=audit_root)
-    meter = collect_meter_view(now=moment, world_labs=_account.current_world_labs(observation, now=moment),
-                               openai=_account.current_openai(observation, now=moment),
+    meter = collect_meter_view(now=moment,
                                overhead=_account.current_overhead(observation, now=moment), environ=env,
                                bills=bill_readings(readings))
     destination = report_path(policy, env)

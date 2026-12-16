@@ -543,7 +543,7 @@ class S3BackupStore:
 
     @classmethod
     def configured(cls, environ: Mapping[str, str] | None = None) -> S3BackupStore:
-        from .task_evaluation_configured_scene_object_store import _client_from_file_environment
+        from .artifact_object_store import _client_from_file_environment
 
         return cls(*_client_from_file_environment(STORE_FILE_ENV, require_endpoint_and_region=True, environ=environ))
 

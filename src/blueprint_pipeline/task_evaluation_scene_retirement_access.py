@@ -65,10 +65,6 @@ class _AdmissionFacade(ModuleType):
 sys.modules[__name__].__class__ = _AdmissionFacade
 
 
-def birth_scene_member(path, *, owner_intent_id, owner_raw_ref, birth_request_raw_ref, now=None):
-    from .task_evaluation_scene_retirement_generations import birth_member
-    return birth_member(path, owner_intent_id=owner_intent_id, owner_raw_ref=owner_raw_ref,
-                        birth_request_raw_ref=birth_request_raw_ref, now=now)
 
 
 def _forward_lifetime_names():

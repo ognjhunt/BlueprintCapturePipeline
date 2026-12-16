@@ -8,11 +8,10 @@ trees, so deploy is where they are retired.
 A commit's trees stay while it is the active release, the commit being
 deployed, among the newest ``keep_last`` releases, in use by a live process,
 younger than a minimum age, or held by a typed protection row from
-``control_plane_release_leases``: an unexpired lease (a live queue envelope, a
-standing authorization that can still launch, a required-evidence binding
-whose run is not over) or a configured runtime path.  Protection used to be
-every 40-hex token in about twenty JSON roots, which is how 513 commits became
-protected and none of 95 trees could be retired; nothing greps any more.
+``control_plane_release_leases`` (none exist since the launch lanes went).
+Protection used to be every 40-hex token in about twenty JSON roots, which is
+how 513 commits became protected and none of 95 trees could be retired;
+nothing greps any more.
 
 Unknown children are reported and left alone.  Every tree is reproducible from
 its commit and the governed prerequisites, so retirement destroys no evidence.
@@ -84,11 +83,8 @@ def publisher_lock_roots(
 ) -> tuple[Path, ...]:
     """Every distinct directory a release-reference publisher locks, sorted.
 
-    Queue writers lock the parent of their queue root (the control-plane
-    root), the standing-authorization materializer and the SAM prefix binding
-    writer lock the parent of their directories, and the launch-profile
-    publisher locks the parent of the public catalog, which lives in the
-    control-plane root.  Callers add their own state root, which release
+    The control-plane root is locked by what publishes release references
+    there.  Callers add their own state root, which release
     activation locks.  Directories are distinct by inode, not by spelling: a
     second descriptor on the same directory (a bind mount, a case-insensitive
     name) would deadlock an exclusive holder against itself.  A root that does
@@ -100,8 +96,6 @@ def publisher_lock_roots(
             Path(root).expanduser().resolve()
             for root in (
                 sources.control_plane_root,
-                Path(sources.standing_authorization_dir).parent,
-                Path(sources.binding_root).parent,
                 *extra_roots,
             )
         }
@@ -631,20 +625,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--active-link", required=True)
     parser.add_argument("--current-commit", required=True)
     parser.add_argument("--control-plane-root", default=str(defaults.control_plane_root))
-    parser.add_argument("--profile-dir", default=str(defaults.profile_dir))
-    parser.add_argument(
-        "--standing-authorization-dir", default=str(defaults.standing_authorization_dir)
-    )
-    parser.add_argument("--binding-root", default=str(defaults.binding_root))
-    parser.add_argument("--lease-root", default=str(defaults.lease_root))
-    parser.add_argument(
-        "--config-file",
-        action="append",
-        default=None,
-        help="Configuration naming runtime paths. Repeatable; defaults to the host's two.",
-    )
-    parser.add_argument("--intent-root", default=str(defaults.intent_root))
-    parser.add_argument("--launch-run-root", default=str(defaults.launch_run_root))
     parser.add_argument(
         "--no-migrate",
         action="store_true",
@@ -660,18 +640,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--ack", default="")
     args = parser.parse_args(argv)
-    sources = ProtectionSources(
-        control_plane_root=Path(args.control_plane_root),
-        profile_dir=Path(args.profile_dir),
-        standing_authorization_dir=Path(args.standing_authorization_dir),
-        binding_root=Path(args.binding_root),
-        lease_root=Path(args.lease_root),
-        config_files=tuple(
-            Path(path) for path in (args.config_file or defaults.config_files)
-        ),
-        intent_root=Path(args.intent_root),
-        launch_run_root=Path(args.launch_run_root),
-    )
+    sources = ProtectionSources(control_plane_root=Path(args.control_plane_root))
     staged_roots = [
         Path(args.release_root),
         *(Path(args.runtime_root) / component for component in RUNTIME_COMPONENTS),

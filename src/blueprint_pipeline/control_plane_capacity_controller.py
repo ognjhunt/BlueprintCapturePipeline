@@ -60,9 +60,7 @@ from .control_plane_disk_budget import DEFAULT_RESERVATION_ROOT
 from .control_plane_disk_usage import (
     SURVEY_SCHEMA_VERSION, is_orphan_scratch_root, sanitize_public_survey, survey_usage,
 )
-from . import control_plane_stall_alarm as stall_alarm
 from . import provider_spend_alerts as provider_spend
-from . import website_preparation_delivery_index as preparation_delivery
 from .decision_evidence_contracts import canonical_digest
 
 SCHEMA_VERSION = "control_plane_capacity_report.v1"
@@ -141,15 +139,8 @@ PAGE_ALERT_CODES = frozenset({
     "reclaim_ineffective",
     # The same mount when the GC summary cannot say whether reclaim works.
     "reclaim_state_unknown",
-    # Vast stops every instance once its balance runs out.
-    "provider_credit_insufficient",
-    # A live website preparation status callback undelivered for over an hour (D-05);
-    # parked callbacks only warn. The disk level is unchanged.
-    *preparation_delivery.PAGE_CODES,
-    # OpenAI, World Labs or Google Cloud spend crossed its line (B-08); the disk level is unchanged.
+    # A provider's spend crossed its line (B-08); the disk level is unchanged.
     *provider_spend.PAGE_CODES,
-    # A live job that stopped moving (control_plane_stall_alarm); the disk level is unchanged.
-    *stall_alarm.PAGE_CODES,
 })
 
 
@@ -974,9 +965,6 @@ def capacity_summary(report: Mapping[str, Any], *, max_bytes: int = SUMMARY_MAX_
         ),
         "reclaim_outlook": report.get("reclaim_outlook"),
     }
-    if isinstance(report.get("stall"), Mapping):
-        summary["stall"] = {key: report["stall"][key] for key in ("observed_at_epoch", "thresholds_seconds", "checks")
-                            if key in report["stall"]}
     if isinstance(report.get("provider_spend"), Mapping):
         summary["provider_spend"] = provider_spend.summary_projection(report["provider_spend"])
     if isinstance(report.get("website_withdrawal_deletion"), Mapping):
@@ -1033,11 +1021,7 @@ def alert_due(previous: Mapping[str, Any] | None, report: Mapping[str, Any], *, 
     level = report.get("level")
     has_page = any(row.get("severity") == "page" for row in report.get("alerts") or []
                    if isinstance(row, Mapping))
-    # A stall check that cannot look is delivered (once, as a new alert below)
-    # even on a healthy host; otherwise the alarm could be silently off.
-    stall_blind = any(row.get("code") == stall_alarm.INCOMPLETE_CODE for row in report.get("alerts") or []
-                      if isinstance(row, Mapping))
-    if level == "ok" and not has_page and not stall_blind:
+    if level == "ok" and not has_page:
         return False
     if previous is None or previous.get("level") != level:
         return True
@@ -1062,17 +1046,6 @@ def alert_due(previous: Mapping[str, Any] | None, report: Mapping[str, Any], *, 
     if actionable_alerts(report) - actionable_alerts(previous):
         return True
 
-    def stalled_targets(value: Mapping[str, Any]) -> set[tuple[str, str]]:
-        return {
-            (str(row.get("code")), str(target))
-            for row in value.get("alerts") or []
-            if isinstance(row, Mapping) and row.get("code") in stall_alarm.PAGE_CODES
-            for target in row.get("targets") or []
-        }
-
-    # A newly stalled job pages at once; a persisting one repeats hourly below.
-    if stalled_targets(report) - stalled_targets(previous):
-        return True
     last = previous.get("last_alert_epoch")
     return (has_page or level == "critical") and (
         not isinstance(last, (int, float)) or now - float(last) >= ALERT_REPEAT_SECONDS
@@ -1081,9 +1054,8 @@ def alert_due(previous: Mapping[str, Any] | None, report: Mapping[str, Any], *, 
 
 def post_alert(url: str, report: Mapping[str, Any], *, timeout_seconds: float = 10.0) -> None:
     page_alerts = [a for a in report.get("alerts") or [] if a.get("severity") == "page"]
-    stalls = [line for a in page_alerts if (line := stall_alarm.describe(a))]
     spends = [line for a in page_alerts if (line := provider_spend.describe(a))]
-    described = stall_alarm.PAGE_CODES | provider_spend.PAGE_CODES
+    described = provider_spend.PAGE_CODES
     page_alerts = [a for a in page_alerts if a.get("code") not in described]
     urgent = page_alerts or [a for a in report.get("alerts") or [] if a.get("code") not in described]
     first = urgent[0] if urgent else {}
@@ -1103,10 +1075,6 @@ def post_alert(url: str, report: Mapping[str, Any], *, timeout_seconds: float = 
         summary = (f"control plane: {first.get('storage_class')} holds at least "
                    f"{float(first.get('allocated_bytes') or 0) / GIB:.1f} GiB, over its "
                    f"{float(first.get('budget_bytes') or 0) / GIB:.0f} GiB budget")
-    elif first.get("code") == preparation_delivery.STALLED_CODE:
-        summary = (f"website preparation status: a callback undelivered for "
-                   f"{float(first.get('age_seconds') or 0) / 3600:.1f}h "
-                   f"({first.get('count')} live, {first.get('parked_count') or 0} parked)")
     elif first.get("code") == "reclaim_ineffective" and first.get("mount"):
         summary = (f"{first.get('mount')}: reclaim frees nothing; "
                    f"{float(first.get('free_bytes') or 0) / GIB:.1f} GiB free, floor "
@@ -1131,14 +1099,14 @@ def post_alert(url: str, report: Mapping[str, Any], *, timeout_seconds: float = 
     usage_warnings = (report.get("usage") or {}).get("warnings") if isinstance(report.get("usage"), Mapping) else None
     cited = sorted({str(a.get("code")) for a in usage_warnings or []
                     if isinstance(a, Mapping) and a.get("code") in _RECLAIM_CITED_WARNINGS}) if ineffective else []
-    if stalls or spends:
-        # A stalled job or a provider's spend leads: the disk pages may have been repeating for days.
-        summary = "; ".join([*stalls, *spends, *([summary] if page_alerts else [])])
+    if spends:
+        # A provider's spend leads: the disk pages may have been repeating for days.
+        summary = "; ".join([*spends, *([summary] if page_alerts else [])])
     payload = {
         "schema_version": "control_plane_capacity_alert.v1",
         "level": report.get("level"),
-        "severity": "page" if page_alerts or stalls or spends else "warn",
-        "page": bool(page_alerts or stalls or spends),
+        "severity": "page" if page_alerts or spends else "warn",
+        "page": bool(page_alerts or spends),
         "fingerprint": alert_fingerprint(report),
         "runbook": "docs/runbooks/control-plane-capacity.md",
         "summary": summary[:200],
@@ -1153,8 +1121,7 @@ def post_alert(url: str, report: Mapping[str, Any], *, timeout_seconds: float = 
             }
             for row in report.get("mounts") or []
         ],
-        "text": ("control-plane stall: " + "; ".join(stalls) + " | " if stalls else "")
-        + ("provider spend: " + "; ".join(spends) + " | " if spends else "")
+        "text": ("provider spend: " + "; ".join(spends) + " | " if spends else "")
         + "control-plane capacity "
         + str(report.get("level"))
         + ": "
@@ -1166,8 +1133,6 @@ def post_alert(url: str, report: Mapping[str, Any], *, timeout_seconds: float = 
     }
     if cited:
         payload["cites"] = cited
-    if stalls:
-        payload["stall_runbook"] = "docs/runbooks/control-plane-capacity.md#stalled-jobs"
     if spends:
         payload["spend_runbook"] = "docs/runbooks/beta-operations.md#2a-provider-funding"
     request = urllib.request.Request(
@@ -1298,9 +1263,6 @@ def run_controller(
     resizer: Callable[..., dict[str, Any]] = resize_volume,
     disk_usage: Callable[[str | os.PathLike[str]], Any] = shutil.disk_usage,
     now: float | None = None,
-    credit_collector: Callable[[], Mapping[str, Any]] | None = None,
-    credit_warning_usd: float | None = None,
-    credit_reserve_usd: float = 1.0,
     survey: Callable[..., Mapping[str, Any]] | None | object = _DEFAULT_SURVEY,
     survey_interval_seconds: float = DEFAULT_SURVEY_INTERVAL_SECONDS,
     force_survey: bool = False,
@@ -1308,19 +1270,12 @@ def run_controller(
     break_glass_notes_root: Path = DEFAULT_BREAK_GLASS_NOTES_ROOT,
     storage_gc_summary_path: Path = DEFAULT_STORAGE_GC_SUMMARY,
     orphan_scratch_census_path: Path | None = None,
-    stall_check: Callable[[float, Mapping[str, Any] | None], Mapping[str, Any]] | None = None,
     spend_check: Callable[[float], Mapping[str, Any]] | None = None,
-    delivery_check: Callable[[float], Mapping[str, Any]] | None = None,
     website_withdrawal_summary_path: Path | None = None,
 ) -> dict[str, Any]:
     """One tick. By default, survey when stale or forced. Pass ``survey=None``
-    only to reuse an existing report without scanning. ``stall_check`` (the
-    service passes ``control_plane_stall_alarm.observe_stalls``) adds its
-    pages to this tick's alerts; it reads job state and never changes it.
-    ``spend_check`` (``provider_spend_alerts``) adds provider spend pages the
+    only to reuse an existing report without scanning. ``spend_check`` (``provider_spend_alerts``) adds provider spend pages the
     same way; it only reads, and nothing admits or refuses work on it.
-    ``delivery_check`` (``website_preparation_delivery_index``) reads the
-    listener's preparation status delivery metrics the same way.
     ``website_withdrawal_summary_path`` (the service passes the withdrawal deletion
     unit's summary) is copied as counts only, so ``door status`` shows withdrawals
     waiting on the owner's approval; that unit posts its own alerts, so none is added here."""
@@ -1341,43 +1296,6 @@ def run_controller(
     # The disks' own level. Disk-only pages key off it, so an accounting, funding or
     # spend alert that raises the report's level below cannot raise a disk page.
     disk_level = report["level"]
-    from .task_evaluation_scene_spend import observe_configured_scene_project_spend
-    try:
-        if project_spend := observe_configured_scene_project_spend(now=observed):
-            report["project_spend"] = project_spend
-    except (OSError, ValueError, TypeError) as exc:
-        report["level"] = "critical"
-        reason = str(exc) if str(exc) in {
-            "scene_spend_monitor_config_invalid", "scene_spend_monitor_seed_reference_invalid",
-            "scene_spend_pointer_invalid_or_stale", "scene_spend_pointer_source_changed",
-            "scene_spend_pointer_outside_output_root",
-        } else "scene_spend_snapshot_unreadable_or_invalid"
-        report["alerts"].append({"code": "project_spend_observation_blocked", "reason": reason})
-    if credit_collector is not None:
-        from .provider_credit_admission import PAGE_CREDIT_USD, credit_admission
-
-        try:
-            observation = credit_collector()
-        except Exception:  # never include credential-bearing provider exceptions
-            observation = {}
-        # Judge freshness against a clock no earlier than the observation itself. ``observed``
-        # is captured at pass start, before the disk measurement and the credit GET, so the
-        # observation's own epoch is later; comparing to ``observed`` gave a negative age and
-        # flagged every just-taken observation stale.  The upper bound still catches a genuinely
-        # old observation (epoch far in the past -> age > maximum_age).
-        credit_epoch = observation.get("observed_at_epoch")
-        credit_now = max(observed, float(credit_epoch)) if isinstance(credit_epoch, (int, float)) and not isinstance(credit_epoch, bool) else observed
-        funding = credit_admission(
-            observation, required_usd=PAGE_CREDIT_USD if credit_warning_usd is None else credit_warning_usd,
-            reserve_usd=credit_reserve_usd, now=credit_now)
-        report["provider_funding"] = funding
-        if funding["blockers"]:
-            _raise_level(report, funding["blockers"])
-            balance = {"credit_usd": observation.get("credit_usd"),
-                       "required_usd": (funding["required_usd"] or 0) + (funding["reserve_usd"] or 0)}
-            report["alerts"].extend({"provider": "vast", "code": code,
-                                     **(balance if code == "provider_credit_insufficient" else {})}
-                                    for code in funding["blockers"])
     if spend_check is not None:
         # The Vast rule: a spend page makes the tick critical, a warn a warning at most.
         try:
@@ -1388,17 +1306,6 @@ def run_controller(
         report["alerts"].extend(rows)
         _raise_level(report, [str(row.get("code") or "") for row in rows])
         report["provider_spend"] = spend
-    if delivery_check is not None:
-        # The same rule: a live status callback over an hour old pages, a parked one warns.
-        try:
-            delivery = dict(delivery_check(observed))
-        except Exception:  # noqa: BLE001 - never stop measurement
-            delivery = {"status": "failed", "alerts": [{"code": preparation_delivery.METRICS_UNREADABLE_CODE,
-                                                        "reason": "delivery_check_failed"}]}
-        rows = [dict(row) for row in delivery.pop("alerts", None) or [] if isinstance(row, Mapping)]
-        report["alerts"].extend(rows)
-        _raise_level(report, [str(row.get("code") or "") for row in rows])
-        report["preparation_delivery"] = delivery
     if orphan_scratch_census_path is None:
         orphan_scratch_census_path = storage_gc_summary_path.with_name("orphan-scratch-census.json")
     if survey is _DEFAULT_SURVEY:
@@ -1441,15 +1348,6 @@ def run_controller(
     if unreported_count or any(a["code"] == "break_glass_notes_unreadable" for a in report["alerts"]):
         if report["level"] == "ok":
             report["level"] = "warning"
-    if stall_check is not None:
-        try:
-            prior_stall = (previous or {}).get("stall")
-            stall = dict(stall_check(observed, prior_stall if isinstance(prior_stall, Mapping) else None))
-        except Exception:  # noqa: BLE001 - a stall check must never stop measurement
-            stall = {"status": "failed", "alerts": [{"code": stall_alarm.INCOMPLETE_CODE,
-                                                     "reason": "stall_check_failed"}]}
-        report["alerts"].extend(row for row in stall.pop("alerts", []) if isinstance(row, Mapping))
-        report["stall"] = stall
     if website_withdrawal_summary_path is not None:
         from .website_capture_withdrawal_automatic import capacity_projection
 
@@ -1552,10 +1450,6 @@ def _volume_from_environment() -> dict[str, Any] | None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    from .provider_credit_admission import (
-        PAGE_CREDIT_USD, RESERVE_ENV, WARNING_ENV, credit_guard_setting, observe_vast_credit,
-    )
-
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--mount", action="append", default=None)
     parser.add_argument("--report-root", default=os.getenv(REPORT_ROOT_ENV) or str(DEFAULT_REPORT_ROOT))
@@ -1568,7 +1462,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                         help="survey disk usage now, whatever the age of the last survey")
     args = parser.parse_args(argv)
     mounts = args.mount or [item for item in str(os.getenv(MOUNTS_ENV) or "").split(":") if item] or list(DEFAULT_MOUNTS)
-    stall_config = stall_alarm.config_from_environment()
     report = run_controller(
         mounts=mounts,
         report_root=Path(args.report_root),
@@ -1577,16 +1470,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         volume=_volume_from_environment(),
         ack=str(os.getenv(RESIZE_ACK_ENV) or "").strip(),
         token=_read_secret(str(os.getenv(DO_TOKEN_FILE_ENV) or "")) if os.getenv(VOLUME_ID_ENV) else "",
-        credit_collector=(observe_vast_credit if credit_guard_setting() != "disabled" else None),
-        credit_warning_usd=float(os.getenv(WARNING_ENV, str(PAGE_CREDIT_USD))),
-        credit_reserve_usd=float(os.getenv(RESERVE_ENV, "1")),
         survey=survey_usage,
         survey_interval_seconds=_env_int(SURVEY_INTERVAL_ENV, DEFAULT_SURVEY_INTERVAL_SECONDS),
         force_survey=args.survey,
-        stall_check=None if stall_config is None else (
-            lambda now, prior: stall_alarm.observe_stalls(stall_config, now=now, previous=prior)),
         spend_check=provider_spend.configured_spend_check(),
-        delivery_check=preparation_delivery.configured_delivery_check(),
         website_withdrawal_summary_path=Path(
             os.getenv(WEBSITE_WITHDRAWAL_SUMMARY_ENV) or str(DEFAULT_WEBSITE_WITHDRAWAL_SUMMARY)),
     )

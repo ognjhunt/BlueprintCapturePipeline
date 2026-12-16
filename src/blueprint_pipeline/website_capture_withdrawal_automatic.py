@@ -12,9 +12,8 @@ Each pass, with no operator:
    the site roots) that has no sealed deletion receipt with every covered copy deleted.
 2. It does nothing while a paid stage is live on the host, by the definition ``door status``
    and the beta deploy policy use (AGENTS.md): a held ``paid_launch_locks`` entry (a lock in
-   ``provider-locks/`` the kernel lists as held, read from ``/proc/locks`` by the stall alarm's
-   own reader, taking no lock) or beta-screening candidates ``launching`` or ``running`` in the
-   screening worker's status. A check that cannot look counts as busy.
+   ``provider-locks/`` the kernel lists as held, read from ``/proc/locks``,
+   taking no lock). A check that cannot look counts as busy.
 3. It takes at most one site, the one whose last attempt is oldest, and records its state
    beside the tombstone (``automatic_deletion_state.json``, the latest plan beside it):
    ``planning`` or ``applying`` before it starts (a run killed there is a failure the next
@@ -36,8 +35,7 @@ Each pass, with no operator:
    class. The approval is the release's committed file (``RELEASE_APPROVAL_PATH``), or a file the
    owner put on the host at ``APPROVAL_PATH``, which is read instead whenever it exists
    (``standing_approval``; each validated strictly by ``load_approval``). The class: an acknowledged
-   withdrawal, no legal hold, nothing unresolved, the site's money settled (no screening
-   attempt deferred or unsettled, no rigid probe job waiting on its money) and the approval's
+   withdrawal, no legal hold, nothing unresolved, the site's money settled (every money record is kept by the deletion) and the approval's
    cool-off elapsed since the acknowledgement. The apply is the deletion tool's own
    (``apply_withdrawal_deletion``) with the plan's exact digest, so its re-plan and every
    refusal still run, and its sealed receipt names the approval (``authorization``).
@@ -106,7 +104,6 @@ SITE_INDEX_DIRNAME = "site-index"
 DEFAULT_REPORT_ROOT = Path("/var/lib/blueprint/pipeline-control-plane/website-withdrawal-deletion")
 DEFAULT_SITE_ROOTS = (Path("/var/lib/blueprint/pubsub-handoffs"),)
 DEFAULT_PROVIDER_LOCK_DIR = Path("/var/lib/blueprint/pipeline-control-plane/provider-locks")
-DEFAULT_SCREENING_STATUS = Path("/var/lib/blueprint/pipeline-control-plane/beta-policy-screening/worker_status.json")
 SITE_ROOTS_ENV = "BLUEPRINT_WEBSITE_WITHDRAWAL_SITE_ROOTS"
 REPORT_ROOT_ENV = "BLUEPRINT_WEBSITE_WITHDRAWAL_DELETION_REPORT_ROOT"
 SOURCE_BUCKET_ENV = "BLUEPRINT_WEBSITE_WITHDRAWAL_SOURCE_BUCKET"
@@ -247,15 +244,38 @@ def standing_approval(path: Path = APPROVAL_PATH, release_path: Path | None = No
     return {**load_approval(release_path, now=now, owner_uid=None), "source": "release", "path": str(release_path)}
 
 
+_LOCK_KEY = re.compile(r"^([0-9a-fA-F]+):([0-9a-fA-F]+):([0-9]+)$")
+
+
+def _read_lock_holders(path: Path = Path("/proc/locks")) -> dict[tuple[int, int, int], list[int]]:
+    """Every file lock the kernel lists, as ``(major, minor, inode) -> pids``; reading takes no lock."""
+    with path.open("rb") as stream:
+        raw = stream.read(4 * 1024 * 1024 + 1)
+    if len(raw) > 4 * 1024 * 1024:
+        raise ValueError("proc_locks_oversized")
+    holders: dict[tuple[int, int, int], list[int]] = {}
+    for line in raw.decode("ascii", "replace").splitlines():
+        fields = [field for field in line.split() if field != "->"]
+        for index, field in enumerate(fields[1:], start=1):
+            match = _LOCK_KEY.match(field)
+            if match is None:
+                continue
+            try:
+                pid = int(fields[index - 1])
+            except ValueError:
+                pid = -1
+            holders.setdefault((int(match.group(1), 16), int(match.group(2), 16), int(match.group(3))), []).append(pid)
+            break
+    return holders
+
+
 def paid_stage_reasons(*, provider_lock_dir: Path = DEFAULT_PROVIDER_LOCK_DIR,
-                       screening_status: Path = DEFAULT_SCREENING_STATUS,
                        lock_reader: Callable[[], Mapping[tuple[int, int, int], Sequence[int]]] | None = None
                        ) -> list[str]:
     """Why a paid stage counts as live now, by ``door status``'s definition; empty when the host is quiet.
 
     A held lock in ``provider_lock_dir`` is ``paid_launch_locks`` held (the deploy tool refuses
-    or reports such a slot as a paid run in flight); ``launching`` or ``running`` screening
-    candidates are the beta deploy policy's third signal. Nothing is locked or changed. A check
+    or reports such a slot as a paid run in flight);  Nothing is locked or changed. A check
     that cannot look returns a reason too: unknown is never quiet.
     """
 
@@ -267,7 +287,7 @@ def paid_stage_reasons(*, provider_lock_dir: Path = DEFAULT_PROVIDER_LOCK_DIR,
     if locks:
         try:
             if lock_reader is None:
-                from .control_plane_stall_alarm import read_lock_holders as lock_reader
+                lock_reader = _read_lock_holders
             holders = lock_reader()
         except Exception:  # noqa: BLE001 - an unreadable lock table is unknown, which is busy
             reasons.append("paid_launch_locks_unknown")
@@ -282,21 +302,6 @@ def paid_stage_reasons(*, provider_lock_dir: Path = DEFAULT_PROVIDER_LOCK_DIR,
                     continue
                 if (os.major(info.st_dev), os.minor(info.st_dev), info.st_ino) in holders:
                     reasons.append("paid_launch_lock_held:" + path.name[:80])
-    try:
-        raw = Path(screening_status).read_bytes()[:64 * 1024]
-    except FileNotFoundError:
-        raw = None
-    except OSError:
-        raw, reasons = None, [*reasons, "screening_status_unknown"]
-    if raw is not None:
-        try:
-            counts = json.loads(raw).get("candidate_counts") or {}
-            live = sum(int(counts.get(state) or 0) for state in ("launching", "running"))
-        except (ValueError, AttributeError, TypeError):
-            reasons.append("screening_status_unknown")
-        else:
-            if live > 0:
-                reasons.append("screening_candidates_live")
     return reasons
 
 
@@ -502,13 +507,14 @@ def _error_code(error: BaseException) -> str:
 
 
 def _money(plan: Mapping[str, Any]) -> tuple[bool, dict[str, Any]]:
-    from . import website_capture_withdrawal_screening as screening
+    """Whether the site's money is settled for the deletion, and what it kept.
 
-    screening_open = screening.incomplete(plan["screening"])
-    probes = plan["team_scene"].get("probe_jobs_waiting") or []
-    return (not screening_open and not probes), {
-        "screening_attempts_deferred": len(plan["screening"].get("deferred") or []),
-        "screening_incomplete": screening_open, "rigid_probe_jobs_waiting": len(probes)}
+    No lane of the Pipeline holds a withdrawn site's money open any more (nothing settles a retired lane's
+    spend, so the deletion does not wait for it); the deletion keeps every money record it meets
+    (``website_capture_withdrawal_retired_lanes``), and this counts them.
+    """
+    kept = plan["retired_lanes"].get("kept_money_records") or []
+    return True, {"retired_lane_money_records_kept": len(kept)}
 
 
 def _handle(row: Mapping[str, Any], *, approval: Mapping[str, Any], now: float,

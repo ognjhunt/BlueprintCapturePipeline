@@ -1,12 +1,10 @@
-"""Fail-closed admission and systemd trigger controls for live intake."""
+"""Fail-closed admission controls for live intake."""
 
 from __future__ import annotations
 
 import fcntl
 import json
 import os
-import re
-import subprocess  # nosec B404 - fixed systemctl argv with strict unit allowlists
 import time
 import uuid
 from hashlib import sha256
@@ -24,19 +22,6 @@ DEFAULT_MANIFEST_PATH = (
     "/var/lib/blueprint/pipeline-control-plane/live_pipeline_control_plane_manifest.json"
 )
 INTAKE_WORK_DIR_ENV = "BLUEPRINT_LIVE_PIPELINE_INTAKE_WORK_DIR"
-TASK_EVALUATION_LAUNCH_PROFILE_DIR_ENV = "BLUEPRINT_TASK_EVALUATION_LAUNCH_PROFILE_DIR"
-TASK_EVALUATION_LAUNCH_TRIGGER_SYSTEMD_UNIT_ENV = (
-    "BLUEPRINT_TASK_EVALUATION_LAUNCH_TRIGGER_SYSTEMD_UNIT"
-)
-TASK_EVALUATION_LAUNCH_ALLOW_TRIGGER_ENV = "BLUEPRINT_ALLOW_TASK_EVALUATION_LAUNCH_TRIGGER"
-TASK_EVALUATION_LAUNCH_TRIGGER_MODE_ENV = "BLUEPRINT_TASK_EVALUATION_LAUNCH_TRIGGER_MODE"
-TASK_EVALUATION_LAUNCH_PATH_UNIT = "blueprint-task-evaluation-launch-dispatcher.path"
-TASK_EVALUATION_TERMINAL_RESOURCE_RELEASE_TRIGGER_SYSTEMD_UNIT_ENV = (
-    "BLUEPRINT_TASK_EVALUATION_TERMINAL_RESOURCE_RELEASE_TRIGGER_SYSTEMD_UNIT"
-)
-TASK_EVALUATION_TERMINAL_RESOURCE_RELEASE_ALLOW_TRIGGER_ENV = (
-    "BLUEPRINT_ALLOW_TASK_EVALUATION_TERMINAL_RESOURCE_RELEASE_TRIGGER"
-)
 INTAKE_MAX_BODY_BYTES_ENV = "BLUEPRINT_LIVE_PIPELINE_MAX_BODY_BYTES"
 INTAKE_MAX_JSON_DEPTH_ENV = "BLUEPRINT_LIVE_PIPELINE_MAX_JSON_DEPTH"
 INTAKE_MAX_JSON_ITEMS_ENV = "BLUEPRINT_LIVE_PIPELINE_MAX_JSON_ITEMS"
@@ -88,140 +73,6 @@ def _work_root() -> Path:
     if configured:
         return Path(configured).expanduser().resolve()
     return (manifest_path.parent / "incoming_webapp_job_requests").resolve()
-
-
-def _trigger_task_evaluation_launch_dispatcher() -> Dict[str, Any]:
-    unit = _string(os.getenv(TASK_EVALUATION_LAUNCH_TRIGGER_SYSTEMD_UNIT_ENV))
-    mode = _string(os.getenv(TASK_EVALUATION_LAUNCH_TRIGGER_MODE_ENV)) or "systemctl"
-    allowed = _truthy(os.getenv(TASK_EVALUATION_LAUNCH_ALLOW_TRIGGER_ENV))
-    profile_dir = _string(os.getenv(TASK_EVALUATION_LAUNCH_PROFILE_DIR_ENV))
-    blockers: list[str] = []
-    if not profile_dir:
-        blockers.append(f"missing_env_{TASK_EVALUATION_LAUNCH_PROFILE_DIR_ENV}")
-    elif not Path(profile_dir).expanduser().resolve().is_dir():
-        blockers.append("task_evaluation_launch_profile_dir_missing")
-    if mode not in {"systemctl", "systemd_path"}:
-        blockers.append(f"invalid_env_{TASK_EVALUATION_LAUNCH_TRIGGER_MODE_ENV}")
-    if mode == "systemctl" and not unit:
-        blockers.append(f"missing_env_{TASK_EVALUATION_LAUNCH_TRIGGER_SYSTEMD_UNIT_ENV}")
-    elif mode == "systemctl" and not re.fullmatch(r"[A-Za-z0-9@_.-]+\.service", unit):
-        blockers.append("task_evaluation_launch_trigger_systemd_unit_invalid")
-    if not allowed:
-        blockers.append(f"missing_env_{TASK_EVALUATION_LAUNCH_ALLOW_TRIGGER_ENV}")
-    if blockers:
-        return {
-            "status": "blocked",
-            "performed": False,
-            "allowed": allowed,
-            "blockers": sorted(set(blockers)),
-        }
-    if mode == "systemd_path":
-        observed: dict[str, str] = {}
-        for probe in ("is-enabled", "is-active"):
-            completed = subprocess.run(  # nosec B603 B607 - fixed read-only argv
-                ["systemctl", probe, TASK_EVALUATION_LAUNCH_PATH_UNIT],
-                shell=False,
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
-            observed[probe] = completed.stdout.strip() or (
-                "disabled" if probe == "is-enabled" else "inactive"
-            )
-        if observed["is-active"] != "active":
-            return {
-                "status": "blocked",
-                "performed": False,
-                "allowed": True,
-                "trigger_mode": mode,
-                "systemd_path_unit": TASK_EVALUATION_LAUNCH_PATH_UNIT,
-                "systemd_path_enabled_state": observed["is-enabled"],
-                "systemd_path_active_state": observed["is-active"],
-                "blockers": ["task_evaluation_launch_systemd_path_inactive"],
-                "provider_mutation_performed": False,
-            }
-        return {
-            "status": "armed_by_systemd_path",
-            "performed": True,
-            "allowed": True,
-            "trigger_mode": mode,
-            "systemd_path_unit": TASK_EVALUATION_LAUNCH_PATH_UNIT,
-            "systemd_path_enabled_state": observed["is-enabled"],
-            "systemd_path_active_state": observed["is-active"],
-            "provider_mutation_performed": False,
-        }
-    command_argv = ["systemctl", "start", "--no-block", unit]
-    completed = subprocess.run(  # nosec B603 - fixed executable plus strict unit allowlist
-        command_argv,
-        shell=False,
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    return {
-        "status": "triggered" if completed.returncode == 0 else "failed",
-        "performed": completed.returncode == 0,
-        "allowed": True,
-        "systemd_unit": unit,
-        "command_argv_count": len(command_argv),
-        "returncode": completed.returncode,
-        "stdout_tail": completed.stdout[-2000:],
-        "stderr_tail": completed.stderr[-2000:],
-    }
-
-
-def _trigger_task_evaluation_terminal_resource_release_dispatcher() -> Dict[str, Any]:
-    """Start the independent release-only worker; no provider work occurs in HTTP."""
-
-    unit = _string(os.getenv(TASK_EVALUATION_TERMINAL_RESOURCE_RELEASE_TRIGGER_SYSTEMD_UNIT_ENV))
-    allowed = _truthy(os.getenv(TASK_EVALUATION_TERMINAL_RESOURCE_RELEASE_ALLOW_TRIGGER_ENV))
-    if not unit:
-        return {
-            "status": "blocked",
-            "performed": False,
-            "allowed": allowed,
-            "blockers": [
-                f"missing_env_{TASK_EVALUATION_TERMINAL_RESOURCE_RELEASE_TRIGGER_SYSTEMD_UNIT_ENV}"
-            ],
-        }
-    if not allowed:
-        return {
-            "status": "blocked",
-            "performed": False,
-            "allowed": False,
-            "blockers": [
-                f"missing_env_{TASK_EVALUATION_TERMINAL_RESOURCE_RELEASE_ALLOW_TRIGGER_ENV}"
-            ],
-        }
-    if not re.fullmatch(r"[A-Za-z0-9@_.-]+\.service", unit):
-        return {
-            "status": "blocked",
-            "performed": False,
-            "allowed": True,
-            "blockers": ["terminal_resource_release_trigger_systemd_unit_invalid"],
-        }
-    command_argv = ["systemctl", "start", "--no-block", unit]
-    completed = subprocess.run(  # nosec B603 - fixed executable and strict unit allowlist
-        command_argv,
-        shell=False,
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    return {
-        "status": "triggered" if completed.returncode == 0 else "failed",
-        "performed": completed.returncode == 0,
-        "allowed": True,
-        "systemd_unit": unit,
-        "command_argv_count": len(command_argv),
-        "returncode": completed.returncode,
-        "stdout_tail": completed.stdout[-2000:],
-        "stderr_tail": completed.stderr[-2000:],
-        "provider_mutation_performed": False,
-    }
 
 
 def _intake_storage_usage(root: Path) -> tuple[int, int]:
