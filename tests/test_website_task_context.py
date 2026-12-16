@@ -1,8 +1,8 @@
 """Current owner task binding; no network, credentials, or model inference."""
 import json
 from copy import deepcopy
-from pathlib import Path
 from io import BytesIO
+from pathlib import Path
 from types import SimpleNamespace
 from urllib.error import HTTPError
 
@@ -189,3 +189,19 @@ def test_invalid_remote_admission_cannot_be_retained_as_restart_authority(monkey
     assert retained == []
 
 
+
+
+def test_the_signed_webapp_request_is_refused_without_its_url_or_token(monkeypatch, tmp_path):
+    """Fail closed: nothing is sent, and nothing stands in for a missing endpoint or token."""
+    from blueprint_pipeline.webapp_sync import PipelineSyncTokenError
+    monkeypatch.setattr(module, "safe_request", lambda *a, **k: pytest.fail("sent a request without its credentials"))
+    for name in ("PIPELINE_SYNC_TOKEN", "PIPELINE_SYNC_TOKEN_FILE", "PIPELINE_SYNC_WEBAPP_URL"):
+        monkeypatch.delenv(name, raising=False)
+    with pytest.raises(ValueError, match="webapp_url_missing"):
+        module.website_webapp_request(capture_id="walkthrough-req1", operation="task-context", payload={})
+    monkeypatch.setenv("PIPELINE_SYNC_WEBAPP_URL", "https://tryblueprint.io/api/internal/pipeline/sync")
+    with pytest.raises(PipelineSyncTokenError):
+        module.website_webapp_request(capture_id="walkthrough-req1", operation="task-context", payload={})
+    monkeypatch.setenv("PIPELINE_SYNC_TOKEN_FILE", str(tmp_path / "absent"))
+    with pytest.raises(PipelineSyncTokenError, match="pipeline_sync_token_file_unavailable"):
+        module.website_webapp_request(capture_id="walkthrough-req1", operation="task-context", payload={})
