@@ -151,7 +151,7 @@ def _new_state(root: Path, request: Mapping[str, Any]) -> dict[str, Any]:
 def _attempt_reset(state: dict[str, Any]) -> None:
     for key in ("binding_digest", "admission", "quote", "bundle", "file_id", "create_intent", "world_request_id",
                 "processing_started_at_epoch", "last_poll_at_epoch", "exports", "artifacts", "settlement", "settled",
-                "reserved", "idempotency_key", "provider_status", "package"):
+                "reserved", "reserved_usd", "idempotency_key", "provider_status", "package"):
         state.pop(key, None)
 
 
@@ -320,8 +320,7 @@ def _reserve(root: Path, state: dict[str, Any], h: Hooks, usd: Decimal, video_di
         state["reserved"] = True
         _settle(root, state, h, "refused")
         state["generation"] += 1
-        for key in ("binding_digest", "settlement", "settled", "reserved", "admission"):
-            state.pop(key, None)
+        _drop_reservation(state)
         raise _Wait() from None
     except PrivacyRightsStop:
         raise _Held("disclosure_not_allowed") from None
@@ -332,6 +331,30 @@ def _reserve(root: Path, state: dict[str, Any], h: Hooks, usd: Decimal, video_di
             raise _Ended("spending_cap", "job_cap") from None
         raise
     state["reserved"] = True
+    state["reserved_usd"] = str(usd)
+
+
+def _drop_reservation(state: dict[str, Any]) -> None:
+    for key in ("binding_digest", "settlement", "settled", "reserved", "reserved_usd", "admission"):
+        state.pop(key, None)
+
+
+def _hold_covers(state: Mapping[str, Any], usd: Decimal) -> bool:
+    """False when the amount about to be spent is more than the job's reservation holds."""
+    held = state.get("reserved_usd")
+    try:
+        return held is None or usd <= Decimal(str(held))
+    except ArithmeticError:
+        return False
+
+
+def _rehold(root: Path, state: dict[str, Any], h: Hooks) -> None:
+    """The reservation is smaller than the purchase: settle it as never used, and reserve again at the new amount."""
+    _settle(root, state, h, "refused")
+    state["generation"] += 1
+    _drop_reservation(state)
+    state["binding_digest"] = _binding(state)
+    _save(root, state)
 
 
 class _Ended(Exception):
@@ -355,12 +378,22 @@ def _remember(state: dict[str, Any], provider_id: str) -> None:
         ids.append(provider_id)
 
 
-def _cleanup(state: dict[str, Any], client: Any, *, cancel: bool) -> bool:
-    """Cancel and delete every world and uploaded file made so far. True when none is left to delete."""
+def _undeleted(state: Mapping[str, Any]) -> list[str]:
+    """Every world and uploaded file this capture made at the provider and has not yet deleted."""
+    deleted = state.get("deleted_ids") or []
+    return [item for item in state.get("provider_ids") or [] if item not in deleted]
+
+
+def _cleanup(state: dict[str, Any], client: Any, ids: list[str], *, cancel: bool) -> bool:
+    """Cancel and delete the given worlds and uploaded files. True when none of them is left to delete.
+
+    The caller names the ids: a failed attempt, a withdrawal or an end passes ``_undeleted(state)``; the quiet retry
+    of an earlier attempt's leftovers passes only the ids that are not the live attempt's.
+    """
     from .spaitial_client import SpaitialError
     done = True
     deleted = state.setdefault("deleted_ids", [])
-    for provider_id in list(state.get("provider_ids") or []):
+    for provider_id in list(ids):
         if provider_id in deleted:
             continue
         try:
@@ -384,11 +417,11 @@ def _cleanup(state: dict[str, Any], client: Any, *, cancel: bool) -> bool:
 
 def _retry_leftovers(root: Path, state: dict[str, Any], h: Hooks) -> None:
     """Provider copies of earlier attempts that could not be deleted yet: tried again, quietly, every pass."""
-    pending = [item for item in state.get("provider_ids") or [] if item not in (state.get("deleted_ids") or [])]
     current = {state.get("world_request_id"), state.get("file_id")}
-    if any(item not in current for item in pending):
+    leftovers = [item for item in _undeleted(state) if item not in current]
+    if leftovers:
         try:
-            _cleanup(state, h.make_client(), cancel=False)
+            _cleanup(state, h.make_client(), leftovers, cancel=False)
         except Exception as error:  # noqa: BLE001
             logger.warning("website_simulation_leftover_cleanup_failed type=%s", type(error).__name__)
         else:
@@ -400,7 +433,7 @@ def _fail_attempt(root: Path, state: dict[str, Any], h: Hooks, now: float, clien
     from .job_retry_policy import refusal_retry_delay
     from .website_job_window import WEBSITE_JOB_WINDOW_MAX_SECONDS
     _settle(root, state, h, outcome)
-    cleaned = _cleanup(state, client, cancel=False)
+    cleaned = _cleanup(state, client, _undeleted(state), cancel=False)
     delay = refusal_retry_delay(int(state.get("failure_retries") or 0))
     window_end = state["received_at_epoch"] + WEBSITE_JOB_WINDOW_MAX_SECONDS
     state["last_failure"] = {"attempt": state["attempt"], "at_epoch": int(now), "outcome": outcome,
@@ -424,7 +457,7 @@ def _wind_down(root: Path, state: dict[str, Any], h: Hooks, now: float) -> str:
     cleaned = True
     if needs_client:
         try:
-            cleaned = _cleanup(state, h.make_client(), cancel=True)
+            cleaned = _cleanup(state, h.make_client(), _undeleted(state), cancel=True)
         except Exception as error:  # noqa: BLE001 - the key may be gone; the ledger's deleter retries too
             logger.warning("website_simulation_withdrawal_cleanup_failed type=%s", type(error).__name__)
             cleaned = False
@@ -484,25 +517,32 @@ def _start_attempt(root: Path, state: dict[str, Any], h: Hooks, now: float, conf
         state["bundle"] = {key: info[key] for key in ("frame_count", "zip_sha256", "zip_bytes", "flags") if key in info}
         _save(root, state)
     bundle = state["bundle"]
-    credits = formula_credits(config, bundle["frame_count"])
     client = h.make_client()
-    try:
-        offered = client.quote(bundle["frame_count"])
-    except Exception as error:  # noqa: BLE001
-        raise _outage(state, now, error) from None
-    required = offered.get("required_credits") if isinstance(offered, Mapping) else None
-    if isinstance(required, int) and not isinstance(required, bool) and required > credits:
-        credits = required
-    usd = credits_usd(config, credits)
-    state["quote"] = {"credits": credits, "usd": str(usd)}
+    if state.get("quote") is None:
+        credits = formula_credits(config, bundle["frame_count"])
+        try:
+            offered = client.quote(bundle["frame_count"])
+        except Exception as error:  # noqa: BLE001
+            raise _outage(state, now, error) from None
+        required = offered.get("required_credits") if isinstance(offered, Mapping) else None
+        if isinstance(required, int) and not isinstance(required, bool) and required > credits:
+            credits = required
+        state["quote"] = {"credits": credits, "usd": str(credits_usd(config, credits))}
+    # The quote is fixed for the attempt: the reservation, the admission and the settlement all use this one, so
+    # a retry after an upload or create failure cannot buy more than the job's hold covers.
+    usd = Decimal(state["quote"]["usd"])
     if usd > per_job_cap_usd():
         raise _Ended("spending_cap", "quote_over_cap")
+    if state.get("reserved") and "admission" in state and not _hold_covers(state, usd):
+        _rehold(root, state, h)
     if "binding_digest" not in state:
         state["binding_digest"] = _binding(state)
     _save(root, state)
     if not state.get("reserved") or "admission" not in state:
         _reserve(root, state, h, usd, video_digest)
         _save(root, state)
+    if not _hold_covers(state, usd):  # a reservation that did not cover the quote never reaches create_world
+        raise _Wait()
     admission = _admit(state, h, usd)
     if not state.get("file_id"):
         try:
@@ -539,7 +579,7 @@ def _admit(state: Mapping[str, Any], h: Hooks, usd: Decimal) -> Mapping[str, Any
         raise _Wait()
     check = h.admit or require_paid_resource_admission
     check(metered_admission(admission, job_id=None, provider=PROVIDER), resource_class=RESOURCE_CLASS,
-          expected_schema_version="paid_lane_admission.v1")
+          expected_schema_version="paid_lane_admission.v1", maximum_cost_usd=float(usd))
     return admission
 
 
@@ -586,11 +626,11 @@ def _poll(root: Path, state: dict[str, Any], h: Hooks, now: float) -> str:
         code = _error_code(status)
         if name == "FAILED" and code == "SCENE_TOO_LARGE":
             _settle(root, state, h, "failed")
-            _cleanup(state, client, cancel=False)
+            _cleanup(state, client, _undeleted(state), cancel=False)
             raise _Ended("scene_too_large", code)
         if name == "FAILED" and code == "INVALID_INPUT":
             _settle(root, state, h, "failed")
-            _cleanup(state, client, cancel=False)
+            _cleanup(state, client, _undeleted(state), cancel=False)
             raise _Ended("rejected_input", code)
         _fail_attempt(root, state, h, now, client, outcome="cancelled" if name == "CANCELLED" else "failed")
         return "failed"
@@ -677,6 +717,9 @@ def _json_file(path: Path) -> Any:
 
 def _package(root: Path, state: dict[str, Any], h: Hooks, now: float, basis: Mapping[str, Any]) -> str:
     work = _work(root)
+    if any(entry.get("state") == "downloaded" and not (work / entry["path"]).is_file()
+           for entry in (state.get("exports") or {}).values()):
+        return _restart_exports(root, state)
     context = _context(root) or {}
     exports = {kind: (work / entry["path"] if entry.get("state") == "downloaded" else None)
                for kind, entry in state["exports"].items()}
@@ -700,13 +743,51 @@ def _package(root: Path, state: dict[str, Any], h: Hooks, now: float, basis: Map
     return "packaged"
 
 
+def _restart_exports(root: Path, state: dict[str, Any]) -> str:
+    """The exports are gone from disk (the work directory is removed after a publish): fetch them again.
+
+    The world still exists at SpAItial until a withdrawal, so ``exporting`` asks for and downloads each export again.
+    """
+    state["phase"] = "exporting"
+    state["exports"] = {}
+    state["artifacts"] = {}
+    state.pop("package", None)
+    state.pop("wait_until_epoch", None)
+    _save(root, state)
+    return "re-exporting"
+
+
+def _kept_package(root: Path) -> package.BuiltPackage | None:
+    """The package (and 3D view) kept in the simulation store, when both are still the bytes the manifest records."""
+    directory = root.joinpath(*package.store.DIRECTORY)
+    manifest = permission.read_json(directory / package.store.MANIFEST_FILE)
+    info = manifest.get("package") if isinstance(manifest, Mapping) else None
+    kept = directory / package.store.PACKAGE_FILE
+    if not isinstance(info, Mapping) or kept.is_symlink() or not kept.is_file():
+        return None
+    if permission.sha256_file(kept) != info.get("digest") or not isinstance(info.get("files"), list):
+        return None
+    viewer = manifest.get("viewer") if isinstance(manifest.get("viewer"), Mapping) else None
+    viewer_path = directory / package.store.VIEWER_FILE
+    if viewer is not None and (viewer_path.is_symlink() or not viewer_path.is_file()
+                               or permission.sha256_file(viewer_path) != viewer.get("digest")):
+        return None
+    return package.BuiltPackage(path=kept, digest=info["digest"], size_bytes=int(info["size_bytes"]),
+                                files=list(info["files"]), flags=list(info.get("flags") or []),
+                                viewer=dict(viewer) if viewer is not None else None,
+                                viewer_path=viewer_path if viewer is not None else None)
+
+
 def _publish(root: Path, state: dict[str, Any], h: Hooks, now: float, basis: Mapping[str, Any]) -> str:
     work = _work(root)
     built_path = work / "simulation.zip"
     if not built_path.is_file():
-        state["phase"] = "packaging"
-        _save(root, state)
-        return "repackaging"
+        # A basis that comes back after a take-back republishes the package the store kept; with none kept, the
+        # exports are fetched again. (Packaging from files that are gone would never finish.)
+        kept = _kept_package(root)
+        if kept is None:
+            return _restart_exports(root, state)
+        return _publish_built(root, state, h, now, basis, kept)
     scene = (state.get("artifacts") or {}).get("scene") or {}
     viewer = work / scene["path"] if scene.get("state") == "downloaded" else None
     info = state["package"]
@@ -720,6 +801,12 @@ def _publish(root: Path, state: dict[str, Any], h: Hooks, now: float, basis: Map
     built = package.BuiltPackage(path=built_path, digest=info["digest"], size_bytes=info["size_bytes"],
                                  files=info["files"],
                                  flags=info["flags"], viewer=viewer_info, viewer_path=viewer)
+    return _publish_built(root, state, h, now, basis, built)
+
+
+def _publish_built(root: Path, state: dict[str, Any], h: Hooks, now: float, basis: Mapping[str, Any],
+                   built: package.BuiltPackage) -> str:
+    work = _work(root)
     result = package.publish(root, built, world_request_id=state["world_request_id"], basis=basis, now=h.now,
                              archive=h.archive, archive_view=h.archive_view, retract=h.retract, deliver=h.deliver)
     status = result["status"]
@@ -794,7 +881,7 @@ def _end(root: Path, state: dict[str, Any], h: Hooks, ended: _Ended) -> str:
         if state.get("reserved") and not state.get("settled"):
             _settle(root, state, h, "failed" if state.get("world_request_id") else "refused")
         if state.get("world_request_id") or state.get("file_id"):
-            _cleanup(state, h.make_client(), cancel=True)
+            _cleanup(state, h.make_client(), _undeleted(state), cancel=True)
     except Exception as error:  # noqa: BLE001 - the ledger's deleter and the next pass retry these
         logger.warning("website_simulation_end_cleanup_failed type=%s", type(error).__name__)
     state.update({"phase": "ended", "ended": ended.kind, "ended_detail": ended.detail, "ended_at_epoch": int(now)})

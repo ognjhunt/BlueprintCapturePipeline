@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import zipfile
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -100,14 +101,20 @@ class Provider:
         self.too_large: set[str] = set()
         self.delete_world_answer = True
         self.cancel_answer = True
+        self.quote_credits: int | None = None
+        self.next_files: list[str] = []
+        self.upload_failures = 0
 
     def quote(self, frame_count):
         self.calls.append(("quote", frame_count))
-        return {"required_credits": 5000 + frame_count}
+        return {"required_credits": self.quote_credits or 5000 + frame_count}
 
     def upload_zip(self, path, *, frame_count):
         self.calls.append(("upload", frame_count))
-        return "file_abc"
+        if self.upload_failures:
+            self.upload_failures -= 1
+            raise SpaitialError("spaitial_transport", retryable=True)
+        return self.next_files.pop(0) if self.next_files else "file_abc"
 
     def create_world(self, *, file_id, title, idempotency_key, admission):
         self.calls.append(("create", idempotency_key))
@@ -599,3 +606,147 @@ def test_a_gate_that_starts_holding_after_the_upload_stops_create_world(tmp_path
     assert [call[1] for call in env.provider.calls if call[0] == "create"] == [key, key]
     assert env.provider.created == 1
     assert "held" not in sim.read_state(root)
+
+
+def test_a_leftover_delete_retry_never_touches_the_live_attempt(tmp_path, env):
+    root = _capture(tmp_path)
+    env.provider.next_files = ["file_one", "file_two"]
+    env.provider.statuses = ["FAILED"]
+    env.provider.error_code = "WORLD_GENERATION_FAILED"
+    env.provider.delete_world_answer = False  # the first attempt's world cannot be deleted yet
+    env.step(root)  # attempt 1: created req_1 from file_one
+    env.step(root)  # polled: failed, req_1 stays
+    state = sim.read_state(root)
+    assert state["attempt"] == 2 and "req_1" not in state["deleted_ids"] and "file_one" in state["deleted_ids"]
+    env.provider.statuses = ["PROCESSING", "COMPLETED"]
+    env.step(root, advance_seconds=15 * 60)  # attempt 2 starts and creates req_2 from file_two
+    state = sim.read_state(root)
+    assert state["world_request_id"] == "req_2" and state["file_id"] == "file_two"
+    env.provider.delete_world_answer = True  # the provider can delete now
+    mark = len(env.provider.calls)
+    env.step(root)  # next tick
+    deletions = [call for call in env.provider.calls[mark:] if call[0] in ("delete_world", "delete_file", "cancel")]
+    assert deletions == [("delete_world", "req_1")]
+    state = sim.read_state(root)
+    assert "req_1" in state["deleted_ids"]
+    assert "req_2" not in state["deleted_ids"] and "file_two" not in state["deleted_ids"]
+    env.run(root, until="published", advance_seconds=900)  # the live world carried on
+    assert ("delete_world", "req_2") not in env.provider.calls
+
+
+def test_the_quote_is_fixed_for_the_attempt_after_a_transient_failure(tmp_path, env):
+    root = _capture(tmp_path)
+    env.provider.upload_failures = 1
+    env.step(root)  # reserved at $51, then the upload fails
+    state = sim.read_state(root)
+    assert state["quote"]["credits"] == 5100 and state["reserved_usd"] == "51.00"
+    assert len(env.reserved) == 1 and env.provider.created == 0
+    env.provider.quote_credits = 7000  # SpAItial now asks for more
+    env.step(root, advance_seconds=3600)
+    assert env.provider.created == 1
+    assert [call for call in env.provider.calls if call[0] == "quote"] == [("quote", 100)]  # asked once
+    assert len(env.reserved) == 1 and env.reserved[0]["usd"] == pytest.approx(51.0)
+    state = sim.read_state(root)
+    assert state["quote"]["credits"] == 5100
+    env.run(root, until="published")
+    assert env.ops("preparation-settlement")[0]["settlement"]["credits_charged"] == 5100
+
+
+def test_a_quote_above_the_reservation_is_reserved_again_before_create(tmp_path, env):
+    root = _capture(tmp_path)
+    env.provider.upload_failures = 1
+    env.step(root)
+    first = env.reserved[0]["binding"]
+    state = sim.read_state(root)
+    state["quote"] = {"credits": 7000, "usd": "70.00"}  # a quote above what the job holds
+    sim.write_json(sim.state_path(root), state)
+    env.step(root, advance_seconds=3600)
+    assert [row["usd"] for row in env.reserved] == [pytest.approx(51.0), pytest.approx(70.0)]
+    assert env.reserved[1]["binding"] != first
+    refused = env.ops("preparation-settlement")
+    assert len(refused) == 1 and refused[0]["settlement"]["outcome"] == "refused"
+    assert refused[0]["settlement"]["allocation_binding_digest"] == first
+    assert env.provider.created == 1
+    state = sim.read_state(root)
+    assert state["generation"] == 2 and state["reserved_usd"] == "70.00" and state["phase"] == "processing"
+
+
+def test_a_quote_not_above_the_reservation_goes_ahead_on_the_old_hold(tmp_path, env):
+    root = _capture(tmp_path)
+    env.provider.upload_failures = 1
+    env.step(root)
+    for credits in (5100, 4000):  # equal, then lower
+        state = sim.read_state(root)
+        state["quote"] = {"credits": credits, "usd": str(Decimal(credits) / 100)}
+        sim.write_json(sim.state_path(root), state)
+        break
+    env.step(root, advance_seconds=3600)
+    assert len(env.reserved) == 1 and env.ops("preparation-settlement") == []
+    assert env.provider.created == 1
+    assert sim.read_state(root)["generation"] == 1
+
+
+def test_a_hold_smaller_than_the_quote_never_reaches_create_world(tmp_path, env):
+    root = _capture(tmp_path)
+    env.provider.upload_failures = 1
+    env.step(root)
+    state = sim.read_state(root)
+    state["quote"] = {"credits": 7000, "usd": "70.00"}
+    sim.write_json(sim.state_path(root), state)
+    env.reserve_error = RuntimeError("website_control_preparation-spend_http_409:website_scene_preparation_budget_exhausted")
+    env.step(root, advance_seconds=3600)
+    assert env.provider.created == 0 and not [c for c in env.provider.calls if c[0] == "create"]
+    assert sim.read_state(root)["phase"] == "ended"
+
+
+def _taken_back_then_basis_returns(env, root):
+    env.run(root, until="published")
+    manifest_path = root / "pipeline/company_simulation/company_simulation.json"
+    assert json.loads(manifest_path.read_text())["archive"].get("retracted") is None
+    _refuse_rights(env, root)
+    # The grant lapses and the live read refuses: the published package is taken back.
+    for _ in range(3):
+        env.step(root, advance_seconds=7 * 24 * 3600)
+        if sim.read_state(root)["phase"] != "published":
+            break
+    return manifest_path
+
+
+def test_a_published_simulation_taken_back_is_published_again_when_its_basis_returns(tmp_path, env):
+    root = _capture(tmp_path)
+    manifest_path = _taken_back_then_basis_returns(env, root)
+    state = sim.read_state(root)
+    assert state["phase"] == "publishing" and "published" not in state
+    assert json.loads(manifest_path.read_text())["archive"]["retracted"] is True
+    assert env.retracted
+    assert not (root / "pipeline/simulation/work/simulation.zip").exists()  # the work directory is gone
+    assert env.step(root, advance_seconds=3600) == "held"  # the basis has not come back
+    delivered = len(env.delivered)
+    _clear_rights(env, root)
+    for _ in range(4):
+        env.step(root, advance_seconds=7 * 3600)  # past the live recheck window
+        if sim.read_state(root)["phase"] == "published":
+            break
+    state = sim.read_state(root)
+    assert state["phase"] == "published", {k: state.get(k) for k in ("held", "publish_refused", "last_error", "phase")}
+    assert len(env.delivered) == delivered + 1
+    manifest = json.loads(manifest_path.read_text())
+    assert manifest["archive"].get("retracted") is None and manifest["delivered"]["simulation_digest"]
+    assert env.provider.created == 1 and len(env.ops("preparation-settlement")) == 1  # nothing was bought again
+    assert sim.status_for(root, __import__("blueprint_pipeline.website_simulation_request",
+                                           fromlist=["x"]).read_request(root))[0] == "handed_off"
+
+
+def test_a_taken_back_simulation_whose_kept_package_is_gone_is_fetched_again(tmp_path, env):
+    root = _capture(tmp_path)
+    _taken_back_then_basis_returns(env, root)
+    (root / "pipeline/company_simulation/simulation.zip").unlink()
+    _clear_rights(env, root)
+    exports_before = len([c for c in env.provider.calls if c[0] == "export"])
+    for _ in range(8):
+        env.step(root, advance_seconds=7 * 3600)
+        if sim.read_state(root)["phase"] == "published":
+            break
+    assert sim.read_state(root)["phase"] == "published"
+    assert len([c for c in env.provider.calls if c[0] == "export"]) > exports_before
+    assert env.provider.created == 1
