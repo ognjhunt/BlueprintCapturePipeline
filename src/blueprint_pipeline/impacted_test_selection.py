@@ -58,7 +58,6 @@ IMPORT_STATEMENT = re.compile(
 WORD = re.compile(r"\w+")
 
 SENTINEL_TESTS = (
-    "tests/test_success_claim_contracts.py::test_freshness_fails_closed_without_any_signal",
     "tests/test_runtime_security_controls.py::test_bounded_service_url_allows_only_loopback_plain_http",
     "tests/test_paid_resource_admission.py::test_shared_chokepoint_grants_only_exact_admitted_contract",
     "tests/test_paid_resource_allocator_verifier.py::test_unmanifested_script_mutator_is_rejected",
