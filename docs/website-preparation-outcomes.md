@@ -27,7 +27,7 @@ The WebApp accepts v3 before the Pipeline deploys it, keeps v1/v2 readable, and
 maps these findings to one status used by the signed owner page and workspace.
 It separately reads the existing verified Atlas failure receipt to close out
 reconstruction failures already retained in production. Such a failure is a
-Blueprint processing issue, never a robot verdict. The exact floor-ball
+Fullshift processing issue, never a robot verdict. The exact floor-ball
 reconciliation refusal is a WebApp regression fixture.
 
 Verification: preparation status/terminal/outcome tests cover real birth/lease
