@@ -7,9 +7,9 @@ pointer to it.
 
 A site posts one recurring job from its description through the WebApp
 (owner, 2026-11-29); a video is optional, and a site that adds one uploads it
-through the WebApp. Blueprint turns the job into a **job packet** from which any
+through the WebApp. Fullshift turns the job into a **job packet** from which any
 robot deployment company can tell whether a site visit is worth making (the
-visit confirms; owner, 2026-11-30), sends it to deployment companies Blueprint
+visit confirms; owner, 2026-11-30), sends it to deployment companies Fullshift
 has approved, and tells the site who will take the job and on what evidence.
 WebApp owns the site side: the job page, the first look on paper, the site's
 permissions and the responses of deployment companies.
@@ -29,7 +29,7 @@ world stays private. The simulation is a means, not the product (owner,
 2026-11-12): the site's answer is the responses of deployment companies, and a
 scripted run only checks the simulation, never a robot's result.
 
-Blueprint no longer runs robot software in the simulation (owner, 2026-11-14);
+Fullshift no longer runs robot software in the simulation (owner, 2026-11-14);
 the packet has no trial section.
 
 Owner direction, 2026-11-17: "why cant we just accept every job then determine
@@ -79,7 +79,7 @@ instead of its own retry rule; never make a deploy or an operator command the
 only way to retry
 ([`docs/architecture/job-retry-and-deadlines.md`](docs/architecture/job-retry-and-deadlines.md)).
 
-Contacting a company that Blueprint has not approved is outreach and needs the owner's word first. Ask the owner first before sending email by
+Contacting a company that Fullshift has not approved is outreach and needs the owner's word first. Ask the owner first before sending email by
 hand or deleting retained data. A site's withdrawal is the exception: it deletes
 every retained file of the capture on its own, including records of the lanes
 this repo no longer runs (`website_capture_withdrawal_retired_lanes`).

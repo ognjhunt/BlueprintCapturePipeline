@@ -76,7 +76,7 @@ and public surface regressions:
 
 ```bash
 cd ../Blueprint-WebApp
-npm run deploy:rollback -- --target <last-known-good-sha> --health-url https://tryblueprint.io --verify-command "npm run check"
+npm run deploy:rollback -- --target <last-known-good-sha> --health-url https://fullshift.us --verify-command "npm run check"
 ```
 
 **The legacy `blueprint-pipeline` Cloud Run job** serves only the non-website
@@ -133,11 +133,11 @@ send.
 
 Initial holding note:
 
-> We found an issue affecting your Blueprint package or access path. We have paused the affected workflow while we verify the evidence and will follow up with a specific status update.
+> We found an issue affecting your Fullshift package or access path. We have paused the affected workflow while we verify the evidence and will follow up with a specific status update.
 
 Resolved note:
 
-> The issue affecting your Blueprint package or access path has been resolved. The affected records were reviewed, the current access state is documented, and the next step is listed below.
+> The issue affecting your Fullshift package or access path has been resolved. The affected records were reviewed, the current access state is documented, and the next step is listed below.
 
 Blocked note:
 
