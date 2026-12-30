@@ -30,6 +30,6 @@ prepared before publishing details.
 ## Scope
 
 Reports about dependency vulnerabilities are useful when they identify a
-reachable Blueprint code path or a deployment-specific impact. Do not include
+reachable Fullshift code path or a deployment-specific impact. Do not include
 real customer captures, secrets, access tokens, or personal data in a report;
 use minimal synthetic reproduction data.

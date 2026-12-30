@@ -1,13 +1,13 @@
-# BlueprintCapturePipeline
+# Fullshift capture pipeline
 
-A site posts a job from its description, and a video is optional. Blueprint
+A site posts a job from its description, and a video is optional. Fullshift
 turns the job into a job packet from which approved deployment companies can
 tell whether a site visit is worth making. This repo is the packet factory for a
 job's video: the video comes in and the job's silent clip goes out. When a
 deployment company asks for it, the repo also builds a simulation of the site
 with the job's object in it and the success rule, with SpAItial Proxima-1 as
 the only reconstruction and simulation provider. The simulation is a means, not
-the product. Blueprint no longer runs robot software in the simulation, and the
+the product. Fullshift no longer runs robot software in the simulation, and the
 packet has no trial section. The only hard stops are privacy, rights and money.
 See [`AGENTS.md`](AGENTS.md) and
 [`docs/architecture/proxima-only-pipeline.md`](docs/architecture/proxima-only-pipeline.md).

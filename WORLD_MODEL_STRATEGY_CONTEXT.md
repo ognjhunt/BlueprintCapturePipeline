@@ -16,7 +16,7 @@ All backend and infrastructure choices serve the one active program: the
 packet the unit of the product. The simulation of
 the site is how a job becomes testable without a visit; it is a means, not the
 product. Reuse capture, reconstruction and site-package paths to build it.
-Blueprint runs no robot software in the simulation: the owner dropped the
+Fullshift runs no robot software in the simulation: the owner dropped the
 early trial on 2026-11-14.
 
 World models, classical simulators, reconstruction systems, 3DGS renderers,
@@ -123,7 +123,7 @@ Keep these stable across backend swaps:
 
 ### Scientific Boundary
 
-External research motivates candidates; it does not qualify Blueprint results.
+External research motivates candidates; it does not qualify Fullshift results.
 Simulation and generated evidence remains inside its measured validation
 envelope. General rank correlation requires enough independent policies.
 
