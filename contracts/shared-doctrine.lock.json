@@ -15,15 +15,15 @@
   "blocks": {
     "SHARED_PLATFORM_CONTEXT": {
       "file": "PLATFORM_CONTEXT.md",
-      "canonical_sha256": "ba5ee77daf3775712d02343e0dedf716387990487100107d26bdb5c812ad0d1b"
+      "canonical_sha256": "7d3fa56cad4cacdb0dd59bddd8f45cefba7b754fd6c08f503d32c7dabd85a00b"
     },
     "SHARED_VISION": {
       "file": "VISION.md",
-      "canonical_sha256": "115642e559fbd4b82ed574c31677227b2133e0fe1394d893c74d7d6b5b5a2b52"
+      "canonical_sha256": "fb02b5de843161dc14736a7c185f892568c97e99ed45f52be60195861a77e3b8"
     },
     "SHARED_WORLD_MODEL_STRATEGY": {
       "file": "WORLD_MODEL_STRATEGY_CONTEXT.md",
-      "canonical_sha256": "847556dca8f304f7ff373a332e0429a173d66c413727b2b9ace79bb7ccf220a9"
+      "canonical_sha256": "20bf27b09e8882d76277b796d2af335aafb4c9698fffae5903fdf4a8b3184f25"
     }
   },
   "canonical_source": "BlueprintCapturePipeline doctrine/"

@@ -4,7 +4,7 @@ Scripts are operational entrypoints: deploy, install, verify, evidence and the
 GPU spend guard. Classify a script before running it: read-only check, local
 artifact writer, or live deploy.
 
-Do not create or extend a script unless it removes a named job-packet blocker.
+Read the root `AGENTS.md`. Tie new scripts to a concrete processing, compatibility, safety or verification need.
 Do not run deploy scripts, Terraform or anything that mutates the host without
 explicit approval; cloud sessions reach the host through the operator door
 (`scripts/operator_door.py`).

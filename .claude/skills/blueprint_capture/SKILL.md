@@ -1,4 +1,6 @@
-# Blueprint Capture
+# Fullshift video capture
+
+Read [the Fullshift pillars](../../../AGENTS.md).
 
 Use when work touches how site video is captured, the upload contract, or the delivery records the Pipeline starts from.
 

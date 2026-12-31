@@ -1,8 +1,6 @@
 # Agent Guide For `src/blueprint_pipeline/`
 
-This package is the packet factory's core, cut down on 2026-12-16 (owner) to
-what remains with SpAItial Proxima-1 as the only reconstruction and simulation
-provider. See [`docs/SYSTEM_MAP.md`](../../docs/SYSTEM_MAP.md) for each piece and
+Read the root `AGENTS.md`. This package maintains the video and evidence pipeline. SpAItial Proxima-1 is its only reconstruction and simulation provider. See [`docs/SYSTEM_MAP.md`](../../docs/SYSTEM_MAP.md) for each piece and
 [`docs/architecture/proxima-only-pipeline.md`](../../docs/architecture/proxima-only-pipeline.md)
 for the plan.
 

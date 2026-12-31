@@ -3,9 +3,7 @@
 Tests should pin package/runtime truth boundaries without calling live providers,
 GPU services, Stripe, WebApp mutation, or deployment commands.
 
-One program is active: the free beta's job packet (owner direction
-2026-11-12). New tests must protect a beta contract, or preserve compatibility
-needed by one. Existing captures, fixtures,
+Follow the root `AGENTS.md`. Protect a measured requirement or existing agreement. Existing captures, fixtures,
 and scenes must retain `development_only` claim ceilings and may never be used to
 assert partner capture, physical fidelity, or customer-value proof.
 

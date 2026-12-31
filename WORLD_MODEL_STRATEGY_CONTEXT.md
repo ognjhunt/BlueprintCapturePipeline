@@ -1,23 +1,11 @@
-# World Model Strategy Context
+# Fullshift evidence boundaries
 
-> What Blueprint does (owner direction 2026-11-12) is the shared block of
-> `PLATFORM_CONTEXT.md`. The block below covers technical strategy only.
-
-> Current owner direction (2026-08-13): **artifixer3D+ with gpt-image-2** is the appearance path. AuraFusion360 and Inpaint360GS are retired execution lanes; older method-selection passages are historical context, not launch requirements.
-
+Read [AGENTS.md](AGENTS.md) first. The shared section comes from the [pipeline source](https://github.com/ognjhunt/BlueprintCapturePipeline/tree/main/doctrine). Use its sync script to update all three repositories.
 
 <!-- SHARED_WORLD_MODEL_STRATEGY_START -->
-## Strategic Doctrine
+## Evidence and simulation
 
-### Strategy
-
-All backend and infrastructure choices serve the one active program: the
-**free beta's job packet**. The owner direction of 2026-11-12 makes the job
-packet the unit of the product. The simulation of
-the site is how a job becomes testable without a visit; it is a means, not the
-product. Reuse capture, reconstruction and site-package paths to build it.
-Fullshift runs no robot software in the simulation: the owner dropped the
-early trial on 2026-11-14.
+Start with Fullshift pillars in the repository’s `VISION.md`. Use existing simulation and reconstruction contracts only for an authorized evidence need. The service helps businesses own productive robots. A simulation cannot substitute for site acceptance. Do not expand historical workflows into a separate offering.
 
 World models, classical simulators, reconstruction systems, 3DGS renderers,
 SimReady tools, analytic geometry, learned evaluators, and physical evidence are
@@ -167,5 +155,5 @@ cross-site generalization, and provider-marketplace work remains frozen unless
 an observed active-program blocker and explicit scope decision require the
 smallest dependency. Building another task family still needs the recorded
 owner focus decision based on demand evidence.
-Operating several free beta jobs is not a cross-site generalization claim.
+Results on several jobs cannot establish general performance across sites.
 <!-- SHARED_WORLD_MODEL_STRATEGY_END -->
