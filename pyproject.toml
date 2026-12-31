@@ -1,12 +1,12 @@
 [project]
 name = "blueprint-capture-pipeline"
 version = "2.0.0"
-description = "Packet factory for a Blueprint job video: raw video in, the job's sound-free clip out, and (when a deployment company asks) a SpAItial Proxima-1 simulation of the site"
+description = "Packet factory for a Fullshift job video: raw video in, the job's sound-free clip out, and (when a deployment company asks) a SpAItial Proxima-1 simulation of the site"
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{name = "Blueprint Team"}]
+authors = [{name = "Fullshift Team"}]
 keywords = [
     "capture",
     "robotics",
@@ -78,7 +78,7 @@ blueprint-live-pipeline-intake-service = "blueprint_pipeline.live_pipeline_intak
 blueprint-website-tick = "blueprint_pipeline.website_tick:main"
 
 [project.urls]
-Homepage = "https://tryblueprint.io"
+Homepage = "https://fullshift.us"
 Repository = "https://github.com/ognjhunt/BlueprintCapturePipeline.git"
 Issues = "https://github.com/ognjhunt/BlueprintCapturePipeline/issues"
 Support = "https://github.com/ognjhunt/BlueprintCapturePipeline/issues"
